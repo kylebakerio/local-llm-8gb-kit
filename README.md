@@ -42,6 +42,8 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 - **A second engine, EXL3 (experimental).** It runs Qwen3.8-27B squeezed to 1.75 bits per weight. It is optional, and our tests of it are still running. See *EXL3 models (experimental)*.
 - **Every session now has the compaction plugin or the task driver.** In a test without either, after many summaries a model no longer had the bugs it was asked to fix, and asked for them again. If the plugin your setup needs is missing, the launcher uses the other setup, or stops and says what to do.
 - **No cap on the length of one answer.** opencode normally cuts an answer off at 32,000 tokens. The launcher lifts that, as in our tests, so an answer ends only when the model stops or the context is full.
+- **You choose how much RAM a model may use.** The first time you pick a model that runs partly from system RAM, the launcher asks how much of the RAM it may use. More RAM makes it faster, but leaves less for your other programs. It suggests a number that leaves 3.5 GB for the desktop, opencode and a browser: about 11.8 GB on a 16 GB laptop. It remembers your answer; `llm-launch --ram` asks again. See *Models that run partly from system RAM*.
+- **The highest quality that fits is the default.** For those models the launcher now suggests the higher-quality K/V cache, q8_0, when it fits your RAM budget. The smaller one, q4_0, stays available, marked *faster, lower quality, not recommended*. For a model offered in several sizes, the download menu recommends the biggest that fits your RAM budget and marks smaller ones the same way. Turning MTP off is never marked: it only costs speed.
 - **Three ways for the agent to work; autonomous stays the default.** At each start the launcher asks *How should the agent work?* (a) as autonomously as possible, the tested mode; (p) plan first: it asks its questions up front, then works on its own; (i) interactive: it asks its questions up front and as they come up. Plan first and interactive are untested. Inside opencode, `/autonomous`, `/plan-first` and `/interactive` switch the current session. See *How the agent works*.
 
 ## One-time setup
@@ -143,19 +145,20 @@ It asks, in order:
    - For any other file it says there is none and runs without it.
    - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. On the 35B-A3B models it keeps the context and moves more of the model into system RAM instead (see *Models that run partly from system RAM*). The launcher's default follows that.
 3. **Images:** asked only if the model has an image file next to it. On the CPU (recommended) they cost no GPU memory. On the GPU, images are read faster, but there is less context.
+   - For a model that runs partly from system RAM, two more questions come first: how much RAM it may use (only the first time) and which K/V cache to use. See *Models that run partly from system RAM*.
 4. **Context:**
    - It suggests the tested maximum for the model and settings.
    - For a model it has no number for, you type one.
    - It remembers the context that worked for each model.
 
-For a model that runs partly from system RAM, it also says how much free RAM the model needs and how much there is. If there isn't enough, it warns you before starting.
+For a model that runs partly from system RAM, it also says how much RAM the model needs and how much is free. If the need is more than you allowed, or more than is free, it warns you before starting.
 
 5. **The lighter setup:** *Use the lighter setup, without the task driver? The task driver is much more reliable on complex tasks, but can take much longer.* The default is no (the driver), or your answer from last time.
 6. **How the agent should work:** *(a) as autonomously as possible*, *(p) plan first* or *(i) interactive*. Type `a`, `p` or `i`. The default is autonomous, or your answer from last time. See *How the agent works*.
 
 If the model server fails to start:
 - The launcher shows the error.
-- It says what to change: a smaller context, MTP off, or images on the CPU.
+- It says what to change: a smaller context, MTP off, images on the CPU, or the smaller K/V cache.
 - It offers to try again.
 
 When you quit opencode, it asks whether to stop the server.
@@ -190,11 +193,23 @@ Gemma 4 26B-A4B, Qwen 3.6 35B-A3B and Ornith 1.5 35B-A3B are bigger than the car
 
 **MTP on the two 35B-A3B models** made writing faster on the test card: 39 t/s for Qwen and 35 to 40 for Ornith, against 30 with it off. But the head needs GPU memory of its own: 1,126 MiB for Qwen and 720 MiB for Ornith. On these models a smaller context frees little room, so with MTP on, the launcher moves the experts of more layers into RAM instead: two more for Qwen, one more for Ornith. That layout is **estimated** from the measurements and has not been run on an 8 GB card yet. `llm-tune --fit` measures it on this laptop.
 
-**System RAM is the tight part on a 16 GB laptop.** While running, these models need about 10.5 to 11.5 GB of RAM. That covers the experts, the server's own working memory, and up to 2 GB of prompt cache. opencode and the desktop need about 1 GB more. So **close the web browser** and other large programs first. If RAM runs out, the model slows down a lot, or the server stops.
+**System RAM is the tight part on a 16 GB laptop.** While running, these models need about 10.5 to 11.5 GB of RAM. That covers the experts, the server's own working memory, and the prompt cache. opencode and the desktop need about 1 GB more. So **close the web browser** and other large programs first. If RAM runs out, the model slows down a lot, or the server stops.
 - The launcher shows the need and what is free before it starts.
 - When only MTP on would be short of RAM, it suggests MTP off.
 - `llm-tune`'s fit test checks RAM first, and watches for RAM running short while the context is full.
 - **MTP stays on by default.** If `llm-tune`'s fit test finds that MTP on does not fit on this laptop, in the GPU or in RAM, it measures MTP off right after. The launcher then suggests MTP off for that model.
+
+**How much RAM the model may use.** The first time you choose one of these models, the launcher asks:
+- *How much of the RAM may it use?* More RAM makes it faster, but leaves less for your other programs.
+- It suggests all of the RAM but 3.5 GB (a fifth on a bigger machine), which leaves room for the desktop, opencode and a browser. On a 16 GB laptop that is about 11.8 GB, enough for every layout above.
+- It remembers the answer, for `llm-tune` too. To change it: `llm-launch --ram`.
+
+With that budget:
+- **The prompt cache gets what the budget leaves**, from 0.5 to 4 GB. It holds earlier prompts, so the model does not have to read them again. That is where more RAM makes it faster. The tests used 2 GB.
+- **A layout that needs more than you allowed** is flagged before starting, and `llm-tune` skips it with a note. MTP off, or the smaller K/V cache, needs less.
+- **The K/V cache** (where the model keeps the conversation) defaults to **q8_0**, the higher quality, when its layout fits the budget. q8_0 takes more GPU memory than q4_0, so the experts of one to three more layers stay in RAM, and writing is somewhat slower. **q4_0** stays available, marked *faster, lower quality, not recommended*. Every number in the table above was measured with q4_0, so the q8_0 layouts are **estimated** until `llm-tune --fit` measures them.
+- **For an estimated layout, `llm-tune --fit` first finds the layout itself.** It finds the fewest layers whose experts must stay in RAM for the suggested context to load, within your budget, and keeps that layout for the launcher. Fewer layers in RAM run faster. That takes a few extra minutes per setting.
+- **If you have several sizes of one model,** the model list marks a smaller one *faster, lower quality, not recommended* when a bigger one fits your budget. The download menu does the same, and only offers the recommended size when it is new.
 
 ### EXL3 models (experimental)
 
@@ -415,6 +430,6 @@ The Uncensored Bonsai 2.5 edit runs with Bonsai 2.5's settings.
     - a task checklist that marks each item of the request as done, in progress, or not started. The model is asked to make its todo list match it.
   - Each time a session is summarized, the plugin also saves the whole conversation so far to a text file in `~/.local/share/opencode/history/`.
   - the same interaction-mode plugin, and no cap on the length of one answer.
-- **`~/.config/llm-launch/`:** your choices, downloaded plugins, and `llm-tune`'s measurements.
+- **`~/.config/llm-launch/`:** your choices (the RAM budget among them), downloaded plugins, and `llm-tune`'s measurements and the layouts it chose.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
 - **`~/.cache/llm-launch/`:** the model server's logs.
