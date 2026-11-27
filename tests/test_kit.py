@@ -1029,6 +1029,18 @@ class TestPolyStrata(unittest.TestCase):
         self.assertIs(asked[1][1], True)                                       # on by default (Kyle 11-27), the cost said in the option
         self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", None, "polystrata"))   # its experts fit: PolyStrata's own choice
         self.assertEqual((c["mtp"], c["draft_path"]), (True, os.path.join(self.t, "dspark-Inkling-2-Mini-Q8_0.gguf")))
+        # it just failed to start with drafting on: off is suggested, and the failure text offers it
+        asked.clear()
+        with mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
+             mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
+             mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch("builtins.print"):
+            c = L.choose_poly({"ram_budget_mib": self.budget, "_mtp_failed": {m["name"]: True}}, m)
+        self.assertEqual((asked[1][1], c["mtp"], c["draft_path"]), (False, False, None))
+        out = []
+        with tempfile.NamedTemporaryFile("w", suffix=".log") as f, mock.patch.object(L, "gpu_busy_advice", lambda i: []), \
+             mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+            L.explain_poly_failure(f.name, {"mtp": True})
+        self.assertTrue(any("drafting off" in l for l in out), out)
         text = "\n".join(printed)
         self.assertIn("measured by the lab", text)
         asked.clear()
@@ -1131,11 +1143,11 @@ class TestKyleFeedback1127(unittest.TestCase):
         for n in names:
             b = L.blurb({"name": n})
             self.assertTrue(b, n)
-            self.assertTrue(12 <= len(b.split()) <= 26, (n, len(b.split()), b))
+            self.assertTrue(15 <= len(b.split()) <= 25, (n, len(b.split()), b))           # Kyle: about 15 to 25 words
             self.assertIsNone(C.BANNED.search(b))
         for sig, r in L.EXL3_RECOMMENDED.items():
             b = L.blurb({"name": "x", "engine": "exl3", "exl3": {"sig": sig}})
-            self.assertTrue(b and 12 <= len(b.split()) <= 26, b)
+            self.assertTrue(b and 15 <= len(b.split()) <= 25, b)
         self.assertIn("8 GB", L.blurb({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"}))
         self.assertIn("Qwen 3.6", L.blurb({"name": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"}))
         self.assertNotEqual(L.blurb({"name": "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf"}), L.blurb({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"}))

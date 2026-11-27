@@ -241,7 +241,7 @@ DOWNLOADS = [
 # install-polystrata.sh into ~/polystrata: its repository at v0.2.20-poly.6, its ready-made Linux engine (strata-poly,
 # CUDA 13: NVIDIA driver 580 or newer), Python 3.12 with its pinned packages. Per file (the sizes and numbers are its
 # setup.py's, FAMILIES at that commit): arena_gb = the routed experts (GB), beside_gb = the VRAM before any expert (GiB,
-# at 32K), rank = higher is higher quality. The defaults are full quality (Kyle 11-27): no --tail-skip, --attn-requant or
+# at 32K; for Gemma 4 and Inkling 2 it includes their draft model's, as setup.py says), rank = higher is higher quality. The defaults are full quality (Kyle 11-27): no --tail-skip, --attn-requant or
 # --loop-bf16 (setup's lossy "small card" settings, offered as faster and lower quality), "answer_room": false, the K/V
 # cache in 8 bits (q8_0; Gemma 4's int8 is the same Q8_0 rule), the maker's sampling in the config's sampling block, and
 # drafting on (Kyle 11-27: drafting on by default, off as the option; draft_kind "own": the block in the model's file,
@@ -297,7 +297,7 @@ EXL3_CACHE_HI = "8,8"       # the 8-bit cache, the default where it holds the co
 EXL3_RECOMMENDED = {
     "model-00001-of-00002.safetensors:8587658013": {"label": "Qwen3.8-27B EXL3 1.75 bpw", "ctx": {"mtp_off": 57344, "mtp_on": 34816},
                                                     "ctx8": {"mtp_off": 30208, "mtp_on": 18432},
-                                                    "mtp_default": True, "draft_n": 2, "cache_mode": "4,4",
+                                                    "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
 # (the system prompt is prompts/v1-2.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
@@ -1010,7 +1010,11 @@ def choose_poly(st, model):
         print(f"   {D}Its draft model file, {info['draft_file'][0]}, is not next to it, so it runs without one (choose d to get it).{N}")
     else:
         print("   On is usually faster; off frees the GPU memory it takes for more of the model, or a longer context.")
-        draft = yes(f"Use drafting? ({info['draft_note']})", default=mem.get("draft", True))
+        default = mem.get("draft", True)                  # Kyle 11-27: on by default, off the option
+        if st.get("_mtp_failed", {}).get(model["name"]):  # it just failed to start with drafting on: suggest it off
+            default = False
+            print(f"   {D}It did not start with drafting on just now: drafting off leaves more room.{N}")
+        draft = yes(f"Use drafting? ({info['draft_note']})", default=default)
     print(f"\n   {D}K/V cache: {info['kv']} (8 bits" + (", the q8_0 rule" if info["kv"] != "q8_0" else "") + f").{N}")
     key = "engine=polystrata" + (",small-card" if small else "")
     last = st.get("_tried", {}).get(f"{model['name']}|{key}") or mem.get("ctx", {}).get(key)
@@ -1081,7 +1085,7 @@ def explain_poly_failure(log, c):
     for l in (errs[-15:] or lines[-20:]): print("   " + l[-220:])
     print(f"\n   (full log: {log}; the engine's own log is next to its config in {LOG_DIR.replace(HOME, '~', 1)}/polystrata-*)\n")
     print(f"{B}You can:{N}")
-    print("   a) use a smaller context")
+    print("   a) use a smaller context" + (", or turn drafting off (it takes GPU memory)" if c.get("mtp") else ""))
     print("   b) check the NVIDIA driver: PolyStrata's engine needs 580 or newer (nvidia-smi shows it)")
     print("   - and check nothing else is using the GPU:")
     for line in gpu_busy_advice("     "): print(line)
@@ -1769,11 +1773,11 @@ def inventory(st):
 BLURBS = [
     (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 3 to 4 of 5 problems in early tests on a laptop like this."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned further for coding; strong at working out what causes a bug. Needs system RAM for its experts."),
-    (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size and speed. Not tested for coding yet."),
+    (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed. It has the same size, speed and context as Bonsai 2.5."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
     (("Qwen3.6-35B-A3B", "Qwen_Qwen3.6-35B-A3B"), "A general-purpose base model; in our early tests it was weaker at coding than Ornith, which is built on it."),
     (("gemma-4-26B-A4B",), "Google's mixture-of-experts model, with a draft model for faster writing. Not tested on a laptop like this one yet."),
-    (("Qwen3.8-27B",), "The strongest base model here, squeezed to 1 bit so it fits the card. Experimental: how well it codes this small is still being tested."),
+    (("Qwen3.8-27B",), "The strongest base model here, squeezed very small (1-bit files) to fit the card. Experimental: how well it codes this small is unknown."),
     (("Ternary-Bonsai-2-9B",), "Small and quick, with room for a very long context; in our tests it often finished fast with a fix that did not work."),
     (("Ornith-1.5-9B",), "A small Ornith with a long context; in our tests it fixed 3 of 14 bugs and often repeated itself without changing anything."),
 ]
