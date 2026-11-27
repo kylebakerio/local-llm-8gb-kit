@@ -613,10 +613,13 @@ def meminfo():
 def ram_check(model, mtp, proj=None, proj_gpu=False, avail=None, kv=None, cache=None):
     """{need, avail, short} in MiB: what the server needs in system RAM (its weights there, its working memory and the
     prompt cache: `cache` MiB, the tested 2048 when not given), what is available now (MemAvailable), and how much is
-    missing to also leave RAM_HEADROOM_MIB for opencode and the desktop (0: enough; avail None: unknown)."""
-    need = round(ram_resident_mib(model, mtp, proj, proj_gpu, kv) + RAM_ANON_MIB + (CACHE_RAM_MIB if cache is None else cache))
+    missing to also leave RAM_HEADROOM_MIB for opencode and the desktop (0: enough; avail None: unknown). The cache fills
+    only as prompts are kept, so what must be free now counts at most the tested 2048 of it."""
+    cache = CACHE_RAM_MIB if cache is None else cache
+    base = ram_resident_mib(model, mtp, proj, proj_gpu, kv) + RAM_ANON_MIB
+    need, now = round(base + cache), round(base + min(cache, CACHE_RAM_MIB))
     if avail is None: avail = meminfo().get("MemAvailable")
-    return {"need": need, "avail": avail, "short": max(0, need + RAM_HEADROOM_MIB - avail) if avail is not None else 0}
+    return {"need": need, "avail": avail, "short": max(0, now + RAM_HEADROOM_MIB - avail) if avail is not None else 0}
 
 
 def gib(mib): return f"{mib / 1024:.1f} GB"

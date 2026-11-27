@@ -87,6 +87,10 @@ class TestRamCheck(unittest.TestCase):
         self.assertEqual(r["short"], 0)
         r = L.ram_check(self.m.model, False, avail=1000)
         self.assertGreater(r["short"], 0)
+        ok = 410 + L.RAM_ANON_MIB + L.CACHE_RAM_MIB + L.RAM_HEADROOM_MIB + 1
+        r = L.ram_check(self.m.model, False, avail=ok, cache=4096)          # a budget's bigger cache fills only as it is used
+        self.assertEqual((r["need"], r["short"]), (round(410 + L.RAM_ANON_MIB + 4096), 0))
+        self.assertGreater(L.ram_check(self.m.model, False, avail=ok, cache=1024)["need"], 0)
 
 
 class TestTuneSteps(unittest.TestCase):
