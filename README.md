@@ -77,6 +77,8 @@ nvidia-smi
 sudo apt update && sudo apt install system76-driver-nvidia
 ```
 
+The mixture-of-experts models run on PolyStrata, whose engine needs **580 or newer** (see *Models on PolyStrata*). The rest of the kit works from 570.
+
 ### 3. Get this kit and run its setup
 
 ```bash
