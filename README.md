@@ -214,7 +214,7 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 - *How much of the RAM may it use?* More RAM makes it faster, but leaves less for your other programs.
 - It suggests all of the RAM but 3.5 GB (a fifth on a bigger machine), which leaves room for the desktop, opencode and a browser. On a 16 GB laptop that is about 11.8 GB.
 - It remembers the answer. To change it: `llm-launch --ram`.
-- PolyStrata then holds that much RAM, less about 3 GB for its server, for the experts the GPU has no room for. That split is our estimate: in the lab's runs PolyStrata chose by itself.
+- PolyStrata chooses by itself how much RAM to hold for the experts the GPU has no room for. Your answer is a ceiling: when PolyStrata would hold more than it, less about 3 GB for its server, the launcher caps it there. That 3 GB is our estimate.
 - If less RAM is free than you allowed, the launcher says so before starting. Close the web browser and other large programs first.
 
 **Settings, at full quality by default:**

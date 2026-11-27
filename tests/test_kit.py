@@ -1012,7 +1012,7 @@ class TestPolyStrata(unittest.TestCase):
              mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
             c = L.choose_poly({"ram_budget_mib": self.budget}, m)
         self.assertEqual(asked, [("Use them? (faster, lower quality, not recommended)", False)])
-        self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", self.budget - L.POLY_SERVER_MIB, "polystrata"))
+        self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", None, "polystrata"))   # its experts fit: PolyStrata's own choice
         text = "\n".join(printed)
         self.assertIn("measured by the lab", text); self.assertIn("Drafting: off", text)
         asked.clear()
@@ -1021,6 +1021,20 @@ class TestPolyStrata(unittest.TestCase):
              mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000}), mock.patch.object(L, "scan_models", lambda st: [q]), mock.patch("builtins.print"):
             c = L.choose_poly({"ram_budget_mib": self.budget}, q)
         self.assertEqual((asked, c["ctx"]), ([], 65536))                       # no small-card settings for Gemma; setup's default context
+
+    def test_the_ram_budget_only_ever_lowers_polystratas_own_choice(self):
+        """PolyStrata holds all the experts outside the GPU when they fit in free RAM, else free RAM less 4 GiB: the budget
+        (less the server's part) is passed only when it is lower, so it is a ceiling, never more than the engine takes."""
+        big, pick = "Inkling-2-Mini-UD-Q4_K_XL.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+        ours = self.budget - L.POLY_SERVER_MIB
+        self.assertIsNone(L.poly_ram_flag(pick, self.budget, 14000))            # its 7.5 GB fit: nothing passed
+        self.assertEqual(L.poly_ram_flag(big, self.budget, 14000), ours)         # 11.2 GB would all be held: the budget caps it
+        self.assertEqual(L.poly_ram_flag(big, self.budget, 11000), ours)         # 10.4 GiB still fit in 11000 free: capped
+        self.assertIsNone(L.poly_ram_flag(big, self.budget, 10000))              # they do not: PolyStrata takes 10000 - 4096 < ours
+        self.assertEqual(L.poly_ram_flag(big, 8192, 14000), 8192 - L.POLY_SERVER_MIB)
+        m = self.model(big)
+        cfg = L.poly_config(m, {"ctx": 65536, "experts_mib": None, "small_card": False}, 8090, "/p/pack", "/p/log")
+        self.assertNotIn("--ram-experts-mib", cfg["args"])
 
     def test_old_files_and_a_missing_engine_are_refused_with_what_to_do(self):
         printed = []

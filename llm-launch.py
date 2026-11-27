@@ -904,6 +904,16 @@ def poly_experts_mib(budget):
     return max(1024, int(budget) - POLY_SERVER_MIB)
 
 
+def poly_ram_flag(name, budget, avail):
+    """--ram-experts-mib for this size, or None to leave PolyStrata's own choice: it holds all the experts outside the GPU
+    when they fit in the RAM free now, else what is free less 4 GiB. The budget (less the server's part) is passed only
+    when it is lower, so it is a ceiling, never more than the engine would take by itself."""
+    ours = poly_experts_mib(budget)
+    outside = poly_outside_gb(POLY[name]) * 1e9 / 2**20
+    own = outside if avail is None or outside <= avail else avail - 4096
+    return ours if ours < own else None
+
+
 def poly_held_gb(info):
     """About the GB of a size's experts an 8 GB card holds (PolyStrata setup's poly_held_gb, at 32K)."""
     return min(info["arena_gb"], max(0.0, POLY_VRAM_GIB - info["beside_gb"]) * 1.073741824)
@@ -966,6 +976,7 @@ def choose_poly(st, model):
     adv = poly_advice(model["name"], budget, [m["name"] for m in scan_models(st)])
     if adv.startswith("faster"): print(f"   {R}A bigger size of this model fits the RAM you allowed:{N} this one is {adv}.")
     avail = meminfo().get("MemAvailable")
+    flag = poly_ram_flag(model["name"], budget, avail)
     if avail is not None and budget + RAM_HEADROOM_MIB > avail:
         print(f"   {R}Only {gib(avail)} of RAM is free now{N}: close other programs first (a web browser often holds 1-3 GB).")
     small = False
@@ -991,16 +1002,16 @@ def choose_poly(st, model):
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
     return {"engine": "polystrata", "mtp": info["draft"], "proj": None, "proj_gpu": False, "ctx": ctx, "key": key, "kv": info["kv"],
-            "small_card": small, "experts_mib": experts, "draft_n": 0}
+            "small_card": small, "experts_mib": flag, "draft_n": 0}
 
 
 def poly_config(model, c, port, pack, log):
-    """PolyStrata's run config for one model (its server reads it): the engine and its arguments, the tokenizer pack, the
-    CUDA libraries, the maker's sampling in full, "answer_room": false, and full quality unless the small-card settings
-    were chosen."""
+    """PolyStrata's run config for one model (its server reads it): the engine and its arguments (--ram-experts-mib only
+    when the RAM budget caps what PolyStrata would hold: poly_ram_flag), the tokenizer pack, the CUDA libraries, the
+    maker's sampling in full, "answer_room": false, and full quality unless the small-card settings were chosen."""
     info = POLY[model["name"]]
     args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
-            "--kv", info["kv"], "--ram-experts-mib", str(c["experts_mib"])]
+            "--kv", info["kv"]] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
     if not info["draft"] and info["family"] in ("Qwen 3.6 35B-A3B", "Ornith 1.5 35B-A3B"): args.append("--no-draft")   # their file's own block
     if c.get("small_card") and info.get("small_card"): args += info["small_card"]
     cfg = {"exe": poly_engine(), "args": args, "cwd": poly_terminal(), "tokenizer": os.path.join(pack, "tokenizer"),
