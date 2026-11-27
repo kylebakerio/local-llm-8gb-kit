@@ -231,7 +231,7 @@ class TestCheckKit(unittest.TestCase):
 
     def test_any_task_driver_build_counts_as_the_driver(self):
         """The rule 'compaction-anchor with reinsert, or a task driver' accepts the 0.4.1 build (the default again) as
-        well as 0.4.2 (Kyle 11-27: back to 0.4.1 while 0.4.2.1 is tested)."""
+        well as 0.4.2 (Kyle 11-27: back to 0.4.1 while the next version is tested)."""
         for f in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js"):
             self.assertEqual(self.bad(self.SP, dict(self.TD, file=f)), [], f)
             self.assertEqual(C.kind({"file": f}), "task-driver")
@@ -917,17 +917,21 @@ class TestLayoutSearch(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_the_fewest_layers_that_load_within_the_budget(self):
+        """It loads from 26 layers in RAM, but leaves the 512 MiB margin only from 28 (300 MiB more per layer)."""
         tried = []
         def fake_start(server, model, ctx, s, log):
             tried.append(s["cpu_layers"]); return None, s["cpu_layers"] >= 26
-        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch("builtins.print"):
+        free = lambda idx: (7000, (tried[-1] - 26) * 300 + 100)
+        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch.object(T, "mem", free), \
+             mock.patch("builtins.print"):
             n, ok = T.fit_layout("srv", self.m, {"mtp": False, "kv": "q8_0", "budget": None}, 88064, "0", self.tmp.name)
-        self.assertEqual((n, ok), (26, True))
+        self.assertEqual((n, ok), (28, True))
         self.assertEqual(tried[0], 40)                        # the most first, then halving down from there
         self.assertTrue(set(tried) <= set(range(23, 41)))     # never below the estimate (27) minus four
         budget = L.ram_resident_mib(self.m, False, kv="q8_0", n=24) + L.RAM_ANON_MIB + L.CACHE_MIN_MIB + 1
         tried.clear()
-        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch("builtins.print"):
+        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch.object(T, "mem", free), \
+             mock.patch("builtins.print"):
             n, ok = T.fit_layout("srv", self.m, {"mtp": False, "kv": "q8_0", "budget": budget}, 88064, "0", self.tmp.name)
         self.assertEqual((n, ok, tried), (24, False, [24]))  # the budget allows 24 at most, and 24 does not load
 
@@ -939,6 +943,7 @@ class TestLayoutSearch(unittest.TestCase):
         k = L.setting_key(self.QWEN, False, False, None, "q8_0")
         self.assertEqual(k, "mtp=off,images=cpu,kv=q8_0,ram_layers=27")            # estimated
         with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch.object(T, "fit", fake_fit), \
+             mock.patch.object(T, "mem", lambda idx: (6000, T.LAYOUT_MARGIN_MIB)), \
              mock.patch.object(L, "ram_check", lambda *a, **kw: {"need": 9000, "avail": 14000, "short": 0}), mock.patch("builtins.print"):
             rec = T._tune_one("srv", self.m, s, k, "0", "gpu", 131072, self.tmp.name, 0, None, "fit", False)
         self.assertEqual(rec["suggested"], 88064)

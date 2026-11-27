@@ -52,6 +52,9 @@ B, D, R, N = L.B, L.D, L.R, L.N
 TUNED = os.path.join(L.STATE_DIR, "tuned.json")
 PORT = 8095
 HEADROOM_MIB = 64
+LAYOUT_MARGIN_MIB = 512   # a layout the fit test chooses leaves this much of the GPU free once loaded (the tested layouts
+                          # left 0.5-0.8 GB at their fullest): a long request still needs some, and on these models a
+                          # smaller context frees almost none
 MOE_FIT_MAX = 131072   # the fit search's ceiling for a model with experts in RAM: it reads prompts at ~150 tokens/s, so a
                        # full-prompt check at 262k would take most of an hour (the tests ran at 88k)
 CURRENT = [None]
@@ -410,9 +413,9 @@ def fit(server, model, s, idx, native, logdir, info=None):
 
 def fit_layout(server, model, s, target, idx, logdir):
     """For an estimated mixture-of-experts layout: the fewest layers (in the model's RAM order) whose experts stay in
-    system RAM for `target` tokens of context to load, within the RAM budget (s["budget"]); fewer layers in RAM run
-    faster. Starts at most four layers below the estimate. Returns (n, loaded at the target): when even the most the
-    budget allows does not load, that most, and the fit test then finds the context that does."""
+    system RAM for `target` tokens of context to load with LAYOUT_MARGIN_MIB of the GPU left free, within the RAM budget
+    (s["budget"]); fewer layers in RAM run faster. Starts at most four layers below the estimate. Returns (n, it held the
+    target): when even the most the budget allows does not, that most, and the fit test then finds the context that does."""
     name, mtp, kv = model["name"], s["mtp"], s.get("kv")
     est = L.cpu_layers_for(name, mtp, kv) or 0
     top = len(L.ram_order(name)) or est
@@ -423,9 +426,12 @@ def fit_layout(server, model, s, target, idx, logdir):
     lo = min(max(0, est - 4), hi)
     def loads(n):
         p, ok = start(server, model, target, dict(s, cpu_layers=n), os.path.join(logdir, f"layout-{n}.log"))
+        free = mem(idx)[1] if ok else None
         stop()
-        print(f"   experts of {n:>2} layers in RAM: {'loads' if ok else 'does not fit'} at {target:,} tokens", flush=True)
-        return ok
+        good = ok and free is not None and free >= LAYOUT_MARGIN_MIB
+        print(f"   experts of {n:>2} layers in RAM: " + (f"loads, {free:,} MiB of the GPU free" + ("" if good else f" (less than {LAYOUT_MARGIN_MIB})")
+              if ok else "does not fit") + f" at {target:,} tokens", flush=True)
+        return good
     print(f"{B}Layout{N}: the layout for these settings is estimated; finding how many layers' experts must stay in RAM "
           f"(fewer is faster; at most {hi} within the {L.gib(budget) if budget else 'unlimited'} budget)", flush=True)
     if not loads(hi): return hi, False
