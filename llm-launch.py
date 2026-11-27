@@ -44,8 +44,6 @@ opencode gets the plugins and settings kit.json names, for these sessions only. 
 A newer tested setup arrives as a kit update (--update).
 EXL3 models (experimental): a folder whose config.json says quant_method "exl3" runs on TabbyAPI + exllamav3 instead
 (install-exl3.sh installs them into ~/exl3); the launcher writes TabbyAPI's config.yml with the lab's settings.
-Inkling 2 Mini runs on mainline llama.cpp (install-mainline.sh, into ~/llama-mainline; it needs glibc 2.38, Pop!_OS 24.04
-or newer), with its DSpark draft model next to it as the draft (draft-dspark).
 Files it writes: ~/.config/llm-launch/ (your choices, downloaded plugins, llm-tune's measurements), ~/.cache/llm-launch/
 (server logs), and the model entry in ~/.config/opencode/opencode.json (a backup is kept next to it the first time).
 Python 3.8+, standard library only.
@@ -65,8 +63,8 @@ PROVIDER = "llama-local"
 KV = "q4_0"                 # K/V cache type used in every tested number below (the keys of those measurements)
 # Kyle 11-27: never an f16 K/V cache on the kit's laptop. q8_0 by default; q4_0 only where q8_0 does not hold the context the
 # kit gives the model (the tested or measured one; a smaller context typed at the launcher gets q8_0 where it holds). Dense models:
-# the cache type follows the context (q8_0 up to what it holds, q4_0 above). Mixture-of-experts models: q8_0 when its
-# layout fits the RAM budget (their cache is small: q8_0 costs a few expert layers in RAM, not context).
+# the cache type follows the context (q8_0 up to what it holds, q4_0 above). (Mixture-of-experts models run on
+# PolyStrata, POLY below: q8_0 there, Gemma 4's int8.)
 KV_DEFAULT = "q8_0"
 VRAM_FIT_MIB = 7800         # GPU memory a model may fill on the 8 GB card, for the q8_0 estimate below (8 GB less the driver's part)
 DEFAULT_PORT = 8080
@@ -95,98 +93,43 @@ RECOMMENDED = {
     # not measured, inferred: the uncensored edit of Bonsai 2.5 27B (kelsey1337's MTP repack), the same size and tensor
     # layout as the stock -mtp file, so the same numbers
     "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"mtp_off": 88064, "mtp_on": 41984, "mib_per_1k": 18.55, "inferred": True},
-    # Mixture-of-experts models bigger than the card: the experts (blk.N.ffn_*_exps) of layers 0 .. cpu_layers-1 stay in
-    # system RAM (-ot ...=CPU, read through mmap); the rest of the model and the K/V cache are on the GPU. Measured on the
-    # test GPU at 88,064 tokens with MTP off: Gemma 4 26B-A4B 7,418 MiB peak (experts of layers 0-19 in RAM), Qwen 3.6 /
-    # Ornith 1.5 35B-A3B 7,218 MiB (layers 0-24), all three under the 8 GB cap. Their K/V cache is small (about 5.5 MiB
-    # per 1,000 tokens), so a smaller context frees little: the MTP heads' memory (measured: Qwen 1,126 MiB, Ornith
-    # 720 MiB) is made room for by moving more layers' experts to RAM instead (Qwen layers 25-26: 634 MiB, Ornith layer
-    # 25: 340 MiB). That MTP-on layout is "estimated" (worked out from the measured numbers, not run under the 8 GB cap):
-    # llm-tune --fit measures it on this machine.
-    # Every number above is with the q4_0 K/V cache. With q8_0 (the higher-quality cache, the default for these models when
-    # the RAM budget allows it) the cache takes 8.5 / 4.5 as much: the layout then moves the experts of enough further
-    # layers to RAM to make room for the difference at that context (kv_layers_extra), "estimated" until llm-tune measures
-    # it. layer_mib: each layer's experts in MiB, in layer order (from the pinned files' headers); kv_mib_per_1k: the q4_0
-    # cache per 1,000 tokens; embd_mib: the token embeddings (in RAM too).
-    "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf":  {"mtp_off": 88064, "cpu_layers": {"mtp_off": 20}, "kv_mib_per_1k": 5.5,
-                                           "layer_mib": [344.1] * 29 + [514.3], "embd_mib": 748.0},
-    "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf":  {"mtp_off": 88064, "mtp_on": 88064, "cpu_layers": {"mtp_off": 25, "mtp_on": 27},
-                                           "estimated": ["mtp_on"], "kv_mib_per_1k": 5.5, "layer_mib": [340.0] * 5 + [294.0, 294.0, 340.0] * 10 + [340.0] * 5,
-                                           "embd_mib": 208.4},
-    "Ornith-1.5-35B-A3B-IQ3_XXS.gguf":    {"mtp_off": 88064, "mtp_on": 88064, "cpu_layers": {"mtp_off": 25, "mtp_on": 26},
-                                           "estimated": ["mtp_on"], "kv_mib_per_1k": 5.5, "layer_mib": [340.0] * 5 + [294.0, 294.0, 340.0] * 10 + [340.0] * 5,
-                                           "embd_mib": 208.4},
-    # Inkling 2 Mini (Thinking Machines, Apache-2.0; 26.2B in all, 3.4B active): runs on mainline llama.cpp only (ENGINES),
-    # 24 stored layers whose middle twelve (6-17, RECOMMENDED "loop") run three times for each token, so the experts of
-    # the layers outside the loop go to RAM first. Not measured on an 8 GB card: each layout is ESTIMATED from the pinned
-    # files' headers with a rule that gives back the measured Qwen 3.6 (25 layers) and Gemma 4 (20) layouts: the GPU part
-    # (all but the experts in RAM and the token embeddings) + the q4_0 cache at 88,064 tokens (9 MiB per 1,000: 8 of its
-    # 48 passes keep the whole context, the rest a 1,024-token window) + 800 MiB of working memory + 800 MiB for the
-    # DSpark draft model when it is on, within 7,500 MiB. llm-tune --fit finds the layout itself (fit_layout).
-    "Inkling-2-Mini-UD-Q2_K_XL.gguf": {"mtp_off": 88064, "mtp_on": 88064, "cpu_layers": {"mtp_off": 9, "mtp_on": 12}, "estimated": ["mtp_off", "mtp_on"],
-                                       "kv_mib_per_1k": 9.0, "loop": [6, 18], "family": "Inkling-2-Mini", "rank": 2, "embd_mib": 234.7,
-                                       "layer_mib": [217.7, 217.7, 217.7, 217.7, 217.7, 349.3, 217.7, 349.3, 369.6, 389.8, 369.6, 389.8, 258.2, 258.2, 258.2, 389.8, 389.8, 389.8, 389.8, 389.8, 379.7, 298.7, 298.7, 298.7]},
-    "Inkling-2-Mini-UD-Q3_K_XL.gguf": {"mtp_off": 88064, "mtp_on": 88064, "cpu_layers": {"mtp_off": 15, "mtp_on": 17}, "estimated": ["mtp_off", "mtp_on"],
-                                       "kv_mib_per_1k": 9.0, "loop": [6, 18], "family": "Inkling-2-Mini", "rank": 3, "embd_mib": 303.7,
-                                       "layer_mib": [369.6, 389.8, 389.8, 389.8, 430.3, 546.8, 546.8, 546.8, 546.8, 546.8, 546.8, 546.8, 430.3, 546.8, 546.8, 546.8, 546.8, 546.8, 430.3, 460.7, 460.7, 460.7, 430.3, 430.3]},
-    "Inkling-2-Mini-UD-Q4_K_XL.gguf": {"mtp_off": 88064, "mtp_on": 88064, "cpu_layers": {"mtp_off": 16, "mtp_on": 18}, "estimated": ["mtp_off", "mtp_on"],
-                                       "kv_mib_per_1k": 9.0, "loop": [6, 18], "family": "Inkling-2-Mini", "rank": 4, "embd_mib": 469.3,
-                                       "layer_mib": [546.8] * 20 + [1032.8] * 4},
 }
 # the files the numbers above were measured with, per model (shown when a different file of that model is found)
 TESTED_FILES = {"Ternary-Bonsai-2.5-27B": "PTQ1_0 (or PTQ1_0-mtp)", "Ternary-Bonsai-2-9B": "PTQ1_0 or PQ2_0-MTP-Q8_0",
-                "Ornith-1.5-9B": "Q4_K_M", "Ornith-1.5-35B-A3B": "IQ3_XXS (bartowski)", "Qwen_Qwen3.6-35B-A3B": "IQ3_XXS (bartowski)",
-                "gemma-4-26B-A4B-it": "UD-IQ4_XS (unsloth)", "Qwen3.8-27B": "UD-IQ1_S or UD-IQ1_M (unsloth; being tested)",
-                "Inkling-2-Mini": "UD-Q3_K_XL (unsloth, the mainline layout; being tested)"}
+                "Ornith-1.5-9B": "Q4_K_M", "Qwen3.8-27B": "UD-IQ1_S or UD-IQ1_M (unsloth; being tested)"}
 # files being tested for 8 GB that have no numbers yet: you choose their context, llm-tune --fit measures them
 BEING_TESTED = {"Qwen3.8-27B-UD-IQ1_S.gguf", "Qwen3.8-27B-UD-IQ1_M.gguf"}
 # Each model's own recommended sampling (thinking mode; Ornith: its "precise coding" set), from the model cards and the
 # GGUF files' general.sampling keys, as llama-server flags: always all five (temperature, top-p, top-k, min-p, presence
 # penalty) and never greedy (Kyle 11-27). Each GGUF's own general.sampling values win where the file has them (the
 # Bonsai 2.5 27B files, stock and uncensored, say min-p 0.05; the earlier tests ran it with 0); 0 only where no maker
-# gives a value (min-p for Qwen 3.6, Gemma 4, Qwen3.8-27B: their tests ran with llama.cpp's own default, 0.05). Ornith
-# keeps its card's "precise coding" temperature 0.6 (its 35B-A3B file says 1.0) until the lab's temperature test.
-# tests/test_kit.py holds the values read from the pinned files' headers. A file not listed gets its GGUF's values.
+# gives a value (min-p for Qwen3.8-27B). Ornith keeps its card's "precise coding" temperature 0.6 until the lab's
+# temperature test. tests/test_kit.py holds the values read from the pinned files' headers. A file not listed gets its
+# GGUF's values. (The PolyStrata models' sampling is in POLY.)
 SAMPLING = {
     "Ternary-Bonsai-2.5-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.05 --presence-penalty 0",           # its GGUF's general.sampling
     "Ternary-Bonsai-2-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.05 --presence-penalty 0",
     "Ternary-Bonsai-2-9B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.0 --repeat-penalty 1.0 --repeat-last-n 64",
     "Ornith-1.5": "--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",
-    "Qwen_Qwen3.6-35B-A3B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",   # its generation_config
-    "gemma-4-26B-A4B-it": "--temp 1.0 --top-p 0.95 --top-k 64 --min-p 0 --presence-penalty 0",     # Google's card
     "Qwen3.8-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",            # its generation_config (also in unsloth's GGUF)
-    "Inkling-2-Mini": "--temp 1.0 --top-p 1.0 --top-k 0 --min-p 0 --presence-penalty 0",           # generation_config: temperature 1.0 only; no truncation
 }
 # llama.cpp's own sampling defaults, passed explicitly for a file that says nothing about its makers' sampling
 ENGINE_SAMPLING = {"temp": 0.8, "top_p": 0.95, "top_k": 40, "min_p": 0.05}
-# MTP draft length: PrismML's preset for Bonsai 2.5 27B; 1 for the 35B-A3B models (fastest with their experts in RAM:
-# Qwen wrote 39 t/s at 1 vs 32 at 2, Ornith 40 vs 29); 2 for the rest
-DRAFT_N = {"Ternary-Bonsai-2.5-27B": 3, "Qwen_Qwen3.6-35B-A3B": 1, "Ornith-1.5-35B-A3B": 1,
-           "Inkling-2-Mini": 3}          # DSpark: the mainline build's default and its docs' Inkling example
+# MTP draft length: PrismML's preset for Bonsai 2.5 27B; 2 for the rest
+DRAFT_N = {"Ternary-Bonsai-2.5-27B": 3}
 # MTP heads that come as a separate file instead of inside the model file: unsloth's Qwen3.8-27B GGUFs ship one head,
 # MTP/mtp-Qwen3.8-27B-Q4_0.gguf, for every packing of the model (its own file holds no MTP layer). llama-server loads it
 # as the draft model of draft-mtp (-md FILE --spec-type draft-mtp; PrismML's build reads a file without the trunk layers
 # as MTP-only). Model file name prefix -> the head's path relative to the model's folder.
-# Inkling 2 Mini's draft model is a DSpark file next to it (the mainline format: unsloth's root file at the pinned
-# revision; the older 402 MB file is refused by its size), run as draft-dspark, and on by default like the built-in heads
-# (Kyle 11-27: drafting is on wherever there is a draft file; it never changes what the model writes).
-MTP_HEADS = {"Qwen3.8-27B-": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf", "Inkling-2-Mini-": "dspark-Inkling-2-Mini-Q8_0.gguf"}
-DRAFT_SPEC = {"Inkling-2-Mini-": "draft-dspark"}          # the --spec-type of a separate head (else draft-mtp)
-DRAFT_ON = {"Inkling-2-Mini-"}                            # separate heads on by default (the others: off until llm-tune measured)
+MTP_HEADS = {"Qwen3.8-27B-": "MTP/mtp-Qwen3.8-27B-Q4_0.gguf"}
 CACHE_RAM_MIB = 2048      # LLAMA_ARG_CACHE_RAM: llama.cpp's prompt cache in system RAM (every tested run used 2048)
 RAM_ANON_MIB = 1024       # the server's own working memory in system RAM, besides the weights it maps (0.6-1.0 GiB measured)
 RAM_HEADROOM_MIB = 1024   # system RAM to leave free besides the server: opencode and the desktop
-# The RAM budget (mixture-of-experts models only; asked once, kept in state.json as ram_budget_mib, changed with --ram):
-# how much system RAM the model server may use in all (its weights in RAM, its working memory, the prompt cache). The
-# suggestion leaves RAM_LEAVE_MIB (at least; a fifth of the RAM on a bigger machine) for the desktop, opencode and a
-# browser; on 16 GB that admits every tested layout. What the budget leaves after the weights and working memory goes to
-# the prompt cache, between CACHE_MIN_MIB and CACHE_MAX_MIB: more RAM, faster reuse of earlier prompts.
+# The RAM budget (the PolyStrata models only; asked once, kept in state.json as ram_budget_mib, changed with --ram): how
+# much system RAM the model server may use. The suggestion leaves RAM_LEAVE_MIB (at least; a fifth of the RAM on a bigger
+# machine) for the desktop, opencode and a browser.
 RAM_LEAVE_MIB = 3584
-CACHE_MIN_MIB, CACHE_MAX_MIB = 512, 4096
-# K/V cache types offered for mixture-of-experts models, higher quality first (their cache is small, so q8_0 costs a few
-# expert layers in RAM rather than context); dense models keep the tested q4_0
-KV_TYPES = ("q8_0", "q4_0")
-KV_BITS = {"q8_0": 8.5, "q4_0": 4.5}
+KV_BITS = {"q8_0": 8.5, "q4_0": 4.5}      # bits per value of each K/V cache type (the dense models' q8_0 estimate)
 DISK_MARGIN = 5 * 10**9   # free disk to keep after a download
 # models worth having, for the download menu: each pinned to a repository revision, every file checked by its sha256
 # (files: name, bytes, sha256; the first is the model, then its image projector if any). new: offered once after a kit
@@ -204,15 +147,6 @@ DOWNLOADS = [
     {"label": "Bonsai 2.5 27B Uncensored with the MTP head (kelsey1337's repack; being tested)",
      "repo": "kelsey1337/Ternary-Bonsai-2.5-27B-Uncensored-MTP-GGUF", "rev": "ad67f3e0770aefcdac514848ee3595d7edcdf7ad", "new": "2026-11-26",
      "files": [("Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf", 6232818944, "29331c5477242fad9f667cc428bcf18ab22f304ba6b02684bf9a37ae935e8e9c")]},
-    {"label": "Gemma 4 26B-A4B UD-IQ4_XS (experts in RAM; being tested)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
-     "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-26",
-     "files": [("gemma-4-26B-A4B-it-UD-IQ4_XS.gguf", 13597177568, "babd1e389d386352f71600765d37390f7dc993fbfad6725caccf996ffe34aecf")]},
-    {"label": "Qwen 3.6 35B-A3B IQ3_XXS (experts in RAM, MTP; being tested)", "repo": "bartowski/Qwen_Qwen3.6-35B-A3B-GGUF",
-     "rev": "5c2410d71524f4f72b023ce8daf7a80528226d5f", "new": "2026-11-26",
-     "files": [("Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", 15761446528, "4eb30af2df0dde76fe8d0a60f0e88f285ee668dcb1b8da892ee5c13dd6b00399")]},
-    {"label": "Ornith 1.5 35B-A3B IQ3_XXS (experts in RAM, MTP; being tested)", "repo": "bartowski/Ornith-1.5-35B-A3B-GGUF",
-     "rev": "64b0493d34a5ca4c1b4ad67bb99b41d74b4f07d6", "new": "2026-11-26",
-     "files": [("Ornith-1.5-35B-A3B-IQ3_XXS.gguf", 15340447392, "8918ccb9ee29abe3875efec0c3e86f0e35ef0b8a03e3f0e1c422869859a518d0")]},
     # Qwen3.8-27B at 1 bit (unsloth's UD-IQ1 packings): the size of Bonsai 2.5 27B, as a comparison for it. Their MTP head
     # is a separate file in the same repo (MTP_HEADS), downloaded into the MTP folder next to the model.
     {"label": "Qwen3.8-27B UD-IQ1_S (1 bit, the size of Bonsai 2.5) + its MTP head file (being tested)", "repo": "unsloth/Qwen3.8-27B-GGUF",
@@ -223,22 +157,6 @@ DOWNLOADS = [
      "rev": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9", "new": "2026-11-27",
      "files": [("Qwen3.8-27B-UD-IQ1_M.gguf", 6729166848, "1b5165a7149ea51e683c8eaf23372188ad9fc9d1a795386f7a1b558acf847dc6"),
                ("MTP/mtp-Qwen3.8-27B-Q4_0.gguf", 1369590656, "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e")]},
-    # Inkling 2 Mini (needs the mainline llama.cpp engine): unsloth's files at the revision whose root files are in the
-    # mainline layout (inkling2_loop; the same as its Mainline_Support/*.gguf_file) and whose root DSpark draft model is in
-    # the format merged mainline reads (has_markov_context). Three sizes: the menu recommends the biggest that fits the
-    # RAM budget (UD-Q3_K_XL on 16 GB), and only that one is offered when new.
-    {"label": "Inkling 2 Mini UD-Q2_K_XL + its DSpark draft model (experts in RAM; mainline engine; being tested)", "repo": "unsloth/Inkling-2-Mini-GGUF",
-     "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "mainline",
-     "files": [("Inkling-2-Mini-UD-Q2_K_XL.gguf", 9138716608, "b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1"),
-               ("dspark-Inkling-2-Mini-Q8_0.gguf", 503889952, "3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0")]},
-    {"label": "Inkling 2 Mini UD-Q3_K_XL + its DSpark draft model (experts in RAM; mainline engine; being tested)", "repo": "unsloth/Inkling-2-Mini-GGUF",
-     "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "mainline",
-     "files": [("Inkling-2-Mini-UD-Q3_K_XL.gguf", 13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"),
-               ("dspark-Inkling-2-Mini-Q8_0.gguf", 503889952, "3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0")]},
-    {"label": "Inkling 2 Mini UD-Q4_K_XL + its DSpark draft model (experts in RAM; mainline engine; being tested)", "repo": "unsloth/Inkling-2-Mini-GGUF",
-     "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "mainline",
-     "files": [("Inkling-2-Mini-UD-Q4_K_XL.gguf", 17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"),
-               ("dspark-Inkling-2-Mini-Q8_0.gguf", 503889952, "3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0")]},
     {"label": "Qwen3.8-27B EXL3 1.75 bits per weight (turboderp; EXL3 engine, experimental)", "kind": "dir",
      "repo": "turboderp/Qwen3.8-27B-exl3", "rev": "2c1a38c2de43eab08cc8fba99656dc488e698cfb", "subdir": "turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw", "needs": "exl3",
      "new": "2026-11-26",
@@ -408,113 +326,21 @@ def gguf_tensors(path):
     return _TENSORS[key]
 
 
-# ------------------------------------------------------------------ mixture-of-experts layout and system RAM
-EXPERTS = re.compile(r"blk\.(\d+)\.ffn_.*_exps")
-
-
-LAYOUTS = os.path.join(STATE_DIR, "layouts.json")   # the layouts llm-tune chose on this machine (an estimated one it moved)
-
-
-def load_layouts():
-    try:
-        with open(LAYOUTS) as f: return json.load(f)
-    except (OSError, ValueError): return {}
-
-
-def layout_key(name, mtp, kv=None):
-    return f"{name}|mtp={'on' if mtp else 'off'}" + (f",kv={kv}" if kv and kv != KV else "")
-
-
-def save_layout(name, mtp, kv, n):
-    """llm-tune keeps the layout it found here, so the launcher and its own next run use the same one."""
-    t = load_layouts(); t[layout_key(name, mtp, kv)] = int(n)
-    os.makedirs(STATE_DIR, exist_ok=True)
-    with open(LAYOUTS + ".tmp", "w") as f: json.dump(t, f, indent=1)
-    os.replace(LAYOUTS + ".tmp", LAYOUTS)
-
-
-def ram_order(name):
-    """The order in which layers' experts go to system RAM: layer order (the tested layouts), or for a model whose middle
-    layers run several times for each token (RECOMMENDED "loop": [start, end), Inkling 2 Mini's 6-17, three times),
-    the layers outside the loop first: an expert layer in RAM then costs one pass on the CPU, not three."""
-    rec = RECOMMENDED.get(name) or {}
-    n = len(rec.get("layer_mib") or []) or max((rec.get("cpu_layers") or {}).values() or [0])
-    loop = rec.get("loop")
-    if not loop: return list(range(n))
-    inside = list(range(loop[0], min(loop[1], n)))
-    return [i for i in range(n) if i not in inside] + inside
-
-
-def kv_layers_extra(name, mtp, kv, base):
-    """How many more layers (after the first `base` in RAM order) keep their experts in RAM to make room on the GPU for
-    a K/V cache bigger than the tested q4_0 one, at the setting's suggested context: 0 when it is q4_0 or unknown."""
-    rec = RECOMMENDED.get(name) or {}
-    sizes, per1k = rec.get("layer_mib"), rec.get("kv_mib_per_1k")
-    if not kv or kv == KV or not sizes or not per1k: return 0
-    ctx = rec.get("mtp_on" if mtp else "mtp_off") or rec.get("mtp_off") or 0
-    extra = per1k * (KV_BITS.get(kv, KV_BITS[KV]) / KV_BITS[KV] - 1) * ctx / 1000
-    order, k, freed = ram_order(name), 0, 0.0
-    while freed < extra and base + k < len(order):
-        freed += sizes[order[base + k]]; k += 1
-    return k
-
-
-def cpu_layers_for(name, mtp, kv=None):
-    """How many layers keep their experts in system RAM for this file, MTP setting and K/V cache type (None: everything
-    on the GPU): the layout llm-tune chose on this machine, else the tested (or estimated) one, plus the layers a
-    bigger K/V cache needs."""
-    base = ((RECOMMENDED.get(name) or {}).get("cpu_layers") or {}).get("mtp_on" if mtp else "mtp_off")
-    if base is None: return None
-    got = load_layouts().get(layout_key(name, mtp, kv))
-    if isinstance(got, int) and got >= 0: return got
-    return base + kv_layers_extra(name, mtp, kv, base)
-
-
-def layout_estimated(name, mtp, kv=None):
-    """Whether this layout was worked out rather than measured (an estimated table entry, or a K/V cache other than the
-    tested q4_0), and llm-tune has not chosen one here yet."""
-    rec = RECOMMENDED.get(name) or {}
-    if not rec.get("cpu_layers") or layout_key(name, mtp, kv) in load_layouts(): return False
-    return ("mtp_on" if mtp else "mtp_off") in (rec.get("estimated") or []) or bool(kv and kv != KV)
-
-
-def ram_layers(name, n):
-    """The layers whose experts stay in RAM for a layout of n layers (in RAM order), sorted."""
-    return sorted(ram_order(name)[:n]) if n else []
-
-
-def experts_override(layers, name=None):
-    """The -ot value that keeps these layers' experts in system RAM (a number n: layers 0 .. n-1, the tested runs' exact
-    pattern; with `name`, the first n in that model's RAM order)."""
-    if isinstance(layers, int): layers = ram_layers(name, layers) if name else list(range(layers))
-    return "blk\\.(" + "|".join(str(i) for i in layers) + ")\\.ffn_.*_exps.*=CPU"
+# ------------------------------------------------------------------ system RAM
+EXPERTS = re.compile(r"blk\.(\d+)\.ffn_.*_exps")          # a mixture-of-experts file's expert tensors
 
 
 def setting_key(name, mtp, images_gpu, proj=None, kv=None):
     """The key llm-tune saves a measurement under: 'mtp=off,images=cpu', plus ',kv=q8_0' for a K/V cache other than the
-    tested q4_0 and ',ram_layers=N' for a mixture-of-experts layout (a different layout is a different measurement)."""
-    k = f"mtp={'on' if mtp else 'off'},images={'gpu' if (proj and images_gpu) else 'cpu'}" + (f",kv={kv}" if kv and kv != KV else "")
-    n = cpu_layers_for(name, mtp, kv)
-    return k + (f",ram_layers={n}" if n else "")
+    tested q4_0 (the tested measurements' keys stay as they were)."""
+    return f"mtp={'on' if mtp else 'off'},images={'gpu' if (proj and images_gpu) else 'cpu'}" + (f",kv={kv}" if kv and kv != KV else "")
 
 
-def ram_resident_mib(model, mtp, proj=None, proj_gpu=False, kv=None, n=None):
-    """System RAM the model's weights keep while it runs: the experts of the layers kept in RAM (n of them in RAM order;
-    None: the layout for these settings), the token embeddings (llama.cpp keeps the input layer on the CPU), and the
-    image projector when it runs on the CPU. A file not on disk yet (the download menu): from RECOMMENDED's sizes."""
+def ram_resident_mib(model, mtp, proj=None, proj_gpu=False, kv=None):
+    """System RAM the model's weights keep while it runs on llama.cpp: the token embeddings (llama.cpp keeps the input
+    layer on the CPU), and the image projector when it runs on the CPU."""
     t = gguf_tensors(model["path"]) if model.get("path") else {}
-    n = (cpu_layers_for(model["name"], mtp, kv) or 0) if n is None else n
-    keep = set(ram_layers(model["name"], n))
-    if t:
-        b = t.get("token_embd.weight", 0)
-        for k, s in t.items():
-            m = EXPERTS.match(k)
-            if m and int(m.group(1)) in keep: b += s
-        b /= 2**20
-    else:
-        rec = RECOMMENDED.get(model["name"]) or {}
-        sizes = rec.get("layer_mib") or []
-        b = (rec.get("embd_mib") or 0) + sum(sizes[i] for i in keep if i < len(sizes))
+    b = t.get("token_embd.weight", 0) / 2**20
     if proj and not proj_gpu:
         try: b += os.path.getsize(proj) / 2**20
         except OSError: pass
@@ -536,8 +362,8 @@ def ram_budget(st):
 
 
 def ask_ram_budget(st, again=False):
-    """How much system RAM a mixture-of-experts model may use: asked once (again with llm-launch --ram), then kept. Without
-    a terminal: the saved answer, else the suggestion (not saved)."""
+    """How much system RAM a model that runs partly from RAM (on PolyStrata) may use: asked once (again with llm-launch
+    --ram), then kept. Without a terminal: the saved answer, else the suggestion (not saved)."""
     have = ram_budget(st)
     if have and not again: return have
     total = meminfo().get("MemTotal")
@@ -557,47 +383,6 @@ def ask_ram_budget(st, again=False):
         print(f"   Enter a number of GB between 2 and {top / 1024:.1f}, e.g. {sug / 1024:.1f}")
     st["ram_budget_mib"] = mib // 64 * 64; save_state(st)
     return st["ram_budget_mib"]
-
-
-def moe_plan(model, mtp, kv=None, budget=None, proj=None, proj_gpu=False):
-    """A mixture-of-experts model's use of system RAM with these settings, within the RAM budget (MiB): {layers (in RAM),
-    resident (its weights in RAM), cache (the prompt cache: what the budget leaves, CACHE_MIN_MIB .. CACHE_MAX_MIB; the
-    tested 2048 without a budget), need (all of it), fits (the budget holds it with the smallest cache)}."""
-    n = cpu_layers_for(model["name"], mtp, kv)
-    resident = round(ram_resident_mib(model, mtp, proj, proj_gpu, kv))
-    if budget:
-        cache = int(max(CACHE_MIN_MIB, min(CACHE_MAX_MIB, budget - resident - RAM_ANON_MIB)))
-        fits = resident + RAM_ANON_MIB + CACHE_MIN_MIB <= budget
-    else:
-        cache, fits = CACHE_RAM_MIB, True
-    return {"layers": n, "resident": resident, "cache": cache, "need": resident + RAM_ANON_MIB + cache, "fits": fits}
-
-
-def best_kv(model, mtp, budget, proj=None, proj_gpu=False):
-    """The highest-quality K/V cache type whose layout fits the RAM budget (q4_0, the smallest, when none does)."""
-    return next((k for k in KV_TYPES if moe_plan(model, mtp, k, budget, proj, proj_gpu)["fits"]), KV_TYPES[-1])
-
-
-def quant_fits(name, budget, path=None):
-    """Whether this mixture-of-experts file fits the RAM budget at all: MTP off and the smallest K/V cache (the file's
-    size is the bigger quality lever, so the choice between files is made at the lightest settings)."""
-    return moe_plan({"name": name, "path": path}, False, KV_TYPES[-1], budget)["fits"]
-
-
-def quant_advice(name, budget, members):
-    """For a file of a model offered in several sizes (RECOMMENDED "family" and "rank", higher = higher quality): '' for
-    the highest-quality one that fits the RAM budget (recommended), 'faster, lower quality, not recommended' for a
-    smaller one, or 'needs ... more than the ... you allowed' for one that does not fit. members: {file name: path or
-    None} of that family to compare with (the files on disk, or the download menu's)."""
-    rec = RECOMMENDED.get(name) or {}
-    if not rec.get("family") or not budget: return ""
-    fam = {n: p for n, p in members.items() if (RECOMMENDED.get(n) or {}).get("family") == rec["family"]}
-    fam.setdefault(name, None)
-    if not quant_fits(name, budget, fam.get(name)):
-        need = moe_plan({"name": name, "path": fam.get(name)}, False, KV_TYPES[-1], budget)
-        return f"needs about {gib(need['resident'] + RAM_ANON_MIB + CACHE_MIN_MIB)} of RAM, more than the {gib(budget)} you allowed"
-    best = max((n for n, p in fam.items() if quant_fits(n, budget, p)), key=lambda n: RECOMMENDED[n].get("rank", 0))
-    return "" if RECOMMENDED[best].get("rank", 0) <= rec.get("rank", 0) else "faster, lower quality, not recommended"
 
 
 def meminfo():
@@ -727,40 +512,6 @@ def separate_mtp_head(model):
 
 
 # ------------------------------------------------------------------ llama-server
-# A second llama.cpp build, mainline llama.cpp (install-mainline.sh, into ~/llama-mainline), for the models PrismML's
-# build cannot run: Inkling 2 Mini (GGUF architecture inkling2_loop / inkling2). Its Linux CUDA release needs glibc 2.38
-# and GCC 13's libstdc++ (Ubuntu / Pop!_OS 24.04 or newer); install-mainline.sh checks that first.
-MAINLINE_HOME = os.environ.get("LLAMA_MAINLINE_HOME") or os.path.join(HOME, "llama-mainline")
-MAINLINE_TAG = "b12774"                                   # llama.cpp v1.1.0 (2026-11-26); install-mainline.sh pins it
-MAINLINE_ARCHS = {"inkling2", "inkling2_loop"}
-MAINLINE_NAMES = ("Inkling-2-",)
-MAINLINE_NEEDS = (f"It needs the mainline llama.cpp engine, which needs a newer system than Pop!_OS 22.04 (glibc 2.38 or newer, as in "
-                  f"Pop!_OS 24.04). Install it with:  bash {os.path.join(KIT, 'install-mainline.sh')}")
-
-
-def engine_of(model):
-    """'exl3', 'mainline' (a model only mainline llama.cpp runs: by its file name, or its GGUF architecture), or None
-    (PrismML's llama.cpp)."""
-    if model.get("engine"): return model["engine"]
-    if any(model.get("name", "").startswith(p) for p in MAINLINE_NAMES): return "mainline"
-    if model.get("path") and os.path.isfile(model["path"]) and gguf_meta(model["path"]).get("arch") in MAINLINE_ARCHS: return "mainline"
-    return None
-
-
-def mainline_server():
-    """The mainline llama-server when install-mainline.sh finished for the pinned build (its INSTALLED stamp), else None."""
-    p = os.path.join(MAINLINE_HOME, "llama-server")
-    try:
-        with open(os.path.join(MAINLINE_HOME, "INSTALLED")) as f: tag = f.read().strip()
-    except OSError: return None
-    return p if tag == MAINLINE_TAG and os.access(p, os.X_OK) else None
-
-
-def server_for(model, server):
-    """The llama-server for this model: the mainline one for a model only it runs (None when it is not installed)."""
-    return mainline_server() if engine_of(model) == "mainline" else server
-
-
 def find_server(st):
     cands = [st.get("llama_server"), shutil.which("llama-server"),
              os.path.join(HOME, "llama-prism", "llama-server"), os.path.join(HOME, "llama-prism", "bin", "llama-server")]
@@ -816,28 +567,24 @@ def sampling_known(model):
     return "file" if model.get("path") and "temp" in gguf_meta(model["path"], want=("sampling.temp",)) else None
 
 
-def server_argv(server, model, ctx, mtp, draft_n, proj, proj_gpu, port, cpu_layers=None, kv=None):
-    """llama-server's command line for these settings. cpu_layers None: the layout for this file, MTP setting and K/V
-    cache type (a mixture-of-experts model keeps the experts of some layers in system RAM). kv None: the tested q4_0."""
+def server_argv(server, model, ctx, mtp, draft_n, proj, proj_gpu, port, kv=None):
+    """llama-server's command line for these settings (kv None: the tested q4_0)."""
     kv = kv or KV
     argv = [server, "-m", model["path"], "-c", str(ctx), "-ngl", "999", "-fa", "on", "-np", "1", "--jinja", "-fit", "off",
             "--cache-type-k", kv, "--cache-type-v", kv, "--host", "127.0.0.1", "--port", str(port)]
     argv += sampling_args(model)
     if mtp:
         head = separate_mtp_head(model)
-        spec = next((v for k, v in DRAFT_SPEC.items() if model["name"].startswith(k)), "draft-mtp") if head else "draft-mtp"
-        argv += ["--spec-type", spec, "--spec-draft-n-max", str(draft_n), "--spec-draft-p-min", "0", "-ctkd", kv, "-ctvd", kv]
+        argv += ["--spec-type", "draft-mtp", "--spec-draft-n-max", str(draft_n), "--spec-draft-p-min", "0", "-ctkd", kv, "-ctvd", kv]
         if head: argv += ["-md", head, "-ngld", "999"]          # a separate head file: the draft model, all on the GPU
     if proj:
         argv += ["--mmproj", proj] + ([] if proj_gpu else ["--no-mmproj-offload"])
-    n = cpu_layers_for(model["name"], mtp, kv) if cpu_layers is None else cpu_layers
-    if n: argv += ["-ot", experts_override(n, model["name"])]
     return argv
 
 
-def start_server(server, model, ctx, mtp, draft_n, proj, proj_gpu, port, log, cpu_layers=None, kv=None, cache_mib=None):
-    argv = server_argv(server, model, ctx, mtp, draft_n, proj, proj_gpu, port, cpu_layers, kv)
-    env = dict(os.environ, LLAMA_ARG_CACHE_RAM=str(cache_mib or CACHE_RAM_MIB), LLAMA_ARG_CTX_CHECKPOINTS="4",
+def start_server(server, model, ctx, mtp, draft_n, proj, proj_gpu, port, log, kv=None):
+    argv = server_argv(server, model, ctx, mtp, draft_n, proj, proj_gpu, port, kv)
+    env = dict(os.environ, LLAMA_ARG_CACHE_RAM=str(CACHE_RAM_MIB), LLAMA_ARG_CTX_CHECKPOINTS="4",
                LD_LIBRARY_PATH=os.path.dirname(server) + (":" + os.environ["LD_LIBRARY_PATH"] if os.environ.get("LD_LIBRARY_PATH") else ""))
     os.makedirs(LOG_DIR, exist_ok=True)
     fh = open(log, "w")
@@ -887,7 +634,7 @@ def stop_server(p):
 ERR = re.compile(r"error|failed|out of memory|cudaMalloc|unknown (model )?(type|architecture)|invalid|exception|abort", re.I)
 
 
-def explain_failure(log, mtp, proj, proj_gpu, model=None, kv=None, cache=None):
+def explain_failure(log, mtp, proj, proj_gpu, model=None, kv=None):
     try: lines = open(log, errors="replace").read().splitlines()
     except OSError: lines = []
     errs = [l for l in lines if ERR.search(l)]
@@ -898,29 +645,17 @@ def explain_failure(log, mtp, proj, proj_gpu, model=None, kv=None, cache=None):
     oom = "out of memory" in text or "failed to allocate" in text or "cudamalloc" in text
     if "unknown" in text and ("type" in text or "architecture" in text):
         print(f"{B}This model's file type is not known to this llama-server.{N} Ternary Bonsai PTQ1_0 / PQ2_0 files need the PrismML\n"
-              f"llama.cpp build (README.md), Inkling 2 needs the mainline one (install-mainline.sh), and a model newer than the build\n"
-              f"may need a newer one.\n")
-    moe = bool(model and cpu_layers_for(model["name"], mtp, kv))
-    if model and not moe and any(EXPERTS.match(k) for k in gguf_tensors(model["path"])) and model["size"] > 7.5e9:
-        print(f"{B}This is a mixture-of-experts model bigger than the GPU,{N} and the kit has no tested layout for this file, so all\n"
-              f"of it went to the GPU. The tested files of this kind keep part of the model in system RAM: get one with d at the\n"
-              f"model menu (README.md, the model list).\n")
-    if moe:
-        r = ram_check(model, mtp, proj, proj_gpu, kv=kv, cache=cache)
-        print(f"{B}This model keeps part of itself in system RAM{N} (about {gib(r['need'])} with the prompt cache; "
-              + (f"{gib(r['avail'])} available now)." if r["avail"] is not None else ").")
-              + (f"\n   {R}That is not enough:{N} close other programs (a web browser often holds 1-3 GB)." if r["short"] else "")
-              + "\n   If the log above just stops without an error, the system most likely ran out of RAM.")
+              f"llama.cpp build (README.md), and a model newer than the build may need a newer one.\n")
+    if model and any(EXPERTS.match(k) for k in gguf_tensors(model["path"])) and model["size"] > 7.5e9:
+        print(f"{B}This is a mixture-of-experts model bigger than the GPU,{N} so all of it went to the GPU. The kit runs these models\n"
+              f"on PolyStrata, which keeps part of the model in system RAM: get one with d at the model menu (README.md).\n")
     print(f"{B}If it did not fit in the GPU's memory{N}" + (" (it says out of memory above)" if oom else "") + ", you can:")
     print("   a) use a smaller context")
-    if mtp: print("   b) turn MTP off (it needs its own memory on the GPU" + ("; with it off, fewer experts stay in RAM too)" if moe else ")"))
+    if mtp: print("   b) turn MTP off (it needs its own memory on the GPU)")
     if proj and proj_gpu: print("   c) process images on the CPU instead of the GPU")
-    if moe and kv and kv != KV: print(f"   d) use the {KV} K/V cache (faster, lower quality: fewer experts stay in RAM)")
-    elif kv and kv != KV: print(f"   d) the {KV} K/V cache (more context, lower quality): the next try suggests it")
+    if kv and kv != KV: print(f"   d) the {KV} K/V cache (more context, lower quality): the next try suggests it")
     print("   - and check nothing else is using the GPU:")
     for line in gpu_busy_advice("     "): print(line)
-    if moe and layout_estimated(model["name"], mtp, kv):
-        print(f"   - with these settings, this model's layout is estimated, not measured: llm-tune --fit measures what fits on this machine")
 
 
 # ------------------------------------------------------------------ the EXL3 engine (experimental): TabbyAPI + exllamav3
@@ -1586,9 +1321,6 @@ def get_download(d, st=None, ask_first=True):
     dest = target_dir(d, st)
     if d.get("needs") == "exl3" and not exl3_installed():
         print(f"   {D}(this model needs the EXL3 engine, which is experimental: bash {os.path.join(KIT, 'install-exl3.sh')}){N}")
-    if d.get("needs") == "mainline" and not mainline_server():
-        print(f"   {R}This model cannot run here yet.{N} {MAINLINE_NEEDS}")
-        if not yes("   Download it anyway, for later?", default=False): return False
     if d.get("kind") == "dir":         # many files: one question for the whole folder
         total = sum(f[1] for f in miss); free = disk_free(dest)
         if free - total < DISK_MARGIN:
@@ -1615,21 +1347,6 @@ def get_download(d, st=None, ask_first=True):
     return ok
 
 
-def menu_budget(st):
-    """The RAM budget for the menus' advice (not asked there): hers, else the suggestion for this machine."""
-    return ram_budget(st) or suggested_budget_mib()
-
-
-def download_advice(d, st):
-    """For a download of a model offered in several sizes: its quant_advice among the menu's sizes of that model, with
-    'recommended: ...' for the one to get."""
-    name = d["files"][0][0]
-    if not (RECOMMENDED.get(name) or {}).get("family"): return ""
-    budget = menu_budget(st)
-    a = quant_advice(name, budget, {x["files"][0][0]: None for x in DOWNLOADS})
-    return a or (f"recommended: the highest quality that fits {gib(budget)} of RAM" if budget else "")
-
-
 def download(st):
     """The download menu: every model this kit tested, pinned to a repository revision and checked by sha256."""
     os.makedirs(MODELS_DIR, exist_ok=True)
@@ -1637,9 +1354,7 @@ def download(st):
     for i, d in enumerate(DOWNLOADS, 1):
         miss = missing_files(d, st)
         size = sum(f[1] for f in miss) if miss else sum(f[1] for f in d["files"])
-        adv = download_advice(d, st)
-        if d.get("needs") == "mainline" and not mainline_server(): adv = "needs the mainline llama.cpp engine: README.md" + (f"; {adv}" if adv else "")
-        print(f"  {i}) {d['label']}   {D}{gb(size)}{'  (have it)' if not miss else ''}{N}" + (f"  {D}({adv}){N}" if adv else ""))
+        print(f"  {i}) {d['label']}   {D}{gb(size)}{'  (have it)' if not miss else ''}{N}")
     v = ask("Number (Enter to go back)")
     if not v.isdigit() or not 1 <= int(v) <= len(DOWNLOADS): return
     get_download(DOWNLOADS[int(v) - 1], st)
@@ -1650,12 +1365,7 @@ def offer_new_downloads(st):
     free disk space). A no is remembered; they stay in the menu (d)."""
     offered = st.setdefault("offered_downloads", [])
     key = lambda d: d.get("subdir") or d["files"][0][0]
-    new = [d for d in DOWNLOADS if d.get("new") and key(d) not in offered and not (d.get("needs") == "exl3" and not exl3_installed())
-           and not (d.get("needs") == "mainline" and not mainline_server())]
-    # a model offered in several sizes: only the recommended size is offered (the others stay in the menu, d)
-    skip = [d for d in new if (RECOMMENDED.get(d["files"][0][0]) or {}).get("family") and not download_advice(d, st).startswith("recommended")]
-    for d in skip: offered.append(key(d))
-    new = [d for d in new if d not in skip]
+    new = [d for d in DOWNLOADS if d.get("new") and key(d) not in offered and not (d.get("needs") == "exl3" and not exl3_installed())]
     if not new: return
     todo = [d for d in new if missing_files(d, st)]
     for d in new: offered.append(key(d))
@@ -1706,8 +1416,6 @@ def inventory(st):
         if rec:
             ctx = max(x for x in (rec.get("mtp_off"), rec.get("mtp_on")) if x)
             what = f"{rec_word(rec)} on 8 GB: up to {ctx:,} tokens"
-            if rec.get("cpu_layers"): what += "; part of it runs from system RAM (mixture of experts)"
-            if engine_of({"name": name}) == "mainline" and not mainline_server(): what += "; needs the mainline llama.cpp engine (bash install-mainline.sh)"
             if name.startswith("Ternary-Bonsai-2.5-27B"): have_b25 = True
         elif big: what = f"a bigger packing ({big}): on 8 GB use the PTQ1_0 file instead"
         elif name in BEING_TESTED:
@@ -1746,7 +1454,7 @@ def pick_model(st):
             rec = RECOMMENDED.get(m["name"]) or {}
             best = max([x for x in (rec.get("mtp_off"), rec.get("mtp_on")) if x] or [0])
             tag = (f"  {D}{rec_word(rec)} on 8 GB: up to {best:,} tokens"
-                   + ("; experts in RAM" if rec.get("cpu_layers") else "") + f"{N}") if best else ""
+                   + f"{N}") if best else ""
             here = {k.split("|", 1)[1]: r for k, r in tuned.items() if k.split("|", 1)[0] == m["name"]}
             if here:   # this machine's own numbers win (the MTP-off / images-CPU setting first)
                 k0 = next((k for k in sorted(here) if k.startswith("mtp=off,images=cpu")), sorted(here)[0])
@@ -1755,14 +1463,11 @@ def pick_model(st):
                 if ((r0.get("heat") or {}).get("severity")) in ("moderate", "heavy"): wr += f" (slowed by heat: {r0['heat']['severity']})"
                 tag = (f"  {D}measured here: " + (f"up to {r0.get('suggested', 0):,} tokens{wr}" if r0.get("suggested") else "does not fit")
                        + (f" (+{len(here) - 1} more setting{'s' if len(here) > 2 else ''})" if len(here) > 1 else "") + f"{N}")
-            adv = quant_advice(m["name"], menu_budget(st), {x["name"]: x["path"] for x in models})
-            if adv: tag += f"  {R if adv.startswith('needs') else D}{adv}{N}"
             if m.get("engine") == "exl3":
                 r = EXL3_RECOMMENDED.get(m["exl3"]["sig"]) or {}
                 best = max((r.get("ctx") or {}).values() or [0])
                 tag = f"  {D}EXL3, experimental" + (f": about {best:,} tokens, estimated" if best else (": does not fit 8 GB in the first test" if r else "")) + f"{N}"
                 if not exl3_installed(): tag += f"  {R}needs the EXL3 engine: bash install-exl3.sh{N}"
-            if engine_of(m) == "mainline" and not mainline_server(): tag += f"  {R}needs the mainline llama.cpp engine (README.md){N}"
             print(f"  {i:2d}) {m['name']}  {D}{gb(m['size'])}  {m['repo']}{N}{tag}")
         print(f"   d) download a model    f) add a folder to search    r) measurements on this machine    q) quit")
         v = ask("Model").lower()
@@ -1777,9 +1482,6 @@ def pick_model(st):
             m = models[int(v) - 1]
             if m.get("engine") == "exl3" and not exl3_installed():
                 print(f"{R}This EXL3 model needs the EXL3 engine (experimental).{N} Install it with:  bash {os.path.join(KIT, 'install-exl3.sh')}")
-                continue
-            if engine_of(m) == "mainline" and not mainline_server():
-                print(f"{R}PrismML's llama.cpp cannot run this model.{N} {MAINLINE_NEEDS}")
                 continue
             return m
 
@@ -1884,24 +1586,9 @@ def kv_for_context(name, mtp, ctx, ctx4=None, rec8=None):
     return KV_DEFAULT if (lim is None and not ctx4) or (lim and ctx <= lim) else KV
 
 
-def choose_kv(model, mtp, budget, proj=None, proj_gpu=False):
-    """The K/V cache type for a mixture-of-experts model: the highest quality whose layout fits the RAM budget is the
-    default; a smaller one stays selectable, marked as faster and lower quality."""
-    plans = {k: moe_plan(model, mtp, k, budget, proj, proj_gpu) for k in KV_TYPES}
-    best = next((k for k in KV_TYPES if plans[k]["fits"]), KV_TYPES[-1])
-    print(f"\n{B}K/V cache{N} (where the model keeps the conversation, on the GPU):")
-    for k in KV_TYPES:
-        if k == best: note = "the highest quality that fits (recommended)"
-        elif KV_TYPES.index(k) > KV_TYPES.index(best): note = "faster, lower quality, not recommended"
-        else: note = f"needs about {gib(plans[k]['need'])} of RAM, more than the {gib(budget)} you allowed"
-        print(f"   {k}: {note}")
-    hi, lo = KV_TYPES[0], KV_TYPES[-1]
-    return hi if yes(f"Use {hi}?", default=best == hi) else lo
-
-
 def choose(st, model, ask_ctx=True):
-    """MTP, images, context (in that order); for a mixture-of-experts model also the RAM budget (asked once) and the K/V
-    cache type. Returns a dict, or None to pick another model. ask_ctx=False (llm-tune): stop before the context."""
+    """MTP, images, context (in that order), then the K/V cache type that context takes (q8_0 where it holds). Returns a
+    dict, or None to pick another model. ask_ctx=False (llm-tune): stop before the context."""
     big = next((v for k, v in BIGGER_PACKS.items() if model["name"].startswith(k)), None)
     if big:
         print(f"\n{R}Note:{N} this packing is {big}. The PTQ1_0 file holds the same weights in 6.0 GB, which on an 8 GB card leaves")
@@ -1920,88 +1607,42 @@ def choose(st, model, ask_ctx=True):
               "this file has none, so it runs without it.")
               + (f"\n   {D}{other} has one: choose d at the model menu to get it.{N}" if other else ""))
     proj = projector_for(model)
-    moe = bool(rec.get("cpu_layers"))
-    est = set(rec.get("estimated") or [])
-    budget = ask_ram_budget(st) if moe else None
-    # the K/V cache the defaults below assume: the highest quality that fits the budget with MTP off (MTP off costs speed,
-    # never quality, so it gives way first)
-    kv0 = best_kv(model, False, budget, proj) if moe else None
-    if moe:
-        print(f"\n{B}System RAM{N}: this is a mixture-of-experts model bigger than the GPU, so the experts of some of its layers "
-              f"stay in system RAM. You allowed it {gib(budget)}.  {D}(change it: llm-launch --ram){N}")
-    plan = {m: moe_plan(model, m, kv0, budget, proj) for m in ([False, True] if has_mtp else [False])} if moe else {}
-    ram = {m: ram_check(model, m, proj, kv=kv0, cache=plan[m]["cache"]) for m in plan} if moe else {}
-    dspark = bool(head) and any(model["name"].startswith(k) for k in DRAFT_SPEC)     # a draft model (Inkling's DSpark), not an MTP head
     if has_mtp:
-        if dspark:
-            print(f"\n{B}Drafting{N} (DSpark: a small draft model, in its own file next to the model, that makes writing faster; it never"
-                  f" changes what the model writes).")
-        else:
-            print(f"\n{B}MTP{N} (a " + ("draft head, in its own file next to the model," if head else "built-in draft head") + " that makes generation faster).")
-        if head and not moe:
+        print(f"\n{B}MTP{N} (a " + ("draft head, in its own file next to the model," if head else "built-in draft head") + " that makes generation faster).")
+        if head:
             print(f"   {D}The head file takes about {gib(os.path.getsize(head) / 2**20)} of the GPU's memory besides the model, so with MTP on"
                   f" there is much less room for context. Not measured on 8 GB yet: llm-tune --fit measures both.{N}")
         on, off = rec.get("mtp_on"), rec.get("mtp_off")
-        if moe and on:
-            extra = cpu_layers_for(model["name"], True, kv0) - cpu_layers_for(model["name"], False, kv0)
-            word = "the draft model" if dspark else "the head"
-            print(f"   {word[0].upper() + word[1:]} needs GPU memory, so with it on the experts of {extra} more layer{'s' if extra > 1 else ''} move to system RAM"
-                  f" (about {gib(plan[True]['resident'] - plan[False]['resident'])} more).")
-            print(f"   {D}{'Estimated' if 'mtp_off' in est else 'Tested'} on 8 GB with it off: {off:,} tokens."
-                  + (f" With it on: {on:,}, estimated (not measured yet; llm-tune --fit measures it)." if "mtp_on" in est else f" With it on: {on:,}.") + f"{N}")
-        else:
-            print("   Turning MTP off leaves more room for context, at the cost of running slower.")
-            if on and off:
-                print(f"   {D}Tested on 8 GB: up to {on:,} tokens with MTP on, {off:,} with it off.{N}")
-            elif off and not on:
-                print(f"   {D}On an 8 GB card this model fits much more context with MTP off.{N}")
-        # default: on when it costs little context (or nothing is known), off when it costs a lot -- or when it does not
-        # leave enough system RAM free
+        print("   Turning MTP off leaves more room for context, at the cost of running slower.")
+        if on and off:
+            print(f"   {D}Tested on 8 GB: up to {on:,} tokens with MTP on, {off:,} with it off.{N}")
+        elif off and not on:
+            print(f"   {D}On an 8 GB card this model fits much more context with MTP off.{N}")
+        # default: on when it costs little context (or nothing is known), off when it costs a lot
         cheap = bool(on) and (not off or on >= 0.9 * off)
         default = mem.get("mtp", cheap or not rec)
         # llm-tune's fit test on this machine: MTP on did not fit (the GPU, or system RAM) but MTP off did -> off
-        t_on, t_off = (tuned_for(f"{model['name']}|{setting_key(model['name'], m, mem.get('images_gpu', False), proj, kv0)}") for m in (True, False))
+        t_on, t_off = (tuned_for(f"{model['name']}|{setting_key(model['name'], m, mem.get('images_gpu', False), proj)}") for m in (True, False))
         if t_on and not t_on.get("suggested") and t_off and t_off.get("suggested"):
             default = False
             print(f"   {R}Measured on this machine (llm-tune): with MTP on it does not fit{N} ({t_on.get('note') or 'not even at 4,096 tokens'});"
                   f" with MTP off it holds {t_off['suggested']:,} tokens. MTP off is suggested.")
-        if head and not any(model["name"].startswith(k) for k in DRAFT_ON) and not (t_on and t_on.get("suggested")):
-            default = mem.get("mtp", False)                  # a separate MTP head: off until llm-tune found MTP on fits here
+        if head and not (t_on and t_on.get("suggested")):   # a separate head: off until llm-tune found MTP on fits here
+            default = mem.get("mtp", False)
         if st.get("_mtp_failed", {}).get(model["name"]):     # it just failed to start with MTP on: suggest it off
             default = False
             print(f"   {D}It did not start with MTP on just now: MTP off leaves more room.{N}")
-        if moe and not plan[True]["fits"] and plan[False]["fits"]:
-            default = False
-            print(f"   With MTP on it needs about {gib(plan[True]['need'])} of RAM, more than the {gib(budget)} you allowed: MTP off is suggested"
-                  f" (it is only slower).")
-        elif moe and ram[True]["short"] and not ram[False]["short"]:
-            default = False
-            print(f"   {R}With MTP on there is not enough free RAM now{N} ({gib(ram[True]['avail'])} free, about "
-                  f"{gib(ram[True]['need'] + RAM_HEADROOM_MIB)} needed): MTP off is suggested, or close other programs first.")
-        mtp = yes("Use the draft model?" if dspark else "Use MTP?", default=default)
+        mtp = yes("Use MTP?", default=default)
     proj_gpu = False
     if proj:
         print(f"\n{B}Images{N} ({os.path.basename(proj)}): processing them on the CPU keeps the GPU's memory for context;")
         print("   on the GPU, images are read faster but there is less room for context.")
         proj_gpu = not yes("Process images on the CPU?", default=not mem.get("images_gpu", False))
-    kv, cache = None, None
-    if moe:
-        kv = choose_kv(model, mtp, budget, proj, proj_gpu)
-        p = moe_plan(model, mtp, kv, budget, proj, proj_gpu); cache = p["cache"]
-        r = ram_check(model, mtp, proj, proj_gpu, kv=kv, cache=cache)
-        print(f"\n   {D}System RAM: the model server needs about {gib(r['need'])} (its weights in RAM, its working memory and "
-              f"{gib(cache)} of prompt cache)" + (f"; {gib(r['avail'])} is free now." if r["avail"] is not None else ".") + f"{N}")
-        if not p["fits"]:
-            print(f"   {R}That is more than the {gib(budget)} you allowed{N}: it will take RAM from your other programs. MTP off or the "
-                  f"{KV_TYPES[-1]} K/V cache need less; or allow more: llm-launch --ram")
-        if r["short"]:
-            print(f"   {R}That leaves too little for opencode and the desktop{N} (keep about {gib(RAM_HEADROOM_MIB)} more free): close other "
-                  f"programs first, a web browser often holds 1-3 GB. Running short makes it very slow, or the server stops.")
-    key = setting_key(model["name"], mtp, proj_gpu, proj, kv)         # dense: the q4_0 key (the tested numbers); the type follows the context
+    key = setting_key(model["name"], mtp, proj_gpu, proj)             # the q4_0 key (the tested numbers); the type follows the context
     draft_n = next((n for k, n in DRAFT_N.items() if model["name"].startswith(k)), 2)
-    if not ask_ctx:                                                   # llm-tune: a dense model is checked with q8_0 first
-        if not moe: kv = KV_DEFAULT; key = setting_key(model["name"], mtp, proj_gpu, proj, kv)
-        return {"mtp": mtp, "proj": proj, "proj_gpu": proj_gpu, "ctx": None, "key": key, "draft_n": draft_n, "kv": kv, "cache_mib": cache}
+    if not ask_ctx:                                                   # llm-tune: checked with q8_0 first
+        return {"mtp": mtp, "proj": proj, "proj_gpu": proj_gpu, "ctx": None, "key": setting_key(model["name"], mtp, proj_gpu, proj, KV_DEFAULT),
+                "draft_n": draft_n, "kv": KV_DEFAULT}
     ctx_key = key
     mine = tuned_for(f"{model['name']}|{key}")
     suggested = rec.get("mtp_on" if mtp else "mtp_off")
@@ -2019,25 +1660,21 @@ def choose(st, model, ask_ctx=True):
         print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): held {mine.get('max_ctx', 0):,}, suggested {suggested:,}")
         if mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
     elif suggested and rec.get("inferred"): print(f"   Expected to fit on an 8 GB card (same weights as a tested file, about the same size): {suggested:,}")
-    elif suggested and layout_estimated(model["name"], mtp, kv):
-        print(f"   Estimated to fit on an 8 GB card with these settings (worked out from measurements, not tested): {suggested:,}\n"
-              f"   {D}To measure it on this laptop: llm-tune --fit --one{N}")
     elif suggested: print(f"   Tested to fit on an 8 GB RTX 3070 Laptop with these settings: {suggested:,}")
     else: print("   No tested number for this model: enter one (if it does not fit, the server will say so), or measure it: llm-tune")
-    lim8 = rec8 = ctx4 = None
-    if not moe:                     # the K/V cache follows the context: q8_0 where it holds, q4_0 above (never f16)
-        ctx4 = suggested
-        rec8 = tuned_for(f"{model['name']}|{setting_key(model['name'], mtp, proj_gpu, proj, KV_DEFAULT)}")
-        lim8, src8 = q8_limit(model["name"], mtp, ctx4, rec8)
-        if st.get("_kv_failed", {}).get(model["name"]):
-            lim8 = 0
-            print(f"   {D}It did not start with the {KV_DEFAULT} K/V cache just now: {KV} this time.{N}")
-        elif lim8 and ctx4 and lim8 >= ctx4:
-            suggested = max(ctx4, lim8)
-            print(f"   K/V cache: {KV_DEFAULT}, the higher quality: it holds this context ({src8}).")
-        elif lim8:
-            print(f"   K/V cache: {KV_DEFAULT} (the higher quality) holds up to about {lim8:,} tokens here ({src8}"
-                  + ("" if src8 == "measured" else ": llm-tune measures it") + f"); for more context than that, {KV}.")
+    # the K/V cache follows the context: q8_0 where it holds, q4_0 above (never f16)
+    ctx4 = suggested
+    rec8 = tuned_for(f"{model['name']}|{setting_key(model['name'], mtp, proj_gpu, proj, KV_DEFAULT)}")
+    lim8, src8 = q8_limit(model["name"], mtp, ctx4, rec8)
+    if st.get("_kv_failed", {}).get(model["name"]):
+        lim8 = 0
+        print(f"   {D}It did not start with the {KV_DEFAULT} K/V cache just now: {KV} this time.{N}")
+    elif lim8 and ctx4 and lim8 >= ctx4:
+        suggested = max(ctx4, lim8)
+        print(f"   K/V cache: {KV_DEFAULT}, the higher quality: it holds this context ({src8}).")
+    elif lim8:
+        print(f"   K/V cache: {KV_DEFAULT} (the higher quality) holds up to about {lim8:,} tokens here ({src8}"
+              + ("" if src8 == "measured" else ": llm-tune measures it") + f"); for more context than that, {KV}.")
     if last: print(f"   You used {last:,} last time.")
     if native: print(f"   {D}The model's own maximum: {native:,}{N}")
     while True:
@@ -2047,12 +1684,10 @@ def choose(st, model, ask_ctx=True):
             if native and ctx > native: print(f"   (more than the model's maximum {native:,}; using {native:,})"); ctx = native
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
-    if not moe:
-        kv = KV if st.get("_kv_failed", {}).get(model["name"]) else kv_for_context(model["name"], mtp, ctx, ctx4, rec8)
-        key = setting_key(model["name"], mtp, proj_gpu, proj, kv)
-        print(f"   K/V cache: {kv}" + (f" ({KV_DEFAULT} holds only about {lim8:,} tokens here)" if kv == KV and lim8 else ""))
-    return {"mtp": mtp, "proj": proj, "proj_gpu": proj_gpu, "ctx": ctx, "key": key, "draft_n": draft_n, "kv": kv, "cache_mib": cache,
-            "ctx_key": ctx_key, "moe": moe}
+    kv = KV if st.get("_kv_failed", {}).get(model["name"]) else kv_for_context(model["name"], mtp, ctx, ctx4, rec8)
+    key = setting_key(model["name"], mtp, proj_gpu, proj, kv)
+    print(f"   K/V cache: {kv}" + (f" ({KV_DEFAULT} holds only about {lim8:,} tokens here)" if kv == KV and lim8 else ""))
+    return {"mtp": mtp, "proj": proj, "proj_gpu": proj_gpu, "ctx": ctx, "key": key, "draft_n": draft_n, "kv": kv, "ctx_key": ctx_key}
 
 
 RUNNING = [None]          # the server this run started: stopped if the terminal closes or the script is killed
@@ -2131,7 +1766,6 @@ def main():
     if sys.stdin.isatty(): offer_new_downloads(st)
     model = pick_model(st)
     exl = model.get("engine") == "exl3"
-    server = server_for(model, server)               # Inkling: the mainline build (pick_model checked it is installed)
     while True:
         c = choose_exl3(st, model) if exl else choose(st, model)
         sid = choose_setup(st)
@@ -2144,17 +1778,16 @@ def main():
         print(f"\nStarting {'the EXL3 engine (TabbyAPI)' if exl else 'llama-server'}: {model['name']}, {c['ctx']:,} tokens, MTP {'on' if c['mtp'] else 'off'}"
               + (f", images on the {'GPU' if c['proj_gpu'] else 'CPU'}" if c["proj"] else "") + f" (port {port})")
         if exl: p, argv = start_exl3(model, c, port, log)
-        else: p, argv = start_server(server, model, c["ctx"], c["mtp"], c["draft_n"], c["proj"], c["proj_gpu"], port, log,
-                                     kv=c.get("kv"), cache_mib=c.get("cache_mib"))
+        else: p, argv = start_server(server, model, c["ctx"], c["mtp"], c["draft_n"], c["proj"], c["proj_gpu"], port, log, kv=c.get("kv"))
         RUNNING[0] = p
         st.setdefault("_tried", {})[f"{model['name']}|{c.get('ctx_key', c['key'])}"] = c["ctx"]      # proposed again on a retry in this run
         ok = wait_ready(p, port, timeout=1800 if exl else 600) and warm_up(port, c.get("engine")) and p.poll() is None
         if not ok:
             stop_server(p)
             if c["mtp"]: st.setdefault("_mtp_failed", {})[model["name"]] = True
-            if not exl and not c.get("moe") and c.get("kv") == KV_DEFAULT: st.setdefault("_kv_failed", {})[model["name"]] = True
+            if not exl and c.get("kv") == KV_DEFAULT: st.setdefault("_kv_failed", {})[model["name"]] = True
             if exl: explain_exl3_failure(log, c)
-            else: explain_failure(log, c["mtp"], c["proj"], c["proj_gpu"], model, c.get("kv"), c.get("cache_mib"))
+            else: explain_failure(log, c["mtp"], c["proj"], c["proj_gpu"], model, c.get("kv"))
             if yes("\nTry again with different settings?", default=True): continue
             sys.exit(1)
         print("   ready.")
@@ -2175,7 +1808,7 @@ def main():
         if died:
             print(f"\n{R}The model server stopped while opencode was running.{N}")
             if exl: explain_exl3_failure(log, c)
-            else: explain_failure(log, c["mtp"], c["proj"], c["proj_gpu"], model, c.get("kv"), c.get("cache_mib"))
+            else: explain_failure(log, c["mtp"], c["proj"], c["proj_gpu"], model, c.get("kv"))
         else:
             if yes("\nStop the model server?", default=True): stop_server(p)
             else: print(f"   It keeps running on port {port} (pid {p.pid}); stop it with: kill {p.pid}")

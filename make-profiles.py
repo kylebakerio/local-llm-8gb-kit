@@ -9,9 +9,9 @@ after downloading another model).
   - <lab>/logs/profiles.json: one profile per tested model file found (Hugging Face downloads and ~/models), with MTP
     on and off where the file has an MTP head, each at the context tested to fit in 8 GB, the K/V cache llm-launch
     would use there (q8_0 where it holds that context, q4_0 where it does not; never f16), the model's own recommended
-    sampling written out in full, the image projector (when it is next to the model) on the CPU, and for a
-    mixture-of-experts model its layout for that cache within the RAM budget. Profiles you made yourself are kept; ones
-    this script made before are updated.
+    sampling written out in full, and the image projector (when it is next to the model) on the CPU. Profiles you made
+    yourself are kept; ones this script made before are updated. (The mixture-of-experts models run on PolyStrata,
+    which LL-Dash does not start.)
 The numbers and settings come from llm-launch.py (the same folder), so the launcher and the dashboard agree."""
 import importlib.util, json, os, re, sys, time
 
@@ -40,9 +40,7 @@ SLUG = {"Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "bonsai2.5-27b", "Ternary-Bonsai-2
         "Ornith-1.5-9B-Q4_K_M.gguf": "ornith1.5-9b", "Ternary-Bonsai-2-9B-PTQ1_0.gguf": "bonsai2-9b",
         "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf": "bonsai2-9b", "Ternary-Bonsai-2-9B-PQ2_0.gguf": "bonsai2-9b",
         "Ternary-Bonsai-2-9B-Q2_0.gguf": "bonsai2-9b",
-        "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": "bonsai2.5-27b-uncensored",
-        "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf": "gemma4-26b-a4b", "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": "qwen3.6-35b-a3b",
-        "Ornith-1.5-35B-A3B-IQ3_XXS.gguf": "ornith1.5-35b-a3b"}
+        "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": "bonsai2.5-27b-uncensored"}
 
 
 def nice(name):
@@ -51,24 +49,20 @@ def nice(name):
 
 def profiles_for(model):
     rec = L.RECOMMENDED.get(model["name"])
-    if not rec or L.engine_of(model) == "mainline": return {}       # LL-Dash knows only the PrismML build (Inkling 2: mainline)
+    if not rec: return {}
     meta = L.gguf_meta(model["path"])
     has_mtp = bool(meta.get("nextn_predict_layers"))
     proj = L.projector_for(model)
     fields, rest = sampling_fields(model)
-    moe = bool(rec.get("cpu_layers"))
-    budget = L.menu_budget(L.load_state()) if moe else None
     tuned = L.load_tuned()
     out = {}
     for mtp in ([True, False] if has_mtp else [False]):
         ctx = rec.get("mtp_on" if mtp else "mtp_off")
         if not ctx: continue
-        if moe: kv = L.best_kv(model, mtp, budget, proj)
-        else: kv = L.kv_for_context(model["name"], mtp, ctx, ctx, tuned.get(f"{model['name']}|{L.setting_key(model['name'], mtp, False, proj, L.KV_DEFAULT)}"))
-        n = L.cpu_layers_for(model["name"], mtp, kv)      # the experts of these layers in system RAM (the model's RAM order)
+        kv = L.kv_for_context(model["name"], mtp, ctx, ctx, tuned.get(f"{model['name']}|{L.setting_key(model['name'], mtp, False, proj, L.KV_DEFAULT)}"))
         cfg = {"modelPath": model["path"], "build": "prism", "ctx": ctx, "ngl": 999, "port": 8080, "devices": [],
                "fa": True, "cacheK": kv, "cacheV": kv, "jinja": True, "verbosity": 3,
-               "argString": " ".join(["-np", "1", "-fit", "off"] + rest + (["-ot", L.experts_override(n, model["name"])] if n else [])),
+               "argString": " ".join(["-np", "1", "-fit", "off"] + rest),
                "note": TAG, **fields}
         if mtp:
             n = next((v for k, v in L.DRAFT_N.items() if model["name"].startswith(k)), 2)

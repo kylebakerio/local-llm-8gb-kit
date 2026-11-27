@@ -40,59 +40,6 @@ def write_gguf(path, tensors, kv=None, data_size=None):
     return path
 
 
-class MoEModel:
-    """A synthetic 4-layer mixture-of-experts file registered in the launcher's RECOMMENDED table."""
-    NAME = "test-moe-4L.gguf"
-
-    def __init__(self, d):
-        t = {"token_embd.weight": 10 * MIB}
-        for i in range(4):
-            t[f"blk.{i}.attn_q.weight"] = 1 * MIB
-            t[f"blk.{i}.ffn_up_exps.weight"] = 100 * MIB
-            t[f"blk.{i}.ffn_down_exps.weight"] = 100 * MIB
-        self.path = write_gguf(os.path.join(d, self.NAME), t, {"general.architecture": "qwen35moe", "qwen35moe.context_length": 65536,
-                                                              "qwen35moe.nextn_predict_layers": 1})
-        self.model = {"path": self.path, "name": self.NAME, "size": os.path.getsize(self.path), "dir": d, "repo": "test"}
-        self.rec = {"mtp_off": 32768, "mtp_on": 32768, "cpu_layers": {"mtp_off": 2, "mtp_on": 3}, "estimated": ["mtp_on"]}
-
-
-class TestRamCheck(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.m = MoEModel(self.tmp.name)
-        self.p = mock.patch.dict(L.RECOMMENDED, {MoEModel.NAME: self.m.rec}); self.p.start()
-
-    def tearDown(self):
-        self.p.stop(); self.tmp.cleanup()
-
-    def test_fit_refuses_when_ram_is_short_without_starting_a_server(self):
-        """llm-tune's fit must budget system RAM, not only the GPU: with too little MemAvailable for the experts kept in
-        RAM it records 'not enough RAM' and never starts llama-server (which would pass the VRAM probe, then swap)."""
-        started = []
-        def fake_start(*a, **k): started.append(a); return None, False
-        s = {"mtp": False, "draft_n": 2, "proj": None, "proj_gpu": False}
-        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "mem", lambda idx: (0, 8000)), \
-             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 1500, "SwapTotal": 0, "SwapFree": 0}, create=True):
-            out = T.fit("llama-server", self.m.model, s, "0", 65536, self.tmp.name)
-        self.assertEqual(started, [], "a server was started although RAM was short")
-        held = out[0] if isinstance(out, tuple) else out.get("held")
-        self.assertFalse(held)
-        self.assertIn("RAM", out[2] if isinstance(out, tuple) else out.get("note", ""))
-
-    def test_ram_need_counts_the_experts_in_ram_and_the_embeddings(self):
-        need_off = L.ram_resident_mib(self.m.model, False)       # layers 0-1: 4 x 100 MiB + 10 MiB embeddings
-        need_on = L.ram_resident_mib(self.m.model, True)         # layers 0-2: 6 x 100 MiB + 10 MiB
-        self.assertAlmostEqual(need_off, 410, delta=1)
-        self.assertAlmostEqual(need_on, 610, delta=1)
-        r = L.ram_check(self.m.model, False, avail=410 + L.RAM_ANON_MIB + L.CACHE_RAM_MIB + L.RAM_HEADROOM_MIB + 1)
-        self.assertEqual(r["short"], 0)
-        r = L.ram_check(self.m.model, False, avail=1000)
-        self.assertGreater(r["short"], 0)
-        ok = 410 + L.RAM_ANON_MIB + L.CACHE_RAM_MIB + L.RAM_HEADROOM_MIB + 1
-        r = L.ram_check(self.m.model, False, avail=ok, cache=4096)          # a budget's bigger cache fills only as it is used
-        self.assertEqual((r["need"], r["short"]), (round(410 + L.RAM_ANON_MIB + 4096), 0))
-        self.assertGreater(L.ram_check(self.m.model, False, avail=ok, cache=1024)["need"], 0)
-
-
 class TestTuneSteps(unittest.TestCase):
     """llm-tune runs the fit test and the speed test separately, per model and setting."""
     def setUp(self):
@@ -155,33 +102,6 @@ class FakeHeat:
     def __exit__(self, *a): pass
 
 
-class TestMoELaunch(unittest.TestCase):
-    def test_tested_layouts_match_the_lab_launch_lines(self):
-        """The 35B-A3B / Gemma layouts: the experts of layers 0..n-1 in RAM with the tested -ot pattern, MTP n-max 1."""
-        m = {"path": "/x/Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", "name": "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf"}
-        a = L.server_argv("llama-server", m, 88064, False, 1, None, False, 8080)
-        self.assertEqual(a[a.index("-ot") + 1], "blk\\.(" + "|".join(map(str, range(25))) + ")\\.ffn_.*_exps.*=CPU")
-        self.assertEqual(" ".join(a[a.index("--temp"):a.index("-ot")]), "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0")
-        a = L.server_argv("llama-server", m, 88064, True, 1, None, False, 8080)
-        self.assertIn("--spec-draft-n-max 1 --spec-draft-p-min 0 -ctkd q4_0 -ctvd q4_0", " ".join(a))
-        self.assertTrue(a[a.index("-ot") + 1].startswith("blk\\.(0|1|") and "|26)" in a[a.index("-ot") + 1])
-        g = {"path": "/x/gemma-4-26B-A4B-it-UD-IQ4_XS.gguf", "name": "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"}
-        a = L.server_argv("llama-server", g, 88064, False, 2, None, False, 8080)
-        self.assertIn("|19)\\.ffn_", a[a.index("-ot") + 1]); self.assertIn("--top-k 64", " ".join(a))
-        o = {"path": "/x/Ornith-1.5-35B-A3B-IQ3_XXS.gguf", "name": "Ornith-1.5-35B-A3B-IQ3_XXS.gguf"}
-        a = L.server_argv("llama-server", o, 88064, True, 1, None, False, 8080)
-        self.assertIn("--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0", " ".join(a))
-        self.assertEqual(next(n for k, n in L.DRAFT_N.items() if o["name"].startswith(k)), 1)
-        self.assertEqual(next((n for k, n in L.DRAFT_N.items() if "Ornith-1.5-9B-Q4_K_M.gguf".startswith(k)), 2), 2)
-        b = {"path": "/x/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"}
-        self.assertNotIn("-ot", L.server_argv("llama-server", b, 88064, False, 3, None, False, 8080))
-
-    def test_setting_keys(self):
-        self.assertEqual(L.setting_key("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", False, False), "mtp=off,images=cpu")
-        self.assertEqual(L.setting_key("Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", True, False), "mtp=on,images=cpu,ram_layers=27")
-        self.assertIn("experts of 27 layers in RAM", L.setting_label("mtp=on,images=cpu,ram_layers=27"))
-
-
 class TestDownloads(unittest.TestCase):
     def test_every_download_is_pinned_and_checked(self):
         for d in L.DOWNLOADS:
@@ -190,9 +110,10 @@ class TestDownloads(unittest.TestCase):
                 self.assertRegex(sha, r"^[0-9a-f]{64}$", name)
                 if d.get("kind") != "dir": self.assertGreater(size, 10**8, name)
         names = [d["files"][0][0] for d in L.DOWNLOADS]
-        for f in ("Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf", "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf",
-                  "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", "Ornith-1.5-35B-A3B-IQ3_XXS.gguf"):
+        for f in ("Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf",):
             self.assertIn(f, names); self.assertIn(f, L.RECOMMENDED)
+        for f in ("gemma-4-26B-A4B-it-UD-IQ4_XS.gguf", "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", "Ornith-1.5-35B-A3B-IQ3_XXS.gguf"):
+            self.assertNotIn(f, names); self.assertNotIn(f, L.RECOMMENDED)    # Kyle 11-27: no MoE model on llama.cpp
 
     def test_a_file_that_does_not_match_its_checksum_is_not_kept(self):
         import hashlib, io
@@ -669,9 +590,9 @@ class TestRamSignals(unittest.TestCase):
 
 
 class TestMtpFallback(unittest.TestCase):
-    """MTP stays on by default for the 35B-A3B models; when the fit test finds MTP on does not fit on this machine (the
-    GPU or system RAM), it measures MTP off right after, and the launcher then suggests MTP off."""
-    QWEN = "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf"
+    """MTP stays on by default where it costs little context (Bonsai 2 9B's MTP file); when the fit test finds MTP on does
+    not fit on this machine (the GPU or system RAM), it measures MTP off right after, and the launcher then suggests MTP off."""
+    QWEN = "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -692,19 +613,20 @@ class TestMtpFallback(unittest.TestCase):
 
     def test_mtp_on_that_does_not_fit_is_followed_by_mtp_off(self):
         calls = []
-        with mock.patch.object(T, "TUNED", self.tuned), mock.patch.object(T, "tune_one", self.fake_tune(calls, False)):
+        with mock.patch.object(T, "TUNED", self.tuned), mock.patch.object(T, "tune_one", self.fake_tune(calls, False)), mock.patch("builtins.print"):
             T.run_todo("srv", [(self.m, self.s_on, self.k_on)], "0", "gpu", "fit", True)
-        self.assertEqual(calls, [self.k_on, self.k_off])
+        self.assertEqual(calls[:2], [self.k_on, self.k_off])
+        self.assertEqual(calls[2:], [self.k_off + ",kv=q8_0"])            # then q8_0 checked at what MTP off holds
 
     def test_no_fallback_when_mtp_on_fits_or_off_is_queued(self):
         calls = []
-        with mock.patch.object(T, "TUNED", self.tuned), mock.patch.object(T, "tune_one", self.fake_tune(calls, True)):
+        with mock.patch.object(T, "TUNED", self.tuned), mock.patch.object(T, "tune_one", self.fake_tune(calls, True)), mock.patch("builtins.print"):
             T.run_todo("srv", [(self.m, self.s_on, self.k_on)], "0", "gpu", "fit", True)
-        self.assertEqual(calls, [self.k_on])
+        self.assertEqual([k for k in calls if "kv=" not in k], [self.k_on])
         calls = []
-        with mock.patch.object(T, "TUNED", self.tuned), mock.patch.object(T, "tune_one", self.fake_tune(calls, False)):
+        with mock.patch.object(T, "TUNED", self.tuned), mock.patch.object(T, "tune_one", self.fake_tune(calls, False)), mock.patch("builtins.print"):
             T.run_todo("srv", [(self.m, self.s_on, self.k_on), (self.m, dict(self.s_on, mtp=False), self.k_off)], "0", "gpu", "fit", True)
-        self.assertEqual(calls, [self.k_on, self.k_off])                  # measured once, in its own place
+        self.assertEqual([k for k in calls if "kv=" not in k], [self.k_on, self.k_off])     # measured once, in its own place
 
     def test_launcher_defaults_mtp_on_and_falls_back_to_off_from_the_fit(self):
         tuned = {}
@@ -712,15 +634,13 @@ class TestMtpFallback(unittest.TestCase):
         def run():
             with mock.patch.object(L, "gguf_meta", lambda p, *a: {"nextn_predict_layers": 1, "context_length": 262144}), \
                  mock.patch.object(L, "projector_for", lambda m: None), mock.patch.object(L, "load_tuned", lambda: tuned), \
-                 mock.patch.object(L, "load_layouts", lambda: {}), \
                  mock.patch.object(L, "ram_check", lambda *a, **k: {"need": 10000, "avail": 14000, "short": 0}), \
                  mock.patch.object(L, "yes", lambda q, default=True: (asked.append(default) if "MTP" in q else None) or default), \
                  mock.patch("builtins.print"):
-                return L.choose({"ram_budget_mib": 12288}, self.m, ask_ctx=False)
+                return L.choose({}, self.m, ask_ctx=False)
         c = run()
         self.assertTrue(c["mtp"])                                         # nothing measured here: MTP on (the tested default)
-        self.assertEqual(c["kv"], "q8_0")                                 # the higher-quality cache fits a 12 GB budget
-        k_on, k_off = (L.setting_key(self.QWEN, m, False, None, "q8_0") for m in (True, False))   # what llm-tune measures by default
+        k_on, k_off = (L.setting_key(self.QWEN, m, False) for m in (True, False))
         tuned[f"{self.QWEN}|{k_on}"] = {"max_ctx": 0, "suggested": 0, "note": "not enough free system RAM"}
         tuned[f"{self.QWEN}|{k_off}"] = {"max_ctx": 90112, "suggested": 88064}
         self.assertFalse(run()["mtp"])                                    # llm-tune: MTP on does not fit, MTP off does
@@ -736,20 +656,6 @@ class TestRamBudget(unittest.TestCase):
 
     class TTY:
         def isatty(self): return True
-
-    def test_the_suggestion_admits_every_tested_layout_on_16_gb(self):
-        b = L.suggested_budget_mib(self.MEMTOTAL_16GB)
-        self.assertTrue(11 * 1024 <= b <= 12.5 * 1024, b)
-        self.assertGreaterEqual(self.MEMTOTAL_16GB - b, L.RAM_LEAVE_MIB)
-        with mock.patch.object(L, "load_layouts", lambda: {}):
-            for name in (self.QWEN, self.ORN, self.GEM):
-                for mtp in ((False, True) if L.RECOMMENDED[name].get("mtp_on") else (False,)):
-                    for kv in L.KV_TYPES:
-                        p = L.moe_plan({"name": name, "path": None}, mtp, kv, b)
-                        self.assertTrue(p["fits"], (name, mtp, kv, p))
-            # the measured q4_0 need of the tested Qwen layout (layers 0-24 + embeddings, working memory, 2 GB cache): 10.9 GB
-            self.assertAlmostEqual(L.moe_plan({"name": self.QWEN, "path": None}, False, "q4_0", None)["need"], 11136, delta=2)
-        self.assertEqual(L.suggested_budget_mib(64 * 1024), (64 * 1024 - 64 * 1024 // 5) // 256 * 256)   # a fifth on a bigger machine
 
     def ask(self, st, answers, again=False, total=15770):
         printed, saved, asked = [], [], []
@@ -792,187 +698,9 @@ class TestRamBudget(unittest.TestCase):
                  mock.patch.object(L, "yes", lambda q, default=True: self.fail(q) if "K/V" in q or "q8_0" in q else default), \
                  mock.patch("builtins.print"):
                 c = L.choose({}, m, ask_ctx=False)
-        self.assertEqual((c["kv"], c["cache_mib"]), ("q8_0", None))      # llm-tune checks q8_0 first; no RAM budget, the tested cache size
+        self.assertEqual(c["kv"], "q8_0")                                 # llm-tune checks q8_0 first
         self.assertIn("--cache-type-k q8_0", " ".join(L.server_argv("llama-server", m, 88064, False, 3, None, False, 8080, kv=c["kv"])))
 
-    def test_the_budget_sizes_the_prompt_cache_and_gates_the_layout(self):
-        m = {"name": self.QWEN, "path": None}
-        with mock.patch.object(L, "load_layouts", lambda: {}):
-            base = L.moe_plan(m, False, "q4_0", None)
-            self.assertEqual(base["cache"], L.CACHE_RAM_MIB)                                        # no budget: the tested 2 GB
-            room = base["resident"] + L.RAM_ANON_MIB
-            self.assertEqual(L.moe_plan(m, False, "q4_0", room + 3000)["cache"], 3000)             # what the budget leaves
-            self.assertEqual(L.moe_plan(m, False, "q4_0", room + 20000)["cache"], L.CACHE_MAX_MIB)
-            tight = L.moe_plan(m, False, "q4_0", room + 600)
-            self.assertEqual((tight["cache"], tight["fits"]), (600, True))
-            self.assertFalse(L.moe_plan(m, False, "q4_0", room + 100)["fits"])
-        with tempfile.TemporaryDirectory() as t:
-            env = {}
-            class P: pid = 1
-            def fake_popen(argv, **k): env.update(k["env"]); return P()
-            with mock.patch.object(L, "LOG_DIR", t), mock.patch.object(L.subprocess, "Popen", fake_popen):
-                L.start_server("llama-server", {"path": "/x/m.gguf", "name": "m.gguf"}, 4096, False, 2, None, False, 8080,
-                               os.path.join(t, "log"), kv="q8_0", cache_mib=3000)
-        self.assertEqual(env["LLAMA_ARG_CACHE_RAM"], "3000")
-
-
-class TestQualityFirst(unittest.TestCase):
-    """Kyle 11-27: the default is the highest-quality setting that fits; faster, lower-quality ones stay selectable,
-    marked "faster, lower quality, not recommended". For a mixture-of-experts model: the q8_0 K/V cache when its layout
-    fits the RAM budget (q4_0 otherwise), and the largest file of a model offered in several sizes that fits. MTP off is
-    not lower quality: it gives way before the K/V cache does."""
-    QWEN = "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf"
-
-    def test_q8_0_takes_more_layers_in_ram_and_its_own_key(self):
-        with mock.patch.object(L, "load_layouts", lambda: {}):
-            self.assertEqual(L.cpu_layers_for(self.QWEN, False), 25)
-            self.assertEqual(L.cpu_layers_for(self.QWEN, False, "q8_0"), 27)       # 430 MiB more cache at 88k: layers 25-26
-            self.assertEqual(L.setting_key(self.QWEN, False, False, None, "q8_0"), "mtp=off,images=cpu,kv=q8_0,ram_layers=27")
-            self.assertEqual(L.setting_key(self.QWEN, True, False), "mtp=on,images=cpu,ram_layers=27")   # q4_0 keys unchanged
-            self.assertEqual(L.setting_key(self.QWEN, False, False, None, "q4_0"), "mtp=off,images=cpu,ram_layers=25")
-            self.assertTrue(L.layout_estimated(self.QWEN, False, "q8_0"))
-            self.assertFalse(L.layout_estimated(self.QWEN, False, "q4_0"))
-            self.assertIn("K/V q8_0", L.setting_label("mtp=off,images=cpu,kv=q8_0,ram_layers=27"))
-        a = " ".join(L.server_argv("llama-server", {"path": "/x/" + self.QWEN, "name": self.QWEN}, 88064, True, 1, None, False, 8080, kv="q8_0"))
-        self.assertIn("--cache-type-k q8_0 --cache-type-v q8_0", a)
-        self.assertIn("-ctkd q8_0 -ctvd q8_0", a)
-
-    def kv_question(self, budget, mtp=False):
-        printed, asked = [], []
-        with mock.patch.object(L, "load_layouts", lambda: {}), mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
-             mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
-            kv = L.choose_kv({"name": self.QWEN, "path": None}, mtp, budget)
-        return kv, "\n".join(printed), asked
-
-    def test_the_kv_question_defaults_to_the_best_that_fits(self):
-        kv, text, asked = self.kv_question(12032)
-        self.assertEqual((kv, asked), ("q8_0", [("Use q8_0?", True)]))
-        self.assertIn("q8_0: the highest quality that fits (recommended)", text)
-        self.assertIn("q4_0: faster, lower quality, not recommended", text)
-        need8 = L.moe_plan({"name": self.QWEN, "path": None}, False, "q8_0", None)["resident"] + L.RAM_ANON_MIB + L.CACHE_MIN_MIB
-        kv, text, asked = self.kv_question(need8 - 200)                       # q8_0's layout does not fit, q4_0's does
-        self.assertEqual((kv, asked), ("q4_0", [("Use q8_0?", False)]))
-        self.assertIn("q8_0: needs about", text); self.assertIn("more than the", text)
-        self.assertIn("q4_0: the highest quality that fits (recommended)", text)
-        self.assertNotIn("not recommended", text)
-
-    def test_mtp_gives_way_before_the_kv_cache(self):
-        """A budget that holds q8_0 with MTP off but not with it on: q8_0 stays, MTP off is suggested."""
-        m = {"path": "/x/" + self.QWEN, "name": self.QWEN, "size": 1, "dir": "/x", "repo": "t"}
-        with mock.patch.object(L, "load_layouts", lambda: {}):
-            off = L.moe_plan({"name": self.QWEN, "path": None}, False, "q8_0", None)
-            on = L.moe_plan({"name": self.QWEN, "path": None}, True, "q8_0", None)
-        budget = (off["resident"] + on["resident"]) // 2 + L.RAM_ANON_MIB + L.CACHE_MIN_MIB
-        asked = []
-        with mock.patch.object(L, "gguf_meta", lambda p, *a: {"nextn_predict_layers": 1, "context_length": 262144}), \
-             mock.patch.object(L, "projector_for", lambda mm: None), mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "load_layouts", lambda: {}), \
-             mock.patch.object(L, "gguf_tensors", lambda p: {}), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 15000, "MemTotal": 15770}), \
-             mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), mock.patch("builtins.print"):
-            c = L.choose({"ram_budget_mib": budget}, m, ask_ctx=False)
-        self.assertEqual(asked, [("Use MTP?", False), ("Use q8_0?", True)])
-        self.assertEqual((c["mtp"], c["kv"]), (False, "q8_0"))
-        self.assertEqual(c["key"], "mtp=off,images=cpu,kv=q8_0,ram_layers=27")
-
-    FAM = {"fam-Q2.gguf": {"family": "fam", "rank": 2, "cpu_layers": {"mtp_off": 2}, "layer_mib": [100.0] * 4, "embd_mib": 0},
-           "fam-Q3.gguf": {"family": "fam", "rank": 3, "cpu_layers": {"mtp_off": 2}, "layer_mib": [400.0] * 4, "embd_mib": 0},
-           "fam-Q4.gguf": {"family": "fam", "rank": 4, "cpu_layers": {"mtp_off": 3}, "layer_mib": [900.0] * 4, "embd_mib": 0}}
-
-    def test_a_smaller_file_than_fits_is_marked_and_a_bigger_one_says_why_not(self):
-        with mock.patch.dict(L.RECOMMENDED, self.FAM), mock.patch.object(L, "load_layouts", lambda: {}):
-            budget = 800 + L.RAM_ANON_MIB + L.CACHE_MIN_MIB                     # Q3 needs 800 MiB in RAM: fits; Q4 2,700: does not
-            all3 = {n: None for n in self.FAM}
-            self.assertEqual(L.quant_advice("fam-Q3.gguf", budget, all3), "")
-            self.assertEqual(L.quant_advice("fam-Q2.gguf", budget, all3), "faster, lower quality, not recommended")
-            self.assertTrue(L.quant_advice("fam-Q4.gguf", budget, all3).startswith("needs about"))
-            self.assertEqual(L.quant_advice("fam-Q2.gguf", budget, {"fam-Q2.gguf": None}), "")   # the only one on disk: nothing better here
-            self.assertEqual(L.quant_advice("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", budget, all3), "")
-            dls = [{"label": n, "repo": "a/b", "rev": "0" * 40, "new": "x", "files": [(n, 10**9, "0" * 64)]} for n in self.FAM]
-            st = {"ram_budget_mib": budget}
-            with mock.patch.object(L, "DOWNLOADS", dls):
-                self.assertEqual([L.download_advice(d, st)[:12] for d in dls], ["faster, lowe", "recommended:", "needs about "])
-                got = []
-                with mock.patch.object(L, "missing_files", lambda d, st=None: d["files"]), mock.patch.object(L, "save_state", lambda x: None), \
-                     mock.patch.object(L, "get_download", lambda d, st=None, ask_first=True: got.append(d["files"][0][0])), \
-                     mock.patch.object(L, "disk_free", lambda *a: 10**12), mock.patch("builtins.print"):
-                    L.offer_new_downloads(st)
-                self.assertEqual(got, ["fam-Q3.gguf"])                                  # only the recommended size is offered
-                self.assertEqual(sorted(st["offered_downloads"]), sorted(self.FAM))     # the others stay in the menu, not offered again
-
-
-class TestLayoutSearch(unittest.TestCase):
-    """An estimated mixture-of-experts layout: llm-tune's fit finds the fewest layers whose experts stay in RAM for the
-    suggested context to load, within the RAM budget, saves it, and the launcher then uses that same layout (its keys
-    agree); a setting over the RAM budget is recorded as such without starting a server."""
-    QWEN = "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf"
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.p = [mock.patch.object(L, "LAYOUTS", os.path.join(self.tmp.name, "layouts.json")), mock.patch.object(L, "STATE_DIR", self.tmp.name),
-                  mock.patch.object(T, "TUNED", os.path.join(self.tmp.name, "tuned.json")), mock.patch.object(L, "gguf_tensors", lambda p: {})]
-        for x in self.p: x.start()
-        self.m = {"path": None, "name": self.QWEN, "size": 1, "dir": "/x", "repo": "t"}
-
-    def tearDown(self):
-        for x in self.p: x.stop()
-        self.tmp.cleanup()
-
-    def test_the_fewest_layers_that_load_within_the_budget(self):
-        """It loads from 26 layers in RAM, but leaves the 512 MiB margin only from 28 (300 MiB more per layer)."""
-        tried = []
-        def fake_start(server, model, ctx, s, log):
-            tried.append(s["cpu_layers"]); return None, s["cpu_layers"] >= 26
-        free = lambda idx: (7000, (tried[-1] - 26) * 300 + 100)
-        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch.object(T, "mem", free), \
-             mock.patch("builtins.print"):
-            n, ok = T.fit_layout("srv", self.m, {"mtp": False, "kv": "q8_0", "budget": None}, 88064, "0", self.tmp.name)
-        self.assertEqual((n, ok), (28, True))
-        self.assertEqual(tried[0], 40)                        # the most first, then halving down from there
-        self.assertTrue(set(tried) <= set(range(23, 41)))     # never below the estimate (27) minus four
-        budget = L.ram_resident_mib(self.m, False, kv="q8_0", n=24) + L.RAM_ANON_MIB + L.CACHE_MIN_MIB + 1
-        tried.clear()
-        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch.object(T, "mem", free), \
-             mock.patch("builtins.print"):
-            n, ok = T.fit_layout("srv", self.m, {"mtp": False, "kv": "q8_0", "budget": budget}, 88064, "0", self.tmp.name)
-        self.assertEqual((n, ok, tried), (24, False, [24]))  # the budget allows 24 at most, and 24 does not load
-
-    def test_the_layout_found_is_the_one_the_launcher_uses(self):
-        def fake_start(server, model, ctx, s, log): return None, s["cpu_layers"] >= 26
-        def fake_fit(server, model, s, idx, native, logdir, info=None):
-            self.assertEqual(s["cpu_layers"], 26); return 90112, 88064, "ok"
-        s = {"mtp": False, "kv": "q8_0", "budget": 14000, "draft_n": 1, "proj": None, "proj_gpu": False, "cache_mib": 2048}
-        k = L.setting_key(self.QWEN, False, False, None, "q8_0")
-        self.assertEqual(k, "mtp=off,images=cpu,kv=q8_0,ram_layers=27")            # estimated
-        with mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), mock.patch.object(T, "fit", fake_fit), \
-             mock.patch.object(T, "mem", lambda idx: (6000, T.LAYOUT_MARGIN_MIB)), \
-             mock.patch.object(L, "ram_check", lambda *a, **kw: {"need": 9000, "avail": 14000, "short": 0}), mock.patch("builtins.print"):
-            rec = T._tune_one("srv", self.m, s, k, "0", "gpu", 131072, self.tmp.name, 0, None, "fit", False)
-        self.assertEqual(rec["suggested"], 88064)
-        self.assertEqual(L.cpu_layers_for(self.QWEN, False, "q8_0"), 26)
-        self.assertFalse(L.layout_estimated(self.QWEN, False, "q8_0"))
-        k2 = L.setting_key(self.QWEN, False, False, None, "q8_0")
-        self.assertEqual(k2, "mtp=off,images=cpu,kv=q8_0,ram_layers=26")
-        with open(T.TUNED) as f: self.assertIn(f"{self.QWEN}|{k2}", json.load(f))
-        a = L.server_argv("s", {"path": "/x/q", "name": self.QWEN}, 88064, False, 1, None, False, 1, kv="q8_0")
-        self.assertEqual(a[a.index("-ot") + 1], "blk\\.(" + "|".join(map(str, range(26))) + ")\\.ffn_.*_exps.*=CPU")
-        self.assertEqual(L.cpu_layers_for(self.QWEN, False), 25)                     # the tested q4_0 layout is untouched
-
-    def test_over_the_budget_nothing_starts(self):
-        started = []
-        s = {"mtp": False, "kv": "q4_0", "budget": 4000, "draft_n": 1, "proj": None, "proj_gpu": False}
-        with mock.patch.object(T, "start", lambda *a, **k: started.append(1) or (None, False)), \
-             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 15000}):
-            held, sug, note = T.fit("srv", self.m, s, "0", 65536, self.tmp.name, info := {})
-        self.assertEqual((held, started), (None, []))
-        self.assertIn("more RAM than you allowed", note)
-        self.assertTrue(info["over_budget"])
-        self.assertEqual(T.needs({"max_ctx": 0, "suggested": 0, "ram": info}, "fit"), (True, False))   # tried again next time
-
-    def test_settings_for_measures_the_default_kv(self):
-        with mock.patch.object(L, "gguf_meta", lambda p, *a: {"nextn_predict_layers": 1}), mock.patch.object(L, "projector_for", lambda m: None):
-            got = T.settings_for(dict(self.m, path="/x/" + self.QWEN), 12032)
-        self.assertEqual([(s["mtp"], s["kv"], k) for s, k in got],
-                         [(False, "q8_0", "mtp=off,images=cpu,kv=q8_0,ram_layers=27"), (True, "q8_0", "mtp=on,images=cpu,kv=q8_0,ram_layers=29")])
-        self.assertTrue(all(s["budget"] == 12032 and s["cache_mib"] >= L.CACHE_MIN_MIB for s, k in got))
 
 
 class TestKvRule(unittest.TestCase):
@@ -1119,8 +847,8 @@ class TestExplicitSampling(unittest.TestCase):
             for f in self.FIVE: self.assertIn(f, a, name)
             self.assertEqual(L.sampling_known({"name": name, "path": None}), "kit", name)
             self.assertGreater(float(a[a.index("--temp") + 1]), 0, name)                    # never greedy
-        a = L.server_argv("s", {"path": "/x", "name": "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"}, 8192, False, 2, None, False, 1)
-        self.assertEqual(" ".join(a[a.index("--temp"):a.index("--temp") + 10]), "--temp 1.0 --top-p 0.95 --top-k 64 --min-p 0 --presence-penalty 0")
+        a = L.server_argv("s", {"path": "/x", "name": "Qwen3.8-27B-UD-IQ1_S.gguf"}, 8192, False, 2, None, False, 1)
+        self.assertEqual(" ".join(a[a.index("--temp"):a.index("--temp") + 10]), "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0")
 
     # general.sampling as read from the headers of the files at the kit's pinned revisions (11-27). min_p / penalty_repeat
     # missing = the file gives none.
@@ -1131,15 +859,11 @@ class TestExplicitSampling(unittest.TestCase):
         **{f"Ternary-Bonsai-2-9B-{q}.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "penalty_repeat": 1.0}
            for q in ("PTQ1_0", "PQ2_0-MTP-Q8_0", "PQ2_0", "Q2_0")},
         "Ornith-1.5-9B-Q4_K_M.gguf": {},
-        "Ornith-1.5-35B-A3B-IQ3_XXS.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
-        "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
-        "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 64},
         "Qwen3.8-27B-UD-IQ1_S.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
         "Qwen3.8-27B-UD-IQ1_M.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
-        **{f"Inkling-2-Mini-UD-{q}.gguf": {"temp": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("Q2_K_XL", "Q3_K_XL", "Q4_K_XL")},
     }
     # where the kit knowingly differs from the file, and why
-    KEEP = {"Ornith-1.5-35B-A3B-IQ3_XXS.gguf": {"temp": 0.6}}     # Kyle 11-27: Ornith's 0.6 until the lab's temperature test
+    KEEP = {}
     FLAG = {"temp": "--temp", "top_p": "--top-p", "top_k": "--top-k", "min_p": "--min-p", "penalty_repeat": "--repeat-penalty"}
 
     def test_the_kits_values_are_the_files_own(self):
@@ -1173,155 +897,6 @@ class TestExplicitSampling(unittest.TestCase):
             with open(os.path.join(t, "generation_config.json"), "w") as f: json.dump({"temperature": 0.7, "top_p": 0.8, "top_k": 20}, f)
             self.assertEqual(L.exl3_sampling({"path": t, "exl3": {"sig": "none"}}),
                              {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0})
-
-
-class TestInkling(unittest.TestCase):
-    """Inkling 2 Mini (Kyle 11-27): three sizes pinned at unsloth's revision whose root files are the mainline layout, each
-    with its DSpark draft model; run only by the mainline llama.cpp engine (a newer system than Pop!_OS 22.04); explicit
-    sampling (temperature 1.0, no truncation); drafting on by default; the experts of the layers outside its loop go to
-    RAM first; the RAM budget picks the size."""
-    REV = "8078d149286eec7193795413b9e0643da6d11fa1"
-    DSP = ("dspark-Inkling-2-Mini-Q8_0.gguf", 503889952, "3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0")
-    FILES = {"Inkling-2-Mini-UD-Q2_K_XL.gguf": (9138716608, "b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1"),
-             "Inkling-2-Mini-UD-Q3_K_XL.gguf": (13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"),
-             "Inkling-2-Mini-UD-Q4_K_XL.gguf": (17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3")}
-    Q3 = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
-        self.home = os.path.join(self.t, "llama-mainline")
-        self.p = [mock.patch.object(L, "MAINLINE_HOME", self.home), mock.patch.object(L, "load_layouts", lambda: {})]
-        for x in self.p: x.start()
-
-    def tearDown(self):
-        for x in self.p: x.stop()
-        self.tmp.cleanup()
-
-    def install_engine(self):
-        os.makedirs(self.home, exist_ok=True)
-        srv = os.path.join(self.home, "llama-server")
-        with open(srv, "w") as f: f.write("#!/bin/sh\n")
-        os.chmod(srv, 0o755)
-        with open(os.path.join(self.home, "INSTALLED"), "w") as f: f.write("b12774\n")
-        return srv
-
-    def model(self, name=None, draft=True, draft_size=None):
-        name = name or self.Q3
-        t = {"token_embd.weight": MIB, "blk.0.attn_q.weight": MIB, **{f"blk.{i}.ffn_up_exps.weight": MIB for i in range(24)}}
-        p = write_gguf(os.path.join(self.t, name), t, {"general.architecture": "inkling2_loop", "inkling2_loop.context_length": 1048576})
-        if draft:
-            with open(os.path.join(self.t, self.DSP[0]), "wb") as f: f.truncate(draft_size or self.DSP[1])
-        return {"path": p, "name": name, "size": os.path.getsize(p), "dir": self.t, "repo": "test"}
-
-    def test_the_downloads_are_pinned_with_their_draft_model(self):
-        ds = [d for d in L.DOWNLOADS if d["repo"] == "unsloth/Inkling-2-Mini-GGUF"]
-        self.assertEqual(sorted(d["files"][0][0] for d in ds), sorted(self.FILES))
-        for d in ds:
-            self.assertEqual((d["rev"], d["needs"], d["new"]), (self.REV, "mainline", "2026-11-27"))
-            (name, size, sha), draft = d["files"]
-            self.assertEqual((size, sha), self.FILES[name])
-            self.assertEqual(draft, self.DSP)
-            self.assertIn(name, L.RECOMMENDED)
-            self.assertNotIn("Mainline_Support", name); self.assertNotIn("_Old", draft[0])
-
-    def test_the_engine_is_mainline_and_must_be_installed(self):
-        m = self.model()
-        self.assertEqual(L.engine_of(m), "mainline")
-        other = self.model("my-inkling-copy.gguf", draft=False)                   # by its GGUF architecture
-        self.assertEqual(L.engine_of(other), "mainline")
-        self.assertIsNone(L.engine_of({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "path": None}))
-        self.assertIsNone(L.mainline_server()); self.assertIsNone(L.server_for(m, "/prism/llama-server"))
-        srv = self.install_engine()
-        self.assertEqual((L.mainline_server(), L.server_for(m, "/prism/llama-server")), (srv, srv))
-        self.assertEqual(L.server_for({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "path": None}, "/prism/llama-server"), "/prism/llama-server")
-        with open(os.path.join(self.home, "INSTALLED"), "w") as f: f.write("b12000\n")          # another build: not this one
-        self.assertIsNone(L.mainline_server())
-        with mock.patch.object(L, "DEFAULT_DIRS", [self.t]), mock.patch.object(L, "hf_cache", lambda: os.path.join(self.t, "none")):
-            self.assertNotIn(self.DSP[0], [x["name"] for x in L.scan_models({})])   # the draft model is not a model
-
-    def test_the_command_line(self):
-        m = self.model()
-        a = L.server_argv("llama-mainline", m, 88064, True, 3, None, False, 8080, kv="q8_0")
-        j = " ".join(a)
-        self.assertIn(f"--spec-type draft-dspark --spec-draft-n-max 3 --spec-draft-p-min 0 -ctkd q8_0 -ctvd q8_0 -md {os.path.join(self.t, self.DSP[0])} -ngld 999", j)
-        self.assertIn("--temp 1.0 --top-p 1.0 --top-k 0 --min-p 0 --presence-penalty 0", j)
-        self.assertEqual(L.ram_layers(self.Q3, 15), [0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 20, 21, 22, 23])   # outside the loop first
-        ot = a[a.index("-ot") + 1]
-        self.assertEqual(ot, "blk\\.(" + "|".join(map(str, L.ram_layers(self.Q3, 19))) + ")\\.ffn_.*_exps.*=CPU")   # q8_0 + draft: 19
-        self.assertNotIn("-md", L.server_argv("s", m, 88064, False, 3, None, False, 8080, kv="q8_0"))
-        old = self.model(draft_size=402278560)                                     # the older drafter format: not used
-        self.assertIsNone(L.separate_mtp_head(old))
-
-    def test_drafting_is_on_by_default_and_the_budget_picks_the_size(self):
-        m = self.model()
-        asked = []
-        with mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
-             mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), mock.patch("builtins.print"):
-            c = L.choose({"ram_budget_mib": 12032}, m, ask_ctx=False)
-        self.assertEqual(asked[0], ("Use the draft model?", True))
-        self.assertTrue(c["mtp"])
-        budget = L.suggested_budget_mib(15770)
-        names = {n: None for n in self.FILES}
-        self.assertEqual([L.quant_advice(n, budget, names)[:11] for n in sorted(self.FILES)], ["faster, low", "", "needs about"])
-        with mock.patch.object(L, "missing_files", lambda d, st=None: d["files"]), mock.patch.object(L, "save_state", lambda x: None), \
-             mock.patch.object(L, "disk_free", lambda *a: 10**12), mock.patch("builtins.print"):
-            got = []
-            with mock.patch.object(L, "get_download", lambda d, st=None, ask_first=True: got.append(d["files"][0][0])):
-                L.offer_new_downloads({"ram_budget_mib": budget, "offered_downloads": [x.get("subdir") or x["files"][0][0] for x in L.DOWNLOADS if x["repo"] != "unsloth/Inkling-2-Mini-GGUF"]})
-                self.assertEqual(got, [])                                           # no engine: not offered
-                self.install_engine()
-                L.offer_new_downloads({"ram_budget_mib": budget, "offered_downloads": [x.get("subdir") or x["files"][0][0] for x in L.DOWNLOADS if x["repo"] != "unsloth/Inkling-2-Mini-GGUF"]})
-                self.assertEqual(got, [self.Q3])                                    # the recommended size only
-
-    def test_llm_tune_uses_the_mainline_server_or_skips(self):
-        m = self.model()
-        with mock.patch.object(L, "gguf_meta", lambda p, *a, **k: {"arch": "inkling2_loop", "context_length": 1048576}):
-            got = T.settings_for(m, 12032)
-        self.assertEqual([(s["mtp"], s["kv"]) for s, k in got], [(False, "q8_0"), (True, "q8_0")])
-        used = []
-        def fake_tune(server, mm, ss, k, *a): used.append(server); return {"max_ctx": 1, "suggested": 1}
-        with mock.patch.object(T, "tune_one", fake_tune), mock.patch("builtins.print"):
-            T.run_todo("/prism/llama-server", [(m, *got[0])], "0", "gpu", "fit", False)
-            self.assertEqual(used, [])                                               # not installed: skipped
-            srv = self.install_engine()
-            T.run_todo("/prism/llama-server", [(m, *got[0])], "0", "gpu", "fit", False)
-        self.assertEqual(used, [srv])
-
-    def test_the_engine_pin_and_its_system_check(self):
-        sh = open(os.path.join(KIT, "install-mainline.sh")).read()
-        self.assertIn("TAG=b12774", sh)
-        self.assertIn("llama-$TAG-bin-ubuntu-cuda-12.8-x64.tar.gz 0b21de91989e04e7cca05a320b1c075046ce427b59256ba51038df61e52bd5fe", sh)
-        self.assertIn("cudart-llama-$TAG-bin-ubuntu-cuda-12.8-x64.tar.gz b8fd3ce0bf1a3f437bcd2b2df81e635828d58f3c9f0606faddbe813d56589590", sh)
-        self.assertIn("REL=https://github.com/ggml-org/llama.cpp/releases/download/$TAG", sh)
-        self.assertIn('bash "$KIT/install-mainline.sh" --from-setup', open(os.path.join(KIT, "setup.sh")).read())
-        self.assertEqual(L.MAINLINE_TAG, "b12774")
-        bin_ = os.path.join(self.t, "bin"); os.makedirs(bin_)
-        def run(glibc, driver, cxx):
-            for name, body in (("getconf", f'echo "glibc {glibc}"'), ("nvidia-smi", f'echo "{driver}"')):
-                with open(os.path.join(bin_, name), "w") as f: f.write(f"#!/bin/sh\n{body}\n")
-                os.chmod(os.path.join(bin_, name), 0o755)
-            lib = os.path.join(self.t, "libstdc++.so.6")
-            with open(lib, "wb") as f: f.write(b"\0GLIBCXX_3.4.30\0" + (b"GLIBCXX_3.4.32\0" if cxx else b""))
-            env = dict(os.environ, PATH=bin_ + ":" + os.environ["PATH"], LIBSTDCXX=lib, LLAMA_MAINLINE_HOME=self.home)
-            r = subprocess.run(["bash", os.path.join(KIT, "install-mainline.sh"), "--check"], capture_output=True, text=True, env=env, timeout=30)
-            return r.returncode, r.stdout
-        rc, out = run("2.35", "575.64.03", False)                                  # Pop!_OS 22.04
-        self.assertEqual(rc, 3); self.assertIn("glibc 2.35", out); self.assertIn("GLIBCXX_3.4.32", out)
-        self.assertEqual(run("2.39", "575.64.03", True)[0], 0)                       # Pop!_OS 24.04
-        rc, out = run("2.39", "550.120", True)
-        self.assertEqual(rc, 3); self.assertIn("570", out)
-        rc, out = run("2.39", "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.", True)
-        self.assertEqual(rc, 3); self.assertIn("not found", out)
-        # from setup.sh on a 22.04 system: one plain line, nothing downloaded, setup goes on
-        env = dict(os.environ, PATH=bin_ + ":" + os.environ["PATH"], LIBSTDCXX=os.path.join(self.t, "libstdc++.so.6"), LLAMA_MAINLINE_HOME=self.home)
-        run("2.35", "575.64.03", False)
-        r = subprocess.run(["bash", os.path.join(KIT, "install-mainline.sh"), "--from-setup"], capture_output=True, text=True, env=env, timeout=30, stdin=subprocess.DEVNULL)
-        self.assertEqual(r.returncode, 0); self.assertIn("cannot run on this system yet", r.stdout)
-        self.assertFalse(os.path.exists(self.home + ".download"))
-
-    def test_lldash_gets_no_profile_for_it(self):
-        P = load("make_profiles2", "make-profiles.py")
-        self.assertEqual(P.profiles_for(self.model()), {})
 
 
 class TestOutputCap(unittest.TestCase):

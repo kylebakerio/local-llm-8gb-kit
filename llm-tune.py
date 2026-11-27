@@ -11,10 +11,6 @@
 
 Settings measured for a model: MTP off, plus MTP on when it has an MTP head, in its file or as a separate head file
 next to it (llama-server loads that file as the draft model); when MTP on does not fit, MTP off is measured right after.
-A mixture-of-experts model is measured within the RAM budget (the same answer llm-launch keeps; asked once, changed
-with llm-launch --ram), with the K/V cache llm-launch suggests: the highest quality whose layout fits that budget. When
-its layout is estimated (not measured by the lab), the fit test first finds how many layers' experts must stay in RAM
-for the suggested context to load (as few as it can: fewer is faster), within the budget, and keeps that layout.
 K/V cache (never f16; Kyle 11-27): q8_0 where it holds the context the kit gives the model, q4_0 only where it does not.
 For a dense model with a known context (tested, or measured here with q4_0) the q8_0 test is one check at that context;
 when it does not hold, q4_0 is measured as before. A dense model with no known context is measured with q4_0 first, then
@@ -52,11 +48,6 @@ B, D, R, N = L.B, L.D, L.R, L.N
 TUNED = os.path.join(L.STATE_DIR, "tuned.json")
 PORT = 8095
 HEADROOM_MIB = 64
-LAYOUT_MARGIN_MIB = 512   # a layout the fit test chooses leaves this much of the GPU free once loaded (the tested layouts
-                          # left 0.5-0.8 GB at their fullest): a long request still needs some, and on these models a
-                          # smaller context frees almost none
-MOE_FIT_MAX = 131072   # the fit search's ceiling for a model with experts in RAM: it reads prompts at ~150 tokens/s, so a
-                       # full-prompt check at 262k would take most of an hour (the tests ran at 88k)
 CURRENT = [None]
 IDLE_C = [None]        # the GPU's temperature when this run started (the cool-down aims near it)
 
@@ -278,8 +269,7 @@ class Sampler:
 
 # ------------------------------------------------------------------ the server
 def start(server, model, ctx, s, log):
-    p, argv = L.start_server(server, model, ctx, s["mtp"], s["draft_n"], s["proj"], s["proj_gpu"], PORT, log, s.get("cpu_layers"),
-                             kv=s.get("kv"), cache_mib=s.get("cache_mib"))
+    p, argv = L.start_server(server, model, ctx, s["mtp"], s["draft_n"], s["proj"], s["proj_gpu"], PORT, log, kv=s.get("kv"))
     CURRENT[0] = p
     ok = L.wait_ready(p, PORT, timeout=900)
     return p, ok and p.poll() is None
@@ -330,13 +320,8 @@ def fit(server, model, s, idx, native, logdir, info=None):
     full, min_avail_mib, swap_growth_mib and tight. s["check_at"]: no search, only whether that context loads and holds
     (with HEADROOM_MIB of the GPU left at the fullest)."""
     info = {} if info is None else info
-    r = L.ram_check(model, s["mtp"], s.get("proj"), s.get("proj_gpu"), kv=s.get("kv"), cache=s.get("cache_mib"))
+    r = L.ram_check(model, s["mtp"], s.get("proj"), s.get("proj_gpu"), kv=s.get("kv"))
     info.update(need_mib=r["need"], avail_mib=r["avail"])
-    budget = s.get("budget")
-    if budget and L.cpu_layers_for(model["name"], s["mtp"], s.get("kv")) and not L.moe_plan(model, s["mtp"], s.get("kv"), budget, s.get("proj"), s.get("proj_gpu"))["fits"]:
-        info.update(budget_mib=budget, over_budget=True)
-        return None, None, (f"needs more RAM than you allowed: about {L.gib(r['need'])} with these settings, {L.gib(budget)} allowed "
-                            f"(llm-launch --ram changes it)")
     if r["short"]:
         info["short_mib"] = r["short"]
         return None, None, (f"not enough free system RAM: the model server needs about {L.gib(r['need'])}, plus about "
@@ -409,37 +394,6 @@ def fit(server, model, s, idx, native, logdir, info=None):
     note = f"{low} MiB of the GPU stayed free at the fullest" if low is not None else ""
     if info.get("min_avail_mib") is not None: note += f"; {L.gib(info['min_avail_mib'])} of RAM stayed free"
     return ctx, sug, note
-
-
-def fit_layout(server, model, s, target, idx, logdir):
-    """For an estimated mixture-of-experts layout: the fewest layers (in the model's RAM order) whose experts stay in
-    system RAM for `target` tokens of context to load with LAYOUT_MARGIN_MIB of the GPU left free, within the RAM budget
-    (s["budget"]); fewer layers in RAM run faster. Starts at most four layers below the estimate. Returns (n, it held the
-    target): when even the most the budget allows does not, that most, and the fit test then finds the context that does."""
-    name, mtp, kv = model["name"], s["mtp"], s.get("kv")
-    est = L.cpu_layers_for(name, mtp, kv) or 0
-    top = len(L.ram_order(name)) or est
-    hi = top
-    budget = s.get("budget")
-    if budget:
-        while hi > 0 and L.ram_resident_mib(model, mtp, s.get("proj"), s.get("proj_gpu"), kv, n=hi) + L.RAM_ANON_MIB + L.CACHE_MIN_MIB > budget: hi -= 1
-    lo = min(max(0, est - 4), hi)
-    def loads(n):
-        p, ok = start(server, model, target, dict(s, cpu_layers=n), os.path.join(logdir, f"layout-{n}.log"))
-        free = mem(idx)[1] if ok else None
-        stop()
-        good = ok and free is not None and free >= LAYOUT_MARGIN_MIB
-        print(f"   experts of {n:>2} layers in RAM: " + (f"loads, {free:,} MiB of the GPU free" + ("" if good else f" (less than {LAYOUT_MARGIN_MIB})")
-              if ok else "does not fit") + f" at {target:,} tokens", flush=True)
-        return good
-    print(f"{B}Layout{N}: the layout for these settings is estimated; finding how many layers' experts must stay in RAM "
-          f"(fewer is faster; at most {hi} within the {L.gib(budget) if budget else 'unlimited'} budget)", flush=True)
-    if not loads(hi): return hi, False
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if loads(mid): hi = mid
-        else: lo = mid + 1
-    return hi, True
 
 
 # ------------------------------------------------------------------ speed
@@ -531,7 +485,7 @@ def save(key, rec):
 def needs(rec, what, redo=False):
     """What a setting still needs for this run: (fit, speed). A fit recorded as short of system RAM counts as not
     measured (close programs, run again); a fit-only record still needs its speed."""
-    has_fit = bool(rec) and not (rec.get("ram") or {}).get("short_mib") and not (rec.get("ram") or {}).get("over_budget")
+    has_fit = bool(rec) and not (rec.get("ram") or {}).get("short_mib")
     has_speed = has_fit and bool(rec.get("speed"))
     held = has_fit and bool(rec.get("suggested"))
     f = what in ("fit", "both") and (redo or not has_fit)
@@ -541,9 +495,8 @@ def needs(rec, what, redo=False):
 
 def minutes(model, s, what):
     """Rough minutes (low, high) for one setting: most of it is reading long prompts."""
-    moe = bool(L.cpu_layers_for(model["name"], s["mtp"]))
     f, sp = what
-    return ((15 if moe else 5) * f + (15 if moe else 10) * sp, (45 if moe else 15) * f + (30 if moe else 15) * sp)
+    return (5 * f + 10 * sp, 15 * f + 15 * sp)
 
 
 def tune_one(server, model, s, setting_key, idx, gname, what="both", redo=False):
@@ -551,7 +504,6 @@ def tune_one(server, model, s, setting_key, idx, gname, what="both", redo=False)
     recorded as such). The speed test runs at the context the fit test suggested; with no fit yet, the fit runs first."""
     meta = L.gguf_meta(model["path"])
     native = min(int(meta.get("context_length") or 262144), 262144)
-    if L.cpu_layers_for(model["name"], s["mtp"], s.get("kv")): native = min(native, MOE_FIT_MAX)
     logdir = os.path.join(L.LOG_DIR, "tune-" + time.strftime("%Y%m%d-%H%M%S")); os.makedirs(logdir, exist_ok=True)
     label = L.setting_label(setting_key)
     print(f"\n{B}{model['name']}{N}  ({label})")
@@ -564,22 +516,6 @@ def _tune_one(server, model, s, setting_key, idx, gname, native, logdir, t0, hl,
     key = f"{model['name']}|{setting_key}"
     old = load_tuned().get(key)
     do_fit, do_speed = needs(old, what, redo)
-    name, kv = model["name"], s.get("kv")
-    if (do_fit or (do_speed and not (old and old.get("suggested")))) and L.layout_estimated(name, s["mtp"], kv):
-        r = L.ram_check(model, s["mtp"], s.get("proj"), s.get("proj_gpu"), kv=kv, cache=s.get("cache_mib"))
-        plan = L.moe_plan(model, s["mtp"], kv, s.get("budget"), s.get("proj"), s.get("proj_gpu"))
-        if not r["short"] and plan["fits"]:          # else the fit test records the shortage without starting anything
-            rec0 = L.RECOMMENDED.get(name) or {}
-            target = min(rec0.get("mtp_on" if s["mtp"] else "mtp_off") or 65536, native)
-            n, ok = fit_layout(server, model, s, target, idx, logdir)
-            L.save_layout(name, s["mtp"], kv, n)
-            s = dict(s, cpu_layers=n, cache_mib=L.moe_plan(model, s["mtp"], kv, s.get("budget"), s.get("proj"), s.get("proj_gpu"))["cache"])
-            setting_key = L.setting_key(name, s["mtp"], s.get("proj_gpu"), s.get("proj"), kv)
-            key = f"{name}|{setting_key}"
-            print(f"   {B}layout: the experts of {n} layers stay in RAM{N}" + ("" if ok else f" (the most the RAM budget allows; {target:,} tokens do not load)")
-                  + f"; saved for llm-launch  ({L.setting_label(setting_key)})")
-            old = load_tuned().get(key)
-            do_fit, do_speed = needs(old, what, redo or what in ("fit", "both"))
     if not do_fit and not do_speed:
         print(f"   nothing to measure: {(old or {}).get('note') or 'it did not fit'} (the fit test measures it again: llm-tune --fit --one)")
         return old
@@ -633,23 +569,16 @@ def _tune_one(server, model, s, setting_key, idx, gname, native, logdir, t0, hl,
     return rec
 
 
-def settings_for(model, budget=None):
+def settings_for(model):
     """Every setting worth measuring, without questions: MTP off, plus MTP on when the model has a head (in its file, or
-    a separate head file next to it); images on the CPU (the projector loaded there when it is next to the model); a
-    mixture-of-experts file in its layout for the K/V cache llm-launch suggests (the highest quality whose layout fits
-    the RAM budget), with the prompt cache that budget leaves."""
+    a separate head file next to it); images on the CPU (the projector loaded there when it is next to the model); the
+    q8_0 K/V cache checked at the model's context, or q4_0 first when it has none yet."""
     meta = L.gguf_meta(model["path"])
     proj = L.projector_for(model)
     draft_n = next((n for k, n in L.DRAFT_N.items() if model["name"].startswith(k)), 2)
-    moe = bool((L.RECOMMENDED.get(model["name"]) or {}).get("cpu_layers"))
-    kv = L.best_kv(model, False, budget, proj) if moe else None
     out = []
     for mtp in ([False, True] if meta.get("nextn_predict_layers") or L.separate_mtp_head(model) else [False]):
         s = {"mtp": mtp, "draft_n": draft_n, "proj": proj, "proj_gpu": False}
-        if moe:
-            s.update(kv=kv, budget=budget, cache_mib=L.moe_plan(model, mtp, kv, budget, proj)["cache"])
-            out.append((s, L.setting_key(model["name"], mtp, False, proj, kv)))
-            continue
         target = dense_target(model, mtp, proj)
         if target: out.append((dict(s, kv=L.KV_DEFAULT, check_at=target), L.setting_key(model["name"], mtp, False, proj, L.KV_DEFAULT)))
         else: out.append((s, L.setting_key(model["name"], mtp, False, proj)))      # q4_0 first; q8_0 is checked at what it finds
@@ -673,17 +602,13 @@ def run_todo(server, todo, idx, gname, what, redo):
     while i < len(queue):
         m, s, k = queue[i]; i += 1
         if len(queue) > 1: print(f"\n{D}[{i} of {len(queue)}]{N}", end="")
-        srv = L.server_for(m, server)                    # Inkling 2: the mainline build
-        if not srv:
-            print(f"\n{R}{m['name']}: PrismML's llama.cpp cannot run it.{N} {L.MAINLINE_NEEDS}"); continue
         try:
-            rec = tune_one(srv, m, s, k, idx, gname, what, redo)
+            rec = tune_one(server, m, s, k, idx, gname, what, redo)
         except Exception as e:
             stop(); print(f"{R}   {m['name']} ({L.setting_label(k)}) stopped with an error: {e}{N}"); continue
         done.add((m["name"], k))
         if ((rec or {}).get("heat") or {}).get("severity") in ("moderate", "heavy"): hot.append(rec["heat"])
-        moe = bool((L.RECOMMENDED.get(m["name"]) or {}).get("cpu_layers"))
-        if rec is not None and not moe:
+        if rec is not None:
             k4 = L.setting_key(m["name"], s["mtp"], s.get("proj_gpu"), s.get("proj"))
             k8 = L.setting_key(m["name"], s["mtp"], s.get("proj_gpu"), s.get("proj"), L.KV_DEFAULT)
             queued = lambda key: (m["name"], key) in done or any(x[0]["name"] == m["name"] and x[2] == key for x in queue[i:])
@@ -704,9 +629,7 @@ def run_todo(server, todo, idx, gname, what, redo):
             if (m["name"], k_off) in done or later: continue
             if needs(off, "fit")[0]:
                 print(f"   {B}MTP on does not fit here, so the fit test tries MTP off next{N} (the launcher then suggests MTP off)")
-                s_off = dict(s, mtp=False); s_off.pop("cpu_layers", None)
-                if s.get("kv"): s_off["cache_mib"] = L.moe_plan(m, False, s.get("kv"), s.get("budget"), s.get("proj"), s.get("proj_gpu"))["cache"]
-                queue.insert(i, (m, s_off, k_off))
+                queue.insert(i, (m, dict(s, mtp=False), k_off))
             elif off and off.get("suggested"):
                 print(f"   MTP on does not fit here; MTP off was measured before ({off['suggested']:,} tokens): the launcher suggests it")
     return hot
@@ -761,15 +684,10 @@ def main():
         exl = [m for m in models if m.get("engine") == "exl3"]
         if exl: print(f"   {D}(not measured here: {', '.join(m['name'] for m in exl)} -- EXL3 models; llm-tune measures llama.cpp models only){N}")
         models = [m for m in models if m.get("engine") != "exl3"]
-        later = [m for m in models if L.engine_of(m) == "mainline" and not L.mainline_server()]
-        if later: print(f"   {D}(not measured here: {', '.join(m['name'] for m in later)} -- they need the mainline llama.cpp engine: bash install-mainline.sh){N}")
-        models = [m for m in models if m not in later]
         tuned = load_tuned()
-        budget = L.ask_ram_budget(st) if any((L.RECOMMENDED.get(m["name"]) or {}).get("cpu_layers") for m in models) else L.ram_budget(st)
-        if budget: print(f"{B}RAM budget{N} for the models that run partly from RAM: {L.gib(budget)}  {D}(llm-launch --ram changes it){N}")
         todo, have = [], []
         for m in models:
-            for s, k in settings_for(m, budget):
+            for s, k in settings_for(m):
                 n = needs(tuned.get(f"{m['name']}|{k}"), what, redo)
                 (todo if any(n) else have).append((m, s, k, n))
         label = {"fit": "the fit test", "speed": "the speed test", "both": "the fit and speed tests"}[what]
@@ -777,7 +695,7 @@ def main():
               + (f", {len(have)} already measured (llm-tune --redo measures them again)" if have else ""))
         short = []
         for m, s, k, n in todo:
-            r = L.ram_check(m, s["mtp"], s.get("proj"), s.get("proj_gpu"), kv=s.get("kv"), cache=s.get("cache_mib")) if L.cpu_layers_for(m["name"], s["mtp"], s.get("kv")) else None
+            r = None
             steps = " + ".join(x for x, on in (("fit", n[0]), ("speed", n[1])) if on)
             print(f"   {m['name']}  ({L.setting_label(k)}): {steps}"
                   + (f"  {R}needs about {L.gib(r['need'] + L.RAM_HEADROOM_MIB)} of free RAM, {L.gib(r['avail'])} free now{N}" if r and r["short"] else ""))
@@ -796,14 +714,12 @@ def main():
         model = L.pick_model(st)
         if model.get("engine") == "exl3":
             print(f"{R}llm-tune measures llama.cpp models only{N}; an EXL3 model's context is set in the launcher."); return 1
-        c = L.choose(st, model, ask_ctx=False)          # the MTP / images questions (and the RAM budget and K/V cache)
-        s1 = {"mtp": c["mtp"], "draft_n": c["draft_n"], "proj": c["proj"], "proj_gpu": c["proj_gpu"], "kv": c.get("kv"),
-              "cache_mib": c.get("cache_mib"), "budget": L.ram_budget(st)}
+        c = L.choose(st, model, ask_ctx=False)          # the MTP / images questions
+        s1 = {"mtp": c["mtp"], "draft_n": c["draft_n"], "proj": c["proj"], "proj_gpu": c["proj_gpu"], "kv": c.get("kv")}
         key1 = c["key"]
-        if not (L.RECOMMENDED.get(model["name"]) or {}).get("cpu_layers"):       # dense: q8_0 checked at its context, or q4_0 first
-            target = dense_target(model, c["mtp"], c["proj"], c["proj_gpu"])
-            if target: s1["check_at"] = target
-            else: s1.pop("kv", None); key1 = L.setting_key(model["name"], c["mtp"], c["proj_gpu"], c["proj"])
+        target = dense_target(model, c["mtp"], c["proj"], c["proj_gpu"])   # q8_0 checked at its context, or q4_0 first
+        if target: s1["check_at"] = target
+        else: s1.pop("kv", None); key1 = L.setting_key(model["name"], c["mtp"], c["proj_gpu"], c["proj"])
         todo = [(model, s1, key1)]
         redo = True                                     # one model picked by hand: measure it (again)
     t0 = time.time()
