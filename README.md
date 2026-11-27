@@ -13,7 +13,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
 ## What changed in this update
 
-- **New models to try.** Six models are being tested for this laptop right now. The launcher finds each one when its file is there, and runs it with the tested settings. Each download is optional and asked one at a time, with its size. Results come in a later update; until then, Bonsai 2.5 27B stays the one to use.
+- **New models to try.** Seven models are being tested for this laptop right now. The launcher finds each one when its file is there, and runs it with the tested settings. Each download is optional and asked one at a time, with its size. Results come in a later update; until then, Bonsai 2.5 27B stays the one to use.
 
   | Model | Download | Notes |
   |---|---|---|
@@ -23,6 +23,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   | Ornith 1.5 35B-A3B (IQ3_XXS) | 15.3 GB | Mixture of experts, with an MTP head. It is built on the same 35B-A3B design as the Qwen model above, and packed the same way. |
   | Qwen3.8-27B (UD-IQ1_S) | 6.2 GB, plus 1.4 GB for its MTP head | Qwen3.8-27B packed into 1 bit, the same size as Bonsai 2.5 27B, to compare the two. Its MTP head is a separate file; the launcher offers MTP only when that file is there. |
   | Qwen3.8-27B (UD-IQ1_M) | 6.7 GB, plus the same MTP head | The same model in a slightly bigger 1-bit packing. Both files use one MTP head file, downloaded once. |
+  | Inkling 2 Mini (UD-Q3_K_XL) | 13.6 GB, plus 0.5 GB for its draft model | Mixture of experts from Thinking Machines. **It cannot run on Pop!_OS 22.04 yet:** it needs a second llama.cpp engine that needs a newer system. See *Inkling 2 Mini*. |
 
   The three mixture-of-experts files need about 45 GB of disk between them. The launcher checks free space before each download.
 - **A new system prompt, v1.2.** It replaces opencode's long built-in instructions. It also replaces the short "slim" prompt this kit used before. Your project's `AGENTS.md` is kept.
@@ -103,6 +104,7 @@ No git? Use **Code → Download ZIP** on GitHub and unzip it to `~/local-llm-8gb
   - After this update, the launcher offers each new model once. If you say no, it stays in the `d` menu.
 
 - **Optional, experimental: the EXL3 engine** (TabbyAPI with exllamav3, into `~/exl3`). Setup asks; the answer defaults to no. See *EXL3 models (experimental)*.
+- **Mainline llama.cpp, for Inkling 2 Mini only** (into `~/llama-mainline`). Setup first checks that this system can run it. On Pop!_OS 22.04 it cannot: setup says so in one line and goes on. See *Inkling 2 Mini*.
 
 **Updates:** at each start, `llm-launch` checks GitHub for a newer kit and asks before it updates. A newer kit can bring new plugin versions, or a system prompt that did better in our tests. To update by hand, run `llm-launch --update`. If an update also needs a setup step, such as a new opencode version, it offers to run `setup.sh` for you. Your settings and `llm-tune`'s measurements are kept.
 
@@ -148,7 +150,7 @@ Setup puts that command in `~/.local/bin`; in a terminal opened before setup, us
 It asks, in order:
 1. **Model:** pick one from the list.
 2. **MTP:** a draft head that makes writing faster but leaves less room for context.
-   - It is asked only for model files that contain one: Bonsai 2.5's `-mtp` files (the Uncensored edit's too), Bonsai 2 9B's `PQ2_0-MTP` file, Ornith 1.5 9B, the two 35B-A3B models, and the EXL3 models. The Qwen3.8-27B files keep their head in a separate file, `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`: it is asked when that file is there (the download menu gets it with the model). With a separate head, MTP is off by default until `llm-tune` has found that MTP on fits.
+   - It is asked only for model files that contain one: Bonsai 2.5's `-mtp` files (the Uncensored edit's too), Bonsai 2 9B's `PQ2_0-MTP` file, Ornith 1.5 9B, the two 35B-A3B models, and the EXL3 models. The Qwen3.8-27B files keep their head in a separate file, `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`: it is asked when that file is there (the download menu gets it with the model). With a separate head, MTP is off by default until `llm-tune` has found that MTP on fits. Inkling 2 Mini's draft model is a separate file too, `dspark-Inkling-2-Mini-Q8_0.gguf`; it is on by default.
    - For any other file it says there is none and runs without it.
    - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. On the 35B-A3B models it keeps the context and moves more of the model into system RAM instead (see *Models that run partly from system RAM*). The launcher's default follows that.
 3. **Images:** asked only if the model has an image file next to it. On the CPU (recommended) they cost no GPU memory. On the GPU, images are read faster, but there is less context.
@@ -218,6 +220,33 @@ With that budget:
 - **The K/V cache** (where the model keeps the conversation) defaults to **q8_0**, the higher quality, when its layout fits the budget. q8_0 takes more GPU memory than q4_0, so the experts of one to three more layers stay in RAM, and writing is somewhat slower. **q4_0** stays available, marked *faster, lower quality, not recommended*. Every number in the table above was measured with q4_0, so the q8_0 layouts are **estimated** until `llm-tune --fit` measures them.
 - **For an estimated layout, `llm-tune --fit` first finds the layout itself.** It finds the fewest layers whose experts must stay in RAM for the suggested context to load, within your budget, and keeps that layout for the launcher. Fewer layers in RAM run faster. That takes a few extra minutes per setting.
 - **If you have several sizes of one model,** the model list marks a smaller one *faster, lower quality, not recommended* when a bigger one fits your budget. The download menu does the same, and only offers the recommended size when it is new.
+
+### Inkling 2 Mini (needs a newer system)
+
+Inkling 2 Mini is a mixture-of-experts model from Thinking Machines (Apache-2.0): 26.2B parameters in all, 3.4B of them used for each word. Its middle twelve layers run three times for each word.
+
+**It needs a second engine.** PrismML's llama.cpp build cannot run it. Mainline llama.cpp can, from release v1.1.0 (build b12774, 2026-11-26), which is the version the kit pins.
+- That build's Linux version needs a newer system than Pop!_OS 22.04: glibc 2.38 and a newer C++ library, as in Pop!_OS 24.04. It also needs NVIDIA driver 570 or newer.
+- **So on Pop!_OS 22.04, Inkling 2 Mini cannot run yet.** The launcher does not offer its download there, and says why if you have the file. Everything else in the kit works as before.
+- On a newer system: `bash install-mainline.sh` (setup.sh runs it). It checks the system first, then asks. About 0.8 GB to download, 1.3 GB on disk, into `~/llama-mainline`. Both parts of the download are pinned and checked against their published checksums.
+
+**Sizes.** The download menu has three, each with its draft model (0.5 GB):
+
+| File | Download | Needs about this much RAM, with a 2 GB prompt cache (estimated) |
+|---|---|---|
+| UD-Q2_K_XL | 9.1 GB | 6 to 7.5 GB |
+| UD-Q3_K_XL | 13.6 GB | 10 to 12 GB |
+| UD-Q4_K_XL | 17.6 GB | 14 to 16 GB |
+
+The range runs from the q4_0 K/V cache without drafting to q8_0 with it. A tighter budget gets a smaller prompt cache, down to 0.5 GB.
+
+The menu recommends the biggest that fits your RAM budget: UD-Q3_K_XL with the suggested budget on a 16 GB laptop. It marks the smaller one *faster, lower quality, not recommended*.
+
+**How it runs:**
+- **Experts in RAM:** the layers outside its looped middle go to RAM first, because an expert layer in RAM then runs once per word on the CPU, not three times. These layouts are **estimated** from the files' sizes and have not run on an 8 GB card yet. `llm-tune --fit` finds the layout on this laptop.
+- **Drafting:** a small DSpark draft model, a separate file next to the model, makes writing faster. It never changes what the model writes. It is on by default, and the launcher asks, as it does for MTP.
+- **Sampling:** its makers give temperature 1.0 only, so the launcher sets temperature 1.0 with no truncation: top-p 1.0, top-k off, min-p 0, presence penalty 0.
+- **Not covered:** LL-Dash has no profile for it.
 
 ### EXL3 models (experimental)
 
@@ -419,6 +448,7 @@ Every model runs with its makers' recommended sampling settings, which the launc
 | Qwen 3.6 35B-A3B (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
 | Gemma 4 26B-A4B (Google's card) | 1.0 | 0.95 | 64 | 0 | 0 |
 | Qwen3.8-27B, and its EXL3 version (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
+| Inkling 2 Mini (its generation settings: temperature only) | 1.0 | 1.0 | 0 (off) | 0 | 0 |
 
 No maker gives a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to 0. The earlier tests of Qwen 3.6 and Gemma 4 ran with llama.cpp's own default, 0.05.
 
@@ -444,4 +474,5 @@ The Uncensored Bonsai 2.5 edit runs with Bonsai 2.5's settings.
   - the same interaction-mode plugin, and no cap on the length of one answer.
 - **`~/.config/llm-launch/`:** your choices (the RAM budget among them), downloaded plugins, and `llm-tune`'s measurements and the layouts it chose.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
+- **`~/llama-mainline/`:** mainline llama.cpp, only if you installed it for Inkling 2 Mini.
 - **`~/.cache/llm-launch/`:** the model server's logs.

@@ -667,8 +667,11 @@ def run_todo(server, todo, idx, gname, what, redo):
     while i < len(queue):
         m, s, k = queue[i]; i += 1
         if len(queue) > 1: print(f"\n{D}[{i} of {len(queue)}]{N}", end="")
+        srv = L.server_for(m, server)                    # Inkling 2: the mainline build
+        if not srv:
+            print(f"\n{R}{m['name']}: PrismML's llama.cpp cannot run it.{N} {L.MAINLINE_NEEDS}"); continue
         try:
-            rec = tune_one(server, m, s, k, idx, gname, what, redo)
+            rec = tune_one(srv, m, s, k, idx, gname, what, redo)
         except Exception as e:
             stop(); print(f"{R}   {m['name']} ({L.setting_label(k)}) stopped with an error: {e}{N}"); continue
         done.add((m["name"], k))
@@ -752,6 +755,9 @@ def main():
         exl = [m for m in models if m.get("engine") == "exl3"]
         if exl: print(f"   {D}(not measured here: {', '.join(m['name'] for m in exl)} -- EXL3 models; llm-tune measures llama.cpp models only){N}")
         models = [m for m in models if m.get("engine") != "exl3"]
+        later = [m for m in models if L.engine_of(m) == "mainline" and not L.mainline_server()]
+        if later: print(f"   {D}(not measured here: {', '.join(m['name'] for m in later)} -- they need the mainline llama.cpp engine: bash install-mainline.sh){N}")
+        models = [m for m in models if m not in later]
         tuned = load_tuned()
         budget = L.ask_ram_budget(st) if any((L.RECOMMENDED.get(m["name"]) or {}).get("cpu_layers") for m in models) else L.ram_budget(st)
         if budget: print(f"{B}RAM budget{N} for the models that run partly from RAM: {L.gib(budget)}  {D}(llm-launch --ram changes it){N}")

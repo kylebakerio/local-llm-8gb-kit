@@ -644,7 +644,7 @@ class TestBuildPin(unittest.TestCase):
         self.assertIn(f'else cu=12.4; sha={self.SHA["12.4"]}; fi', s)
         self.assertIn('releases/download/$PRISM/$t', s)
         self.assertNotIn("12178", s)
-        with open(os.path.join(KIT, "kit.json")) as f: self.assertEqual(json.load(f)["setup_version"], 3)
+        with open(os.path.join(KIT, "kit.json")) as f: self.assertEqual(json.load(f)["setup_version"], 4)   # 4: the mainline engine step
 
     def test_the_readme_install_steps_match(self):
         r = self.read("README.md")
@@ -1132,6 +1132,155 @@ class TestExplicitSampling(unittest.TestCase):
             with open(os.path.join(t, "generation_config.json"), "w") as f: json.dump({"temperature": 0.7, "top_p": 0.8, "top_k": 20}, f)
             self.assertEqual(L.exl3_sampling({"path": t, "exl3": {"sig": "none"}}),
                              {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0})
+
+
+class TestInkling(unittest.TestCase):
+    """Inkling 2 Mini (Kyle 11-27): three sizes pinned at unsloth's revision whose root files are the mainline layout, each
+    with its DSpark draft model; run only by the mainline llama.cpp engine (a newer system than Pop!_OS 22.04); explicit
+    sampling (temperature 1.0, no truncation); drafting on by default; the experts of the layers outside its loop go to
+    RAM first; the RAM budget picks the size."""
+    REV = "8078d149286eec7193795413b9e0643da6d11fa1"
+    DSP = ("dspark-Inkling-2-Mini-Q8_0.gguf", 503889952, "3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0")
+    FILES = {"Inkling-2-Mini-UD-Q2_K_XL.gguf": (9138716608, "b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1"),
+             "Inkling-2-Mini-UD-Q3_K_XL.gguf": (13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"),
+             "Inkling-2-Mini-UD-Q4_K_XL.gguf": (17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3")}
+    Q3 = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+        self.home = os.path.join(self.t, "llama-mainline")
+        self.p = [mock.patch.object(L, "MAINLINE_HOME", self.home), mock.patch.object(L, "load_layouts", lambda: {})]
+        for x in self.p: x.start()
+
+    def tearDown(self):
+        for x in self.p: x.stop()
+        self.tmp.cleanup()
+
+    def install_engine(self):
+        os.makedirs(self.home, exist_ok=True)
+        srv = os.path.join(self.home, "llama-server")
+        with open(srv, "w") as f: f.write("#!/bin/sh\n")
+        os.chmod(srv, 0o755)
+        with open(os.path.join(self.home, "INSTALLED"), "w") as f: f.write("b12774\n")
+        return srv
+
+    def model(self, name=None, draft=True, draft_size=None):
+        name = name or self.Q3
+        t = {"token_embd.weight": MIB, "blk.0.attn_q.weight": MIB, **{f"blk.{i}.ffn_up_exps.weight": MIB for i in range(24)}}
+        p = write_gguf(os.path.join(self.t, name), t, {"general.architecture": "inkling2_loop", "inkling2_loop.context_length": 1048576})
+        if draft:
+            with open(os.path.join(self.t, self.DSP[0]), "wb") as f: f.truncate(draft_size or self.DSP[1])
+        return {"path": p, "name": name, "size": os.path.getsize(p), "dir": self.t, "repo": "test"}
+
+    def test_the_downloads_are_pinned_with_their_draft_model(self):
+        ds = [d for d in L.DOWNLOADS if d["repo"] == "unsloth/Inkling-2-Mini-GGUF"]
+        self.assertEqual(sorted(d["files"][0][0] for d in ds), sorted(self.FILES))
+        for d in ds:
+            self.assertEqual((d["rev"], d["needs"], d["new"]), (self.REV, "mainline", "2026-11-27"))
+            (name, size, sha), draft = d["files"]
+            self.assertEqual((size, sha), self.FILES[name])
+            self.assertEqual(draft, self.DSP)
+            self.assertIn(name, L.RECOMMENDED)
+            self.assertNotIn("Mainline_Support", name); self.assertNotIn("_Old", draft[0])
+
+    def test_the_engine_is_mainline_and_must_be_installed(self):
+        m = self.model()
+        self.assertEqual(L.engine_of(m), "mainline")
+        other = self.model("my-inkling-copy.gguf", draft=False)                   # by its GGUF architecture
+        self.assertEqual(L.engine_of(other), "mainline")
+        self.assertIsNone(L.engine_of({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "path": None}))
+        self.assertIsNone(L.mainline_server()); self.assertIsNone(L.server_for(m, "/prism/llama-server"))
+        srv = self.install_engine()
+        self.assertEqual((L.mainline_server(), L.server_for(m, "/prism/llama-server")), (srv, srv))
+        self.assertEqual(L.server_for({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "path": None}, "/prism/llama-server"), "/prism/llama-server")
+        with open(os.path.join(self.home, "INSTALLED"), "w") as f: f.write("b12000\n")          # another build: not this one
+        self.assertIsNone(L.mainline_server())
+        with mock.patch.object(L, "DEFAULT_DIRS", [self.t]), mock.patch.object(L, "hf_cache", lambda: os.path.join(self.t, "none")):
+            self.assertNotIn(self.DSP[0], [x["name"] for x in L.scan_models({})])   # the draft model is not a model
+
+    def test_the_command_line(self):
+        m = self.model()
+        a = L.server_argv("llama-mainline", m, 88064, True, 3, None, False, 8080, kv="q8_0")
+        j = " ".join(a)
+        self.assertIn(f"--spec-type draft-dspark --spec-draft-n-max 3 --spec-draft-p-min 0 -ctkd q8_0 -ctvd q8_0 -md {os.path.join(self.t, self.DSP[0])} -ngld 999", j)
+        self.assertIn("--temp 1.0 --top-p 1.0 --top-k 0 --min-p 0 --presence-penalty 0", j)
+        self.assertEqual(L.ram_layers(self.Q3, 15), [0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 20, 21, 22, 23])   # outside the loop first
+        ot = a[a.index("-ot") + 1]
+        self.assertEqual(ot, "blk\\.(" + "|".join(map(str, L.ram_layers(self.Q3, 19))) + ")\\.ffn_.*_exps.*=CPU")   # q8_0 + draft: 19
+        self.assertNotIn("-md", L.server_argv("s", m, 88064, False, 3, None, False, 8080, kv="q8_0"))
+        old = self.model(draft_size=402278560)                                     # the older drafter format: not used
+        self.assertIsNone(L.separate_mtp_head(old))
+
+    def test_drafting_is_on_by_default_and_the_budget_picks_the_size(self):
+        m = self.model()
+        asked = []
+        with mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
+             mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), mock.patch("builtins.print"):
+            c = L.choose({"ram_budget_mib": 12032}, m, ask_ctx=False)
+        self.assertEqual(asked[0], ("Use the draft model?", True))
+        self.assertTrue(c["mtp"])
+        budget = L.suggested_budget_mib(15770)
+        names = {n: None for n in self.FILES}
+        self.assertEqual([L.quant_advice(n, budget, names)[:11] for n in sorted(self.FILES)], ["faster, low", "", "needs about"])
+        with mock.patch.object(L, "missing_files", lambda d, st=None: d["files"]), mock.patch.object(L, "save_state", lambda x: None), \
+             mock.patch.object(L, "disk_free", lambda *a: 10**12), mock.patch("builtins.print"):
+            got = []
+            with mock.patch.object(L, "get_download", lambda d, st=None, ask_first=True: got.append(d["files"][0][0])):
+                L.offer_new_downloads({"ram_budget_mib": budget, "offered_downloads": [x.get("subdir") or x["files"][0][0] for x in L.DOWNLOADS if x["repo"] != "unsloth/Inkling-2-Mini-GGUF"]})
+                self.assertEqual(got, [])                                           # no engine: not offered
+                self.install_engine()
+                L.offer_new_downloads({"ram_budget_mib": budget, "offered_downloads": [x.get("subdir") or x["files"][0][0] for x in L.DOWNLOADS if x["repo"] != "unsloth/Inkling-2-Mini-GGUF"]})
+                self.assertEqual(got, [self.Q3])                                    # the recommended size only
+
+    def test_llm_tune_uses_the_mainline_server_or_skips(self):
+        m = self.model()
+        with mock.patch.object(L, "gguf_meta", lambda p, *a, **k: {"arch": "inkling2_loop", "context_length": 1048576}):
+            got = T.settings_for(m, 12032)
+        self.assertEqual([(s["mtp"], s["kv"]) for s, k in got], [(False, "q8_0"), (True, "q8_0")])
+        used = []
+        def fake_tune(server, mm, ss, k, *a): used.append(server); return {"max_ctx": 1, "suggested": 1}
+        with mock.patch.object(T, "tune_one", fake_tune), mock.patch("builtins.print"):
+            T.run_todo("/prism/llama-server", [(m, *got[0])], "0", "gpu", "fit", False)
+            self.assertEqual(used, [])                                               # not installed: skipped
+            srv = self.install_engine()
+            T.run_todo("/prism/llama-server", [(m, *got[0])], "0", "gpu", "fit", False)
+        self.assertEqual(used, [srv])
+
+    def test_the_engine_pin_and_its_system_check(self):
+        sh = open(os.path.join(KIT, "install-mainline.sh")).read()
+        self.assertIn("TAG=b12774", sh)
+        self.assertIn("llama-$TAG-bin-ubuntu-cuda-12.8-x64.tar.gz 0b21de91989e04e7cca05a320b1c075046ce427b59256ba51038df61e52bd5fe", sh)
+        self.assertIn("cudart-llama-$TAG-bin-ubuntu-cuda-12.8-x64.tar.gz b8fd3ce0bf1a3f437bcd2b2df81e635828d58f3c9f0606faddbe813d56589590", sh)
+        self.assertIn("REL=https://github.com/ggml-org/llama.cpp/releases/download/$TAG", sh)
+        self.assertIn('bash "$KIT/install-mainline.sh" --from-setup', open(os.path.join(KIT, "setup.sh")).read())
+        self.assertEqual(L.MAINLINE_TAG, "b12774")
+        bin_ = os.path.join(self.t, "bin"); os.makedirs(bin_)
+        def run(glibc, driver, cxx):
+            for name, body in (("getconf", f'echo "glibc {glibc}"'), ("nvidia-smi", f'echo "{driver}"')):
+                with open(os.path.join(bin_, name), "w") as f: f.write(f"#!/bin/sh\n{body}\n")
+                os.chmod(os.path.join(bin_, name), 0o755)
+            lib = os.path.join(self.t, "libstdc++.so.6")
+            with open(lib, "wb") as f: f.write(b"\0GLIBCXX_3.4.30\0" + (b"GLIBCXX_3.4.32\0" if cxx else b""))
+            env = dict(os.environ, PATH=bin_ + ":" + os.environ["PATH"], LIBSTDCXX=lib, LLAMA_MAINLINE_HOME=self.home)
+            r = subprocess.run(["bash", os.path.join(KIT, "install-mainline.sh"), "--check"], capture_output=True, text=True, env=env, timeout=30)
+            return r.returncode, r.stdout
+        rc, out = run("2.35", "575.64.03", False)                                  # Pop!_OS 22.04
+        self.assertEqual(rc, 3); self.assertIn("glibc 2.35", out); self.assertIn("GLIBCXX_3.4.32", out)
+        self.assertEqual(run("2.39", "575.64.03", True)[0], 0)                       # Pop!_OS 24.04
+        rc, out = run("2.39", "550.120", True)
+        self.assertEqual(rc, 3); self.assertIn("570", out)
+        rc, out = run("2.39", "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.", True)
+        self.assertEqual(rc, 3); self.assertIn("not found", out)
+        # from setup.sh on a 22.04 system: one plain line, nothing downloaded, setup goes on
+        env = dict(os.environ, PATH=bin_ + ":" + os.environ["PATH"], LIBSTDCXX=os.path.join(self.t, "libstdc++.so.6"), LLAMA_MAINLINE_HOME=self.home)
+        run("2.35", "575.64.03", False)
+        r = subprocess.run(["bash", os.path.join(KIT, "install-mainline.sh"), "--from-setup"], capture_output=True, text=True, env=env, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0); self.assertIn("cannot run on this system yet", r.stdout)
+        self.assertFalse(os.path.exists(self.home + ".download"))
+
+    def test_lldash_gets_no_profile_for_it(self):
+        P = load("make_profiles2", "make-profiles.py")
+        self.assertEqual(P.profiles_for(self.model()), {})
 
 
 class TestOutputCap(unittest.TestCase):

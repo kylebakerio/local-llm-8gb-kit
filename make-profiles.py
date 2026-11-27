@@ -51,7 +51,7 @@ def nice(name):
 
 def profiles_for(model):
     rec = L.RECOMMENDED.get(model["name"])
-    if not rec: return {}
+    if not rec or L.engine_of(model) == "mainline": return {}       # LL-Dash knows only the PrismML build (Inkling 2: mainline)
     meta = L.gguf_meta(model["path"])
     has_mtp = bool(meta.get("nextn_predict_layers"))
     proj = L.projector_for(model)

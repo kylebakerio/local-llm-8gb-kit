@@ -72,6 +72,10 @@ else
     echo "   installed: $("$L/llama-server" --version 2>&1 | grep -m1 version)"
 fi
 
+say "2b. Mainline llama.cpp b12774 (runs Inkling 2 Mini, which the PrismML build cannot)"
+# checks this system first (it needs glibc 2.38 / Pop!_OS 24.04 or newer and driver 570); on Pop!_OS 22.04 it says so and skips
+bash "$KIT/install-mainline.sh" --from-setup || echo "   not installed; run  bash $KIT/install-mainline.sh  to try again"
+
 OCV=$(kitval opencode); OCV=${OCV:-1.18.34}
 say "3. opencode $OCV (the version the plugins were tested with)"
 OC=$(command -v opencode || echo "$HOME/.opencode/bin/opencode")
