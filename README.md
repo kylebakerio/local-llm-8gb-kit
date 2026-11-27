@@ -442,7 +442,7 @@ Every model runs with its makers' recommended sampling settings, which the launc
 
 | Model | temperature | top-p | top-k | min-p | presence penalty |
 |---|---|---|---|---|---|
-| Bonsai 2.5 27B | 1.0 | 0.95 | 20 | 0 | 0 |
+| Bonsai 2.5 27B (and the Uncensored edit), as its files say | 1.0 | 0.95 | 20 | 0.05 | 0 |
 | Bonsai 2 9B | 1.0 | 0.95 | 20 | 0 | 1.0 |
 | Ornith 1.5 9B and 35B-A3B (its "precise coding" setting) | 0.6 | 0.95 | 20 | 0 | 0 |
 | Qwen 3.6 35B-A3B (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
@@ -450,9 +450,8 @@ Every model runs with its makers' recommended sampling settings, which the launc
 | Qwen3.8-27B, and its EXL3 version (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
 | Inkling 2 Mini (its generation settings: temperature only) | 1.0 | 1.0 | 0 (off) | 0 | 0 |
 
-No maker gives a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to 0. The earlier tests of Qwen 3.6 and Gemma 4 ran with llama.cpp's own default, 0.05.
+Where a model's file carries its makers' sampling, the launcher uses those values. The Bonsai 2.5 27B files say min-p 0.05; the coding tests above ran it with 0. No maker gives a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to 0; the earlier tests of Qwen 3.6 and Gemma 4 ran with llama.cpp's own default, 0.05. Ornith keeps its card's 0.6 for now.
 
-The Uncensored Bonsai 2.5 edit runs with Bonsai 2.5's settings.
 
 ## What the launcher changes on your machine
 

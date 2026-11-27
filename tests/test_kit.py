@@ -1104,7 +1104,7 @@ class TestNoF16(unittest.TestCase):
         self.assertEqual({k: (v["cacheK"], v["cacheV"]) for k, v in profs.items()},
                          {"bonsai2.5-27b-mtp-41k": ("q4_0", "q4_0"), "bonsai2.5-27b-88k": ("q4_0", "q4_0"), "bonsai2-9b-262k": ("q8_0", "q8_0")})
         self.assertIn("-ctkd q4_0 -ctvd q4_0", profs["bonsai2.5-27b-mtp-41k"]["argString"])
-        self.assertEqual({k: (v["temp"], v["topP"], v["topK"], v["minP"], v["presencePenalty"]) for k, v in profs.items()}["bonsai2.5-27b-88k"], (1.0, 0.95, 20, 0, 0))
+        self.assertEqual({k: (v["temp"], v["topP"], v["topK"], v["minP"], v["presencePenalty"]) for k, v in profs.items()}["bonsai2.5-27b-88k"], (1.0, 0.95, 20, 0.05, 0))
 
 
 class TestExplicitSampling(unittest.TestCase):
@@ -1121,6 +1121,38 @@ class TestExplicitSampling(unittest.TestCase):
             self.assertGreater(float(a[a.index("--temp") + 1]), 0, name)                    # never greedy
         a = L.server_argv("s", {"path": "/x", "name": "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"}, 8192, False, 2, None, False, 1)
         self.assertEqual(" ".join(a[a.index("--temp"):a.index("--temp") + 10]), "--temp 1.0 --top-p 0.95 --top-k 64 --min-p 0 --presence-penalty 0")
+
+    # general.sampling as read from the headers of the files at the kit's pinned revisions (11-27). min_p / penalty_repeat
+    # missing = the file gives none.
+    GGUF = {
+        "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.05},
+        "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.05},
+        "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.05},
+        **{f"Ternary-Bonsai-2-9B-{q}.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "penalty_repeat": 1.0}
+           for q in ("PTQ1_0", "PQ2_0-MTP-Q8_0", "PQ2_0", "Q2_0")},
+        "Ornith-1.5-9B-Q4_K_M.gguf": {},
+        "Ornith-1.5-35B-A3B-IQ3_XXS.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
+        "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
+        "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 64},
+        "Qwen3.8-27B-UD-IQ1_S.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
+        "Qwen3.8-27B-UD-IQ1_M.gguf": {"temp": 1.0, "top_p": 0.95, "top_k": 20},
+        **{f"Inkling-2-Mini-UD-{q}.gguf": {"temp": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("Q2_K_XL", "Q3_K_XL", "Q4_K_XL")},
+    }
+    # where the kit knowingly differs from the file, and why
+    KEEP = {"Ornith-1.5-35B-A3B-IQ3_XXS.gguf": {"temp": 0.6}}     # Kyle 11-27: Ornith's 0.6 until the lab's temperature test
+    FLAG = {"temp": "--temp", "top_p": "--top-p", "top_k": "--top-k", "min_p": "--min-p", "penalty_repeat": "--repeat-penalty"}
+
+    def test_the_kits_values_are_the_files_own(self):
+        """Kyle 11-27: the values the weights or quant provider give; 0 for min-p only where none is given."""
+        names = set(L.RECOMMENDED) | {d["files"][0][0] for d in L.DOWNLOADS if d.get("kind") != "dir"} | set(L.BEING_TESTED)
+        self.assertEqual(names - set(self.GGUF), set(), "record the new file's general.sampling here")
+        for name, want in self.GGUF.items():
+            a = L.server_argv("llama-server", {"path": "/nonexistent/" + name, "name": name}, 8192, False, 2, None, False, 8080)
+            got = {k: float(a[a.index(f) + 1]) for k, f in self.FLAG.items() if f in a}
+            for k, v in want.items():
+                self.assertEqual(got[k], self.KEEP.get(name, {}).get(k, v), (name, k))
+            if "min_p" not in want: self.assertEqual(got["min_p"], 0.0, name)               # no maker value: 0
+            self.assertEqual(float(a[a.index("--presence-penalty") + 1]), 1.0 if name.startswith("Ternary-Bonsai-2-9B") else 0.0, name)
 
     def test_other_files_use_their_gguf_or_the_engine_defaults_written_out(self):
         with tempfile.TemporaryDirectory() as t:

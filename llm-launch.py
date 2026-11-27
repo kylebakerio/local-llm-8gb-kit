@@ -142,11 +142,13 @@ TESTED_FILES = {"Ternary-Bonsai-2.5-27B": "PTQ1_0 (or PTQ1_0-mtp)", "Ternary-Bon
 BEING_TESTED = {"Qwen3.8-27B-UD-IQ1_S.gguf", "Qwen3.8-27B-UD-IQ1_M.gguf"}
 # Each model's own recommended sampling (thinking mode; Ornith: its "precise coding" set), from the model cards and the
 # GGUF files' general.sampling keys, as llama-server flags: always all five (temperature, top-p, top-k, min-p, presence
-# penalty) and never greedy (Kyle 11-27). No maker states a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to
-# 0 (the earlier tests of the first two ran with llama.cpp's own default, 0.05). A file not listed gets its GGUF's
-# general.sampling values (sampling_args).
+# penalty) and never greedy (Kyle 11-27). Each GGUF's own general.sampling values win where the file has them (the
+# Bonsai 2.5 27B files, stock and uncensored, say min-p 0.05; the earlier tests ran it with 0); 0 only where no maker
+# gives a value (min-p for Qwen 3.6, Gemma 4, Qwen3.8-27B: their tests ran with llama.cpp's own default, 0.05). Ornith
+# keeps its card's "precise coding" temperature 0.6 (its 35B-A3B file says 1.0) until the lab's temperature test.
+# tests/test_kit.py holds the values read from the pinned files' headers. A file not listed gets its GGUF's values.
 SAMPLING = {
-    "Ternary-Bonsai-2.5-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",
+    "Ternary-Bonsai-2.5-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.05 --presence-penalty 0",           # its GGUF's general.sampling
     "Ternary-Bonsai-2-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.05 --presence-penalty 0",
     "Ternary-Bonsai-2-9B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.0 --repeat-penalty 1.0 --repeat-last-n 64",
     "Ornith-1.5": "--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",
