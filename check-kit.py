@@ -24,7 +24,7 @@ Rules:
     interactive; without it: every mode). Only task-driver entries may have it. The rules above then apply to each
     mode's own plugin list (the entries without "modes" plus those naming that mode), so every mode gets exactly one
     driver (Kyle 11-27: 0.4.1, the tested build, for autonomous; 0.4.2 with only its typed-answer handling on for
-    plan-first and interactive, where 0.4.1 would take her answer for a new request).
+    plan-first and interactive, where 0.4.1 would take a typed answer for a new request).
   - One plugin the harness never ran is allowed beside a tested set: interaction-mode.js, whose autonomous mode changes
     nothing the model sees (plan-first and interactive, untested, replace the system prompt's "# Questions" section).
     Its kit.json entry says so with "untested": true; its options.default is "autonomous" (the launcher passes the

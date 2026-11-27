@@ -63,12 +63,12 @@ LOG_DIR = os.path.join(HOME, ".cache", "llm-launch")
 OC_CONFIG = os.path.join(HOME, ".config", "opencode", "opencode.json")
 PROVIDER = "llama-local"
 KV = "q4_0"                 # K/V cache type used in every tested number below (the keys of those measurements)
-# Kyle 11-27: never an f16 K/V cache on her machine. q8_0 by default; q4_0 only where q8_0 does not hold the context the
-# kit gives the model (the tested or measured one; a smaller context she types gets q8_0 where it holds). Dense models:
+# Kyle 11-27: never an f16 K/V cache on the kit's laptop. q8_0 by default; q4_0 only where q8_0 does not hold the context the
+# kit gives the model (the tested or measured one; a smaller context typed at the launcher gets q8_0 where it holds). Dense models:
 # the cache type follows the context (q8_0 up to what it holds, q4_0 above). Mixture-of-experts models: q8_0 when its
 # layout fits the RAM budget (their cache is small: q8_0 costs a few expert layers in RAM, not context).
 KV_DEFAULT = "q8_0"
-VRAM_FIT_MIB = 7800         # GPU memory a model may fill on her card, for the q8_0 estimate below (8 GB less the driver's part)
+VRAM_FIT_MIB = 7800         # GPU memory a model may fill on the 8 GB card, for the q8_0 estimate below (8 GB less the driver's part)
 DEFAULT_PORT = 8080
 
 # Tested on an RTX 3060 held to exactly what an 8 GB RTX 3070 Laptop offers (8192 MiB minus the driver's reservation
@@ -224,7 +224,7 @@ DOWNLOADS = [
     # Inkling 2 Mini (needs the mainline llama.cpp engine): unsloth's files at the revision whose root files are in the
     # mainline layout (inkling2_loop; the same as its Mainline_Support/*.gguf_file) and whose root DSpark draft model is in
     # the format merged mainline reads (has_markov_context). Three sizes: the menu recommends the biggest that fits the
-    # RAM budget (UD-Q3_K_XL on 16 GB, as PolyStrata's installer picks), and only that one is offered when new.
+    # RAM budget (UD-Q3_K_XL on 16 GB), and only that one is offered when new.
     {"label": "Inkling 2 Mini UD-Q2_K_XL + its DSpark draft model (experts in RAM; mainline engine; being tested)", "repo": "unsloth/Inkling-2-Mini-GGUF",
      "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "mainline",
      "files": [("Inkling-2-Mini-UD-Q2_K_XL.gguf", 9138716608, "b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1"),
@@ -528,7 +528,7 @@ def suggested_budget_mib(total=None):
 
 
 def ram_budget(st):
-    """The RAM budget she chose (MiB), or None when she has not been asked yet."""
+    """The RAM budget chosen (MiB), or None when it has not been asked yet."""
     b = st.get("ram_budget_mib")
     return b if isinstance(b, int) and b > 0 else None
 

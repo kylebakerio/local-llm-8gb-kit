@@ -726,7 +726,7 @@ class TestMtpFallback(unittest.TestCase):
 class TestRamBudget(unittest.TestCase):
     """Kyle 11-27: a model that runs partly from system RAM asks how much RAM it may use (once; llm-launch --ram changes
     it), says that more RAM is faster but leaves less for other programs, and suggests a number with room for the desktop
-    and other programs. The tested layouts fit the suggestion on her 16 GB laptop. Dense models are not asked."""
+    and other programs. The tested layouts fit the suggestion on a 16 GB laptop. Dense models are not asked."""
     QWEN, ORN, GEM = "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", "Ornith-1.5-35B-A3B-IQ3_XXS.gguf", "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"
     MEMTOTAL_16GB = 15770                                    # MiB: what /proc/meminfo says on a 16 GB laptop
 
@@ -975,7 +975,7 @@ class TestKvRule(unittest.TestCase):
         self.assertEqual(L.kv_for_context(self.B27, False, 88064, 88064), "q4_0")      # q8_0 cannot hold the tested 88k
         lim, src = L.q8_limit(self.B27, False, 88064)
         self.assertEqual(src, "estimated"); self.assertTrue(40000 <= lim < 88064, lim)
-        self.assertEqual(L.kv_for_context(self.B27, False, 40960, 88064), "q8_0")      # a smaller context she types: q8_0
+        self.assertEqual(L.kv_for_context(self.B27, False, 40960, 88064), "q8_0")      # a smaller context typed in: q8_0
         self.assertEqual(L.kv_for_context(self.B9, False, 262144, 262144), "q8_0")     # 4.6 GB used at 262k: room for q8_0
         self.assertEqual(L.kv_for_context(self.B9M, True, 262144, 262144), "q4_0")     # 5.9 GB used: no room
         self.assertEqual(L.kv_for_context("someone-else-7B.gguf", False, 32768), "q8_0")   # nothing known: q8_0
@@ -1495,7 +1495,7 @@ def driver_entry(mode):
 class TestModeAndDriver(unittest.TestCase):
     """The default setup's task driver per interaction mode (kit.json's order: the driver, then the mode plugin).
     Autonomous runs 0.4.1, the tested build. 0.4.1 takes a typed answer for a new request and closes the request it
-    answers, so plan-first and interactive run 0.4.2 with only its typed-answer handling on: there her answer joins the
+    answers, so plan-first and interactive run 0.4.2 with only its typed-answer handling on: there a typed answer joins the
     request, and in autonomous mode that build does exactly what 0.4.1 does."""
     REQUEST = [{"type": "text", "text": "Fix the two checkout bugs: totals and the coupon field"}]
     ANSWER = [{"type": "text", "text": "Use the store currency for totals"}]
@@ -1516,7 +1516,7 @@ class TestModeAndDriver(unittest.TestCase):
                                             "leanTools": False, "typedFirstMessage": False})   # interactiveAnswers: its default, on
 
     def test_041_takes_her_answer_for_a_new_request(self):
-        """Why 0.4.1 is not used when she is there to answer: the answer closes the request as done."""
+        """Why 0.4.1 is not used when the user is there to answer: the answer closes the request as done."""
         st, key = self.session(driver_entry("autonomous"), "interactive")
         self.assertEqual(key, "interactive")
         self.assertEqual([t["status"] for t in st["tasks"]], ["done", "open"])
@@ -1525,12 +1525,12 @@ class TestModeAndDriver(unittest.TestCase):
     def test_in_plan_first_and_interactive_her_answer_joins_the_request(self):
         for mode in ("interactive", "plan-first"):
             st, key = self.session(driver_entry(mode), mode)
-            self.assertEqual(key, {"interactive": "interactive", "plan-first": "autonomous"}[mode])   # plan first: her answer ends the planning
+            self.assertEqual(key, {"interactive": "interactive", "plan-first": "autonomous"}[mode])   # plan first: the answer ends the planning
             self.assertEqual(len(st["tasks"]), 1, mode)
             self.assertEqual(st["tasks"][0]["status"], "open")
             self.assertIn("Use the store currency for totals", st["tasks"][0]["details"])
             self.assertIn("Fix the two checkout bugs", st["tasks"][0]["details"])
-            self.assertIsNone(st.get("pending"), mode)                       # no prompt of its own while she can answer
+            self.assertIsNone(st.get("pending"), mode)                       # no prompt of its own while the user can answer
 
     def test_in_autonomous_the_042_entry_does_what_041_does(self):
         def strip(st):

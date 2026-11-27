@@ -17,7 +17,7 @@
     "A task driver entry may name the interaction modes it is for ('modes'); each mode then gets exactly one driver. Today:",
     "0.4.1 (the tested build) for autonomous; for plan-first and interactive, 0.4.2 with all of its new parts off except its",
     "handling of typed answers (0.4.1 takes a typed answer for a new request). In autonomous mode that build does what 0.4.1",
-    "does. A session started autonomous tells the mode plugin so (answersAsRequests): /interactive there warns her.",
+    "does. A session started autonomous tells the mode plugin so (answersAsRequests): /interactive there shows a warning.",
     "interaction-mode.js (marked \"untested\": true) rides along in every setup, after system-prompt.js: in autonomous mode (the default",
     "here, the tested one) it changes nothing the model sees; plan-first and interactive (untested) replace the prompt's Questions",
     "section. The launcher asks at each start which mode to start in and passes it as the plugin's 'default'.",
@@ -47,7 +47,7 @@
           "options": {"mode": "focus"}
         },
         {
-          "name": "task driver 0.4.2 with only its handling of typed answers on (plan first and interactive, untested: an answer joins the request or becomes a note on the current task, and no prompts of its own while she can answer; otherwise 0.4.1's behaviour)",
+          "name": "task driver 0.4.2 with only its handling of typed answers on (plan first and interactive, untested: an answer joins the request or becomes a note on the current task, and no prompts of its own while the user can answer; otherwise 0.4.1's behaviour)",
           "label": "task driver 0.4.2's handling of typed answers",
           "file": "plugins/opencode-task-driver-0.4.2.js",
           "sha256": "34faa56d695c973c9e7d55b53d6b20d42718efa24724a6d41a4edb038efe40d0",
