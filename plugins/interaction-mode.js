@@ -29,8 +29,11 @@
 // Each main session's mode is published for other plugins (a task driver) at globalThis[Symbol.for("opencode.interaction-mode")],
 // a Map of session id -> "interactive" | "plan-first" | "autonomous" ("plan-first" only during its window).
 //
-// Options (plugin entry [path, {default, dir}]): default = "autonomous", "plan-first" or "interactive" (anything else:
-// autonomous), the mode a session starts in; dir = where .events.jsonl goes (one JSON object per line).
+// Options (plugin entry [path, {default, dir, answersAsRequests}]): default = "autonomous", "plan-first" or "interactive"
+// (anything else: autonomous), the mode a session starts in; dir = where .events.jsonl goes (one JSON object per line);
+// answersAsRequests = true when this opencode's task driver takes a typed answer for a new request (a build that does
+// not read the mode published here): then the toast after /interactive and /plan-first also says so, and what to do
+// instead. Nothing the model sees changes.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +58,8 @@ const SECTIONS = {
   ].join("\n"),
 };
 const REFUSED = "Questions wait until the end: make the most sensible assumption, note it, and keep going; list it in your final message.";
+// the toast's second part after /interactive or /plan-first when the task driver cannot take typed answers (TUI only)
+const ANSWERS_WARNING = "This session's task driver takes a typed answer as a new request. To answer as you go, quit and start llm-launch in this mode.";
 const COMMANDS = {
   interactive: {
     mode: "interactive",
@@ -131,6 +136,7 @@ const timed = (p, ms = 3000) => Promise.race([p, new Promise((_, no) => setTimeo
 
 export const InteractionMode = async ({ client } = {}, options = {}) => {
   const start = MODES.includes(options && options.default) ? options.default : "autonomous";
+  const answersAsRequests = !!(options && options.answersAsRequests === true);
   const dir = String((options && options.dir) || path.join(os.homedir(), ".local", "share", "opencode", "interaction-mode"));
   const event = (o) => {
     try {
@@ -225,9 +231,11 @@ export const InteractionMode = async ({ client } = {}, options = {}) => {
         publish(sid);
         await syncQuestionTool(sid);
       }
-      event({ event: "mode", session: sid || null, mode: c.mode });
+      const warn = answersAsRequests && c.mode !== "autonomous";
+      event({ event: "mode", session: sid || null, mode: c.mode, ...(warn ? { warned: "answers-as-requests" } : {}) });
       try {
-        const r = client && client.tui && client.tui.showToast && client.tui.showToast({ body: { message: c.toast, variant: "info" } });
+        const body = warn ? { message: `${c.toast}. ${ANSWERS_WARNING}`, variant: "warning" } : { message: c.toast, variant: "info" };
+        const r = client && client.tui && client.tui.showToast && client.tui.showToast({ body });
         if (r && typeof r.catch === "function") r.catch(() => {});
       } catch {}
     },

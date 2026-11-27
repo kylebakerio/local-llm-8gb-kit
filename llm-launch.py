@@ -28,8 +28,10 @@ time, the model's own recommended sampling. A mixture-of-experts model bigger th
 Ornith 1.5 35B-A3B) keeps the experts of its first layers in system RAM (-ot ...=CPU), the layout that was tested.
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups"):
   - task driver (the default): the v1.2 system prompt in place of opencode's own instructions (plugins/system-prompt.js +
-    prompts/v1-2.md; your project's AGENTS.md is kept) with opencode-task-driver 0.4.2 in focus mode (a request with
-    several problems is split into tasks, worked one at a time; it handles the turn after a summary).
+    prompts/v1-2.md; your project's AGENTS.md is kept) with opencode-task-driver 0.4.1 in focus mode (a request with
+    several problems is split into tasks, worked one at a time; it handles the turn after a summary). In plan-first and
+    interactive mode the driver is 0.4.2 with only its handling of typed answers on (0.4.1 takes an answer for a new
+    request); otherwise it does what 0.4.1 does.
   - standard (the lighter setup, asked at each start): the v1.2 prompt, "Continue with the task." after a summary, and
     two parts of the compaction-anchor plugin: after a summary, the original request word for word and a task checklist.
   - both also get plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
@@ -960,16 +962,38 @@ def _keeper(p):
     return "compaction-anchor" in src or "task-driver" in src
 
 
-def usable_setup(setup_id, kit=None):
+def setup_plugins(setup, mode=None):
+    """The plugins of one kit.json setup for a session in this interaction mode: a task driver entry with "modes" is only
+    for those modes (today: 0.4.1 for autonomous, 0.4.2 with its typed-answer handling for plan-first and interactive).
+    No mode (a kit without the mode plugin): autonomous."""
+    mode = mode if mode in MODES else "autonomous"
+    return [p for p in setup.get("plugins", []) if "modes" not in p or mode in (p.get("modes") or [])]
+
+
+def _driver_takes_answers(plugins):
+    """False when this session's task driver takes a typed answer for a new request (an entry only for autonomous mode:
+    0.4.1); True when it handles answers, or there is no driver."""
+    return all(any(m in (p.get("modes") or MODES) for m in ("plan-first", "interactive")) for p in plugins if "task-driver" in (p.get("file") or p.get("url") or ""))
+
+
+def setup_label(setup_id=None, mode=None, kit=None):
+    """'task driver 0.4.1 + v1.2 prompt, interactive (untested), with task driver 0.4.2's handling of typed answers': the
+    setup's name, the mode, and the driver entry's label when this mode has a driver of its own."""
+    s = setup_of(setup_id, kit)
+    extra = [p["label"] for p in setup_plugins(s, mode) if "modes" in p and p.get("label") and mode in MODES and mode != "autonomous"]
+    return s.get("name", s["id"]) + mode_label(mode) + "".join(f", with {x}" for x in extra)
+
+
+def usable_setup(setup_id, kit=None, mode=None):
     """The setup this session can really use. Each setup has the compaction plugin or the task driver; without either a
-    long session can lose your request when opencode summarizes it. If the chosen setup's one cannot be loaded, use
-    another setup whose one can (and say so); if none can, stop here, before a model server starts."""
+    long session can lose your request when opencode summarizes it. If the chosen setup's one (for this mode) cannot be
+    loaded, use another setup whose one can (and say so); if none can, stop here, before a model server starts."""
     kit = kit or load_kit()
     sets = kit_setups(kit)
     chosen = setup_of(setup_id, kit)
     order = [chosen] + [s for s in sets if s is not chosen]
     for s in order:
-        keep = [p for p in s.get("plugins", []) if _keeper(p)]
+        keep = [p for p in setup_plugins(s, mode) if _keeper(p)]
         if keep and all(plugin_path(p, quiet=True) for p in keep):
             if s is not chosen:
                 print(f"{R}   {chosen.get('name', chosen['id'])} cannot be used: its plugin is missing. "
@@ -983,18 +1007,21 @@ def usable_setup(setup_id, kit=None):
 def session_config(prov, setup_id=None, mode=None):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
     the chosen kit.json setup (today's default: the v1.2 system prompt in place of opencode's own instructions, your
-    project's AGENTS.md kept, and the task driver 0.4.2; the lighter one has "Continue with the task." after a summary
-    and the compaction-anchor plugin's checklist and reinsert parts instead of the driver; every setup also has the
-    interaction-mode plugin, started in `mode` when given), kit.json's
-    opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json could not
-    be edited)."""
+    project's AGENTS.md kept, and the task driver: 0.4.1, or in plan-first and interactive 0.4.2 with its typed-answer
+    handling; the lighter one has "Continue with the task." after a summary and the compaction-anchor plugin's checklist
+    and reinsert parts instead of the driver; every setup also has the interaction-mode plugin, started in `mode` when
+    given, and told when this session's driver takes a typed answer for a new request, so /interactive can warn),
+    kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
+    could not be edited)."""
     kit = load_kit()
     paths = {(p.get("file") or p.get("url")): path for p, path in fetch_plugins(kit)}
     plugins = []
-    for p in setup_of(setup_id, kit).get("plugins", []):
+    chosen = setup_plugins(setup_of(setup_id, kit), mode)
+    for p in chosen:
         path = paths.get(p.get("file") or p.get("url"))
         opts = _subst(p.get("options") or {})
         if _mode_plugin(p) and mode in MODES: opts = dict(opts, default=mode)
+        if _mode_plugin(p) and not _driver_takes_answers(chosen): opts = dict(opts, answersAsRequests=True)
         if path: plugins.append(["file://" + path, opts])
         else: print(f"{R}   this session runs without: {p['name']}{N}")
     cfg = {"provider": {PROVIDER: prov}, "plugin": plugins}
@@ -1612,12 +1639,13 @@ def attach(port):
     name = os.path.basename(path.rstrip("/")); mid = model_id(name)
     print(f"Model server on port {port}: {name}, {ctx:,} tokens of context")
     st = load_state()
-    sid = usable_setup(choose_setup(st))
+    sid = choose_setup(st)
     mode = choose_mode(st)
+    sid = usable_setup(sid, mode=mode)
     prov = update_opencode_config(mid, f"{name} ({ctx // 1000}k)", ctx, port)
     env = opencode_env(session_config(prov, sid, mode))
     print(f"Starting opencode with {PROVIDER}/{mid} in {os.getcwd()}")
-    print(f"   opencode setup: {setup_of(sid).get('name')}{mode_label(mode)}  {D}(kit.json){N}\n")
+    print(f"   opencode setup: {setup_label(sid, mode)}  {D}(kit.json){N}\n")
     return subprocess.call([opencode_bin(), "-m", f"{PROVIDER}/{mid}"], env=env)
 
 
@@ -1662,8 +1690,9 @@ def main():
     exl = model.get("engine") == "exl3"
     while True:
         c = choose_exl3(st, model) if exl else choose(st, model)
-        sid = usable_setup(choose_setup(st))
+        sid = choose_setup(st)
         mode = choose_mode(st)
+        sid = usable_setup(sid, mode=mode)
         port = DEFAULT_PORT
         while not port_free(port): port += 1
         log = os.path.join(LOG_DIR, f"{'tabbyapi' if exl else 'llama-server'}-{time.strftime('%Y%m%d-%H%M%S')}.log")
@@ -1690,7 +1719,7 @@ def main():
         prov = update_opencode_config(mid, f"{model['name']} ({c['ctx'] // 1000}k)", c["ctx"], port)
         env = opencode_env(session_config(prov, sid, mode))
         print(f"Starting opencode with {PROVIDER}/{mid} in {os.getcwd()}  {D}(server log: {log}){N}")
-        print(f"   opencode setup: {setup_of(sid).get('name')}{mode_label(mode)}  {D}(kit.json){N}\n")
+        print(f"   opencode setup: {setup_label(sid, mode)}  {D}(kit.json){N}\n")
         time.sleep(1)
         try:
             rc = subprocess.call([opencode_bin(), "-m", f"{PROVIDER}/{mid}"], env=env)

@@ -220,10 +220,17 @@ class TestCheckKit(unittest.TestCase):
     A = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "reinsert"]}}
     SP_CONT = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-1.md", "continueText": "Continue with the task."}}
     SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-1.md"}}
-    TD = {"file": "plugins/opencode-task-driver-0.4.2.js", "options": {"mode": "focus"}}
+    TD = {"file": "plugins/opencode-task-driver-0.4.1.js", "options": {"mode": "focus"}}
 
     def bad(self, *plugins):
         out = []; C.check_setup({"id": "x", "plugins": list(plugins)}, out); return out
+
+    def test_any_task_driver_build_counts_as_the_driver(self):
+        """The rule 'compaction-anchor with reinsert, or a task driver' accepts the 0.4.1 build (the default again) as
+        well as 0.4.2 (Kyle 11-27: back to 0.4.1 while 0.4.2.1 is tested)."""
+        for f in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js"):
+            self.assertEqual(self.bad(self.SP, dict(self.TD, file=f)), [], f)
+            self.assertEqual(C.kind({"file": f}), "task-driver")
 
     def test_the_two_tested_sets_pass(self):
         self.assertEqual(self.bad(self.A, self.SP_CONT), [])          # standard: v1.1 + continue text + checklist + reinsert
@@ -251,6 +258,50 @@ class TestCheckKit(unittest.TestCase):
         self.assertEqual(self.bad(self.SP, self.TD), [])
 
 
+class TestCheckKitDriverModes(unittest.TestCase):
+    """A setup may give its task driver per interaction mode (kit.json "modes" on a driver entry): 0.4.1, the tested
+    build, for autonomous; 0.4.2 with only its typed-answer handling on for plan-first and interactive. Every mode then
+    gets exactly one driver, and each mode's plugin list passes the same rules as a setup."""
+    IM = {"name": "im", "file": "plugins/interaction-mode.js", "untested": True, "options": {"default": "autonomous"}}
+    D41 = {"file": "plugins/opencode-task-driver-0.4.1.js", "modes": ["autonomous"], "options": {"mode": "focus"}}
+    D42 = {"file": "plugins/opencode-task-driver-0.4.2.js", "modes": ["plan-first", "interactive"],
+           "options": {"mode": "focus", "doneNotes": False, "notesAnyTask": False, "startGate": False, "leanTools": False, "typedFirstMessage": False}}
+
+    def setUp(self):
+        self.SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-2.md"}}
+
+    def bad(self, *plugins):
+        out = []; C.check_setup({"id": "x", "plugins": list(plugins)}, out); return out
+
+    def test_one_driver_per_mode_passes(self):
+        self.assertEqual(self.bad(self.SP, self.D41, self.D42, self.IM), [])
+
+    def test_a_mode_without_a_driver_or_with_two_is_refused(self):
+        out = self.bad(self.SP, self.D41, self.IM)                                     # plan-first / interactive: no driver
+        self.assertTrue(any("plan-first" in x and ("reinsert" in x or "driver" in x) for x in out), out)
+        out = self.bad(self.SP, self.D41, dict(self.D42, modes=["autonomous", "interactive"]), self.IM)
+        self.assertTrue(any("autonomous" in x and "task-driver appears 2 times" in x for x in out), out)
+        out = self.bad(self.SP, dict(self.TD_ALL), self.D42, self.IM)                 # a driver for every mode plus another
+        self.assertTrue(any("appears 2 times" in x for x in out), out)
+
+    TD_ALL = {"file": "plugins/opencode-task-driver-0.4.1.js", "options": {"mode": "focus"}}
+
+    def test_modes_only_on_a_driver_and_only_known_modes(self):
+        out = self.bad(dict(self.SP, modes=["autonomous"]), self.D41, self.D42, self.IM)
+        self.assertTrue(any("modes" in x for x in out), out)
+        out = self.bad(self.SP, dict(self.D41, modes=["autonomous", "bogus"]), self.D42, self.IM)
+        self.assertTrue(any("bogus" in x for x in out), out)
+        out = self.bad(self.SP, dict(self.D41, modes=[]), self.D42, self.IM)
+        self.assertTrue(any("modes" in x for x in out), out)
+
+    def test_each_modes_list_keeps_the_old_rules(self):
+        anchor = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "reinsert"]}}
+        out = self.bad(anchor, self.SP, self.D41, self.D42, self.IM)                 # a driver beside the anchor: in every mode
+        self.assertTrue(any("without the compaction-anchor parts" in x for x in out), out)
+        out = self.bad(self.SP, self.D41, dict(self.D42, options={"mode": "tasks"}), self.IM)
+        self.assertTrue(any("focus mode only" in x and "interactive" in x for x in out), out)
+
+
 class TestKeeperPlugins(unittest.TestCase):
     """The launcher never starts a session without the compaction plugin or the task driver: if the chosen setup's one
     cannot be loaded, it uses the other setup (saying so), and if neither can be, it stops before starting anything."""
@@ -260,24 +311,32 @@ class TestKeeperPlugins(unittest.TestCase):
             {"name": "sp", "file": "plugins/system-prompt.js"}]},
         {"id": "task-driver", "name": "td", "ask": "?", "plugins": [
             {"name": "sp", "file": "plugins/system-prompt.js"},
-            {"name": "driver", "file": "plugins/opencode-task-driver-0.4.2.js"}]}]}
+            {"name": "driver", "file": "plugins/opencode-task-driver-0.4.1.js", "modes": ["autonomous"]},
+            {"name": "driver for answers", "file": "plugins/opencode-task-driver-0.4.2.js", "modes": ["plan-first", "interactive"]}]}]}
 
-    def run_with(self, missing, sid):
+    def run_with(self, missing, sid, mode=None):
         have = lambda p, quiet=False: None if p["file"] in missing else "/x/" + p["file"]
         with mock.patch.object(L, "plugin_path", have), mock.patch("builtins.print"):
-            return L.usable_setup(sid, self.KIT_JSON)
+            return L.usable_setup(sid, self.KIT_JSON, mode)
 
     def test_the_chosen_setup_is_kept_when_its_plugins_load(self):
         self.assertEqual(self.run_with(set(), "task-driver"), "task-driver")
         self.assertEqual(self.run_with({"plugins/system-prompt.js"}, "standard"), "standard")   # the prompt alone may be missing
 
     def test_a_missing_keeper_switches_to_the_other_setup(self):
-        self.assertEqual(self.run_with({"plugins/opencode-task-driver-0.4.2.js"}, "task-driver"), "standard")
+        self.assertEqual(self.run_with({"plugins/opencode-task-driver-0.4.1.js"}, "task-driver"), "standard")
         self.assertEqual(self.run_with({"plugins/compaction-anchor.js"}, "standard"), "task-driver")
+
+    def test_only_the_driver_of_the_sessions_mode_counts(self):
+        """The driver a setup gives each mode: a missing 0.4.2 file matters only to plan-first and interactive."""
+        miss = {"plugins/opencode-task-driver-0.4.2.js"}
+        self.assertEqual(self.run_with(miss, "task-driver", "autonomous"), "task-driver")
+        self.assertEqual(self.run_with(miss, "task-driver", "interactive"), "standard")
+        self.assertEqual(self.run_with({"plugins/opencode-task-driver-0.4.1.js"}, "task-driver", "plan-first"), "task-driver")
 
     def test_neither_keeper_stops_before_a_session(self):
         with self.assertRaises(SystemExit):
-            self.run_with({"plugins/compaction-anchor.js", "plugins/opencode-task-driver-0.4.2.js"}, "standard")
+            self.run_with({"plugins/compaction-anchor.js", "plugins/opencode-task-driver-0.4.1.js"}, "standard")
 
     def test_a_prompt_with_a_trailing_newline_is_refused(self):
         with tempfile.TemporaryDirectory() as t, mock.patch.object(C, "KIT", t):
@@ -685,8 +744,9 @@ const client = {
     get: async ({ path: p }) => ({ data: { id: p.id, permission: perms[p.id] || [] } }),
     update: async ({ path: p, body }) => { for (const r of body.permission || []) calls.push([p.id, r.permission, r.action]); perms[p.id] = [...(perms[p.id] || []), ...(body.permission || [])]; return { data: {} }; },
   },
-  tui: { showToast: async () => ({ data: true }) },
+  tui: { showToast: async ({ body }) => { toasts.push(body); return { data: true }; } },
 };
+const toasts = [];
 const hooks = [];
 for (const [file, opts] of spec.plugins) {
   const dst = path.join(spec.tmp, hooks.length + "-" + path.basename(file).replace(/\.js$/, ".mjs"));   // .mjs: an ES module on any node
@@ -707,6 +767,7 @@ for (const [op, ...a] of spec.ops) {
   else if (op === "after") { await each("tool.execute.after", { tool: a[1], sessionID: a[0], callID: "c", args: {} }, { title: "", output: "", metadata: {} }); out.push(null); }
   else if (op === "key") { const m = globalThis[Symbol.for("opencode.interaction-mode")]; out.push(m ? (m.get(a[0]) ?? null) : null); }
   else if (op === "calls") out.push(calls.slice());
+  else if (op === "toasts") out.push(toasts.slice());
   else if (op === "read") { try { out.push(JSON.parse(fs.readFileSync(path.join(spec.tmp, a[0]), "utf8"))); } catch { out.push(null); } }
 }
 console.log(JSON.stringify(out));
@@ -855,52 +916,113 @@ class TestModePlugin(unittest.TestCase):
         self.assertEqual((out[0]["command"]["interactive"], out[1]["parts"], out[2]), ({"template": "mine"}, part(), None))
 
 
+def kit_json():
+    with open(os.path.join(KIT, "kit.json")) as f: return json.load(f)
+
+
+def driver_entry(mode):
+    """kit.json's task-driver entry for this interaction mode in the default setup."""
+    d = next(s for s in kit_json()["setups"] if s.get("default"))
+    return next(p for p in d["plugins"] if "task-driver" in p["file"] and mode in p.get("modes", ["autonomous", "plan-first", "interactive"]))
+
+
 @unittest.skipUnless(NODE, "node is not installed")
 class TestModeAndDriver(unittest.TestCase):
-    """The task driver 0.4.2 reads the mode the interaction-mode plugin publishes (kit.json's order: the driver, then the
-    mode plugin). Interactive: her typed answer joins the request; autonomous: 0.4.1's handling (a new request)."""
-    def tasks(self, mode):
-        drv = [os.path.join(KIT, "plugins", "opencode-task-driver-0.4.2.js"), {"mode": "focus"}]
-        im = [os.path.join(KIT, "plugins", "interaction-mode.js"), {"default": mode}]
-        ops = [["chat", "s1", [{"type": "text", "text": "Fix the two checkout bugs: totals and the coupon field"}]],
-               ["chat", "s1", [{"type": "text", "text": "Use the store currency for totals"}]], ["read", "s1.json"], ["key", "s1"]]
-        out = TestModePlugin.run_ops(self, [drv, im], ops)
-        return out[2]["tasks"], out[3]
+    """The default setup's task driver per interaction mode (kit.json's order: the driver, then the mode plugin).
+    Autonomous runs 0.4.1, the tested build. 0.4.1 takes a typed answer for a new request and closes the request it
+    answers, so plan-first and interactive run 0.4.2 with only its typed-answer handling on: there her answer joins the
+    request, and in autonomous mode that build does exactly what 0.4.1 does."""
+    REQUEST = [{"type": "text", "text": "Fix the two checkout bugs: totals and the coupon field"}]
+    ANSWER = [{"type": "text", "text": "Use the store currency for totals"}]
 
-    def test_an_answer_joins_the_request_when_she_is_there(self):
-        tasks, key = self.tasks("interactive")
+    def session(self, entry, mode, extra=()):
+        drv = [os.path.join(KIT, entry["file"]), dict(entry.get("options") or {})]
+        im = [os.path.join(KIT, "plugins", "interaction-mode.js"), {"default": mode}]
+        ops = [["chat", "s1", self.REQUEST], ["idle", "s1"], ["chat", "s1", self.ANSWER], *extra, ["read", "s1.json"], ["key", "s1"]]
+        out = TestModePlugin.run_ops(self, [drv, im], ops)
+        return out[-2], out[-1]
+
+    def test_autonomous_runs_041_and_the_other_modes_042_with_typed_answers(self):
+        self.assertEqual(driver_entry("autonomous")["file"], "plugins/opencode-task-driver-0.4.1.js")
+        for m in ("plan-first", "interactive"):
+            e = driver_entry(m)
+            self.assertEqual(e["file"], "plugins/opencode-task-driver-0.4.2.js")
+            self.assertEqual(e["options"], {"mode": "focus", "doneNotes": False, "notesAnyTask": False, "startGate": False,
+                                            "leanTools": False, "typedFirstMessage": False})   # interactiveAnswers: its default, on
+
+    def test_041_takes_her_answer_for_a_new_request(self):
+        """Why 0.4.1 is not used when she is there to answer: the answer closes the request as done."""
+        st, key = self.session(driver_entry("autonomous"), "interactive")
         self.assertEqual(key, "interactive")
-        self.assertEqual(len(tasks), 1)
-        self.assertIn("Use the store currency for totals", tasks[0]["details"])
-        self.assertEqual(tasks[0]["status"], "open")
-        tasks, key = self.tasks("autonomous")
-        self.assertEqual(key, "autonomous")
-        self.assertEqual([t["status"] for t in tasks], ["done", "open"])                # 0.4.1: the message is a new request
+        self.assertEqual([t["status"] for t in st["tasks"]], ["done", "open"])
+        self.assertEqual(st["tasks"][1]["details"], "Use the store currency for totals")
+
+    def test_in_plan_first_and_interactive_her_answer_joins_the_request(self):
+        for mode in ("interactive", "plan-first"):
+            st, key = self.session(driver_entry(mode), mode)
+            self.assertEqual(key, {"interactive": "interactive", "plan-first": "autonomous"}[mode])   # plan first: her answer ends the planning
+            self.assertEqual(len(st["tasks"]), 1, mode)
+            self.assertEqual(st["tasks"][0]["status"], "open")
+            self.assertIn("Use the store currency for totals", st["tasks"][0]["details"])
+            self.assertIn("Fix the two checkout bugs", st["tasks"][0]["details"])
+            self.assertIsNone(st.get("pending"), mode)                       # no prompt of its own while she can answer
+
+    def test_in_autonomous_the_042_entry_does_what_041_does(self):
+        def strip(st):
+            st = {k: v for k, v in st.items() if k not in ("features", "plan_phase")}
+            if st.get("pending"): st["pending"] = {k: v for k, v in st["pending"].items() if k != "at"}
+            return st
+        a, _ = self.session(driver_entry("autonomous"), "autonomous")
+        b, _ = self.session(driver_entry("interactive"), "autonomous")
+        self.assertEqual(strip(a), strip(b))
+        sys_a = TestModePlugin.run_ops(self, [[os.path.join(KIT, driver_entry("autonomous")["file"]), {"mode": "focus"}]],
+                                       [["chat", "s1", self.REQUEST], ["system", "s1", [MAIN]]])
+        sys_b = TestModePlugin.run_ops(self, [[os.path.join(KIT, driver_entry("interactive")["file"]), dict(driver_entry("interactive")["options"])]],
+                                       [["chat", "s1", self.REQUEST], ["system", "s1", [MAIN]]])
+        self.assertEqual(sys_a, sys_b)                                          # the same planning text, not 0.4.2's one line
 
 
 class TestDefaultSetup(unittest.TestCase):
-    """v1.2 + the task driver 0.4.2 is the default setup; v1.2 + the compaction plugin is the lighter one, offered at each
-    start. An answer saved while the other setup was the default no longer counts."""
-    DRIVER_SHA = "34faa56d695c973c9e7d55b53d6b20d42718efa24724a6d41a4edb038efe40d0"
+    """v1.2 + the task driver is the default setup (0.4.1, the tested build, in autonomous mode); v1.2 + the compaction
+    plugin is the lighter one, offered at each start. An answer saved while the other setup was the default no longer
+    counts."""
+    D41_SHA = "bad0a8e04e939152c00b515c76fa62ef832fc2dd19ed4c7495520ffe44998675"
+    D42_SHA = "34faa56d695c973c9e7d55b53d6b20d42718efa24724a6d41a4edb038efe40d0"
 
-    def kit(self):
-        with open(os.path.join(KIT, "kit.json")) as f: return json.load(f)
-
-    def test_the_driver_setup_is_the_default(self):
-        k = self.kit()
+    def test_the_driver_setup_is_the_default_with_041(self):
+        k = kit_json()
         d = next(s for s in k["setups"] if s.get("default"))
-        self.assertEqual((d["id"], k["setup"]), ("task-driver", d["name"]))
+        self.assertEqual((d["id"], d["name"], k["setup"]), ("task-driver", "task driver 0.4.1 + v1.2 prompt", d["name"]))
         files = [p["file"] for p in d["plugins"]]
-        self.assertEqual(files, ["plugins/system-prompt.js", "plugins/opencode-task-driver-0.4.2.js", "plugins/interaction-mode.js"])
-        sp, drv = d["plugins"][0], d["plugins"][1]
+        self.assertEqual(files, ["plugins/system-prompt.js", "plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js",
+                                 "plugins/interaction-mode.js"])
+        sp, d41, d42 = d["plugins"][0], d["plugins"][1], d["plugins"][2]
         self.assertNotIn("continueText", sp["options"])                              # the driver handles the turn after a summary
-        self.assertEqual((drv["sha256"], drv["options"]), (self.DRIVER_SHA, {"mode": "focus"}))
+        self.assertEqual((d41["sha256"], d41["options"], d41["modes"]), (self.D41_SHA, {"mode": "focus"}, ["autonomous"]))
+        self.assertEqual((d42["sha256"], d42["modes"]), (self.D42_SHA, ["plan-first", "interactive"]))
+        import hashlib
+        for e in (d41, d42):
+            with open(os.path.join(KIT, e["file"]), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), e["sha256"])
         light = next(s for s in k["setups"] if not s.get("default"))
         self.assertIn("much more reliable on complex tasks, but can take much longer", light["ask"])
         self.assertIn("plugins/compaction-anchor.js", [p["file"] for p in light["plugins"]])
-        self.assertFalse(os.path.exists(os.path.join(KIT, "plugins", "opencode-task-driver-0.4.1.js")))
-        cfg = json.loads(L.session_config({"models": {}}, None, "autonomous"))
-        self.assertTrue(any(f.endswith("/plugins/opencode-task-driver-0.4.2.js") for f, o in cfg["plugin"]))
+
+    def test_each_session_gets_the_driver_of_its_mode(self):
+        for mode, want in (("autonomous", "0.4.1"), (None, "0.4.1"), ("plan-first", "0.4.2"), ("interactive", "0.4.2")):
+            cfg = json.loads(L.session_config({"models": {}}, "task-driver", mode))
+            drivers = [(f, o) for f, o in cfg["plugin"] if "task-driver" in f]
+            self.assertEqual(len(drivers), 1, mode)
+            self.assertTrue(drivers[0][0].endswith(f"/plugins/opencode-task-driver-{want}.js"), (mode, drivers))
+            self.assertEqual([f.rsplit("/", 1)[-1] for f, o in cfg["plugin"]],
+                             ["system-prompt.js", f"opencode-task-driver-{want}.js", "interaction-mode.js"])
+        cfg = json.loads(L.session_config({"models": {}}, "standard", "interactive"))
+        self.assertFalse(any("task-driver" in f for f, o in cfg["plugin"]))
+
+    def test_the_printed_setup_line_names_the_driver_used(self):
+        self.assertEqual(L.setup_label("task-driver", "autonomous"), "task driver 0.4.1 + v1.2 prompt, autonomous")
+        self.assertEqual(L.setup_label("task-driver", "interactive"),
+                         "task driver 0.4.1 + v1.2 prompt, interactive (untested), with task driver 0.4.2's handling of typed answers")
+        self.assertEqual(L.setup_label("standard", "plan-first"), "v1.2 prompt + checklist + reinsert, plan first (untested)")
 
     def test_an_answer_from_before_the_switch_no_longer_counts(self):
         class TTY:
@@ -920,6 +1042,38 @@ class TestDefaultSetup(unittest.TestCase):
         self.assertEqual(L.choose_setup({"setup": "standard", "setup_default": "task-driver"}), "standard")
 
 
+@unittest.skipUnless(NODE, "node is not installed")
+class TestSwitchWarning(unittest.TestCase):
+    """A session started autonomous has the 0.4.1 driver, which takes a typed answer for a new request: /interactive and
+    /plan-first there say so in their notice (never to the model); a session started in either mode does not."""
+    IM = os.path.join(KIT, "plugins", "interaction-mode.js")
+
+    def toasts(self, opts, cmd):
+        out = TestModePlugin.run_ops(self, [[self.IM, opts]], [["config", {}], ["chat", "s1", TYPED],
+                                                               ["command", cmd, "s1", [{"type": "text", "text": "t"}]], ["toasts"]])
+        return out[2], out[-1]
+
+    def test_the_notice_warns_only_where_the_driver_cannot_take_answers(self):
+        for cmd in ("interactive", "plan-first"):
+            cmdout, t = self.toasts({"default": "autonomous", "answersAsRequests": True}, cmd)
+            self.assertEqual(len(t), 1)
+            self.assertIn("takes a typed answer as a new request", t[0]["message"])
+            self.assertIn("llm-launch", t[0]["message"])
+            self.assertEqual(t[0]["variant"], "warning")
+            self.assertNotIn("new request", cmdout["parts"][0]["text"])                # the model's note is unchanged
+            _, t = self.toasts({"default": "autonomous"}, cmd)
+            self.assertNotIn("new request", t[0]["message"])
+        _, t = self.toasts({"default": "autonomous", "answersAsRequests": True}, "autonomous")
+        self.assertNotIn("new request", t[0]["message"])
+
+    def test_the_launcher_passes_it_only_to_041_sessions(self):
+        opts = lambda sid, mode: next(o for f, o in json.loads(L.session_config({"models": {}}, sid, mode))["plugin"] if f.endswith("interaction-mode.js"))
+        self.assertEqual(opts("task-driver", "autonomous"), {"default": "autonomous", "answersAsRequests": True})
+        self.assertEqual(opts("task-driver", "interactive"), {"default": "interactive"})
+        self.assertEqual(opts("task-driver", "plan-first"), {"default": "plan-first"})
+        self.assertEqual(opts("standard", "autonomous"), {"default": "autonomous"})
+
+
 class TestLauncherMode(unittest.TestCase):
     """The launcher asks how the agent should work at each start (remembered), and starts the mode plugin in that mode in
     every setup; a fresh install starts autonomous, the tested mode."""
@@ -927,7 +1081,7 @@ class TestLauncherMode(unittest.TestCase):
 
     def plugin_opts(self, sid, mode):
         cfg = json.loads(L.session_config(self.PROV, sid, mode))
-        return [o for f, o in cfg["plugin"] if f.endswith("/plugins/interaction-mode.js")]
+        return [{k: v for k, v in o.items() if k != "answersAsRequests"} for f, o in cfg["plugin"] if f.endswith("/plugins/interaction-mode.js")]
 
     def test_every_setup_gets_the_plugin_with_the_chosen_mode(self):
         for sid in ("standard", "task-driver"):

@@ -19,7 +19,12 @@ Rules:
       * a task driver runs alone or with system-prompt.js only: no compaction-anchor parts, focus mode;
       * each plugin appears once;
       * every setup has compaction-anchor with its reinsert part, or a task driver: without either, a long session
-        can lose the request to a summary (Kyle 11-26).
+        can lose the request to a summary (Kyle 11-26). Any build counts as the driver (0.4.1, 0.4.2, ...).
+  - A task driver entry may name the interaction modes it is for ("modes": a list of autonomous / plan-first /
+    interactive; without it: every mode). Only task-driver entries may have it. The rules above then apply to each
+    mode's own plugin list (the entries without "modes" plus those naming that mode), so every mode gets exactly one
+    driver (Kyle 11-27: 0.4.1, the tested build, for autonomous; 0.4.2 with only its typed-answer handling on for
+    plan-first and interactive, where 0.4.1 would take her answer for a new request).
   - One plugin the harness never ran is allowed beside a tested set: interaction-mode.js, whose autonomous mode changes
     nothing the model sees (plan-first and interactive, untested, replace the system prompt's "# Questions" section).
     Its kit.json entry says so with "untested": true; its options.default is "autonomous" (the launcher passes the
@@ -33,6 +38,7 @@ import hashlib, json, os, re, sys, urllib.request
 KIT = os.path.dirname(os.path.abspath(__file__))
 BANNED = re.compile(r"codebench|benchmark", re.I)
 ANCHOR_PARTS = ("checklist", "reinsert", "pointer", "no-stop-and-ask", "slim")
+MODES = ("autonomous", "plan-first", "interactive")
 
 
 def read(path, binary=False):
@@ -90,10 +96,29 @@ def _prompt_text(p):
     except OSError: return None
 
 
+def mode_plugins(ps, mode):
+    """The plugins a session in this interaction mode gets: the entries without "modes", and those naming the mode."""
+    return [p for p in ps if "modes" not in p or mode in (p.get("modes") or [])]
+
+
 def check_setup(s, bad):
-    """The combination rules (see the module doc) for one setup."""
+    """The combination rules (see the module doc) for one setup: for each interaction mode's own plugin list when an
+    entry names its modes."""
     sid = s.get("id", "?")
     ps = s.get("plugins") or []
+    moded = [p for p in ps if "modes" in p]
+    for p in moded:
+        m, name = p.get("modes"), p.get("name", p.get("file", "?"))
+        if kind(p) != "task-driver": bad.append(f"setup {sid}: {name}: only a task driver entry may name its modes")
+        if not isinstance(m, list) or not m: bad.append(f"setup {sid}: {name}: 'modes' needs a list of modes")
+        else:
+            for x in m:
+                if x not in MODES: bad.append(f"setup {sid}: {name}: no mode {x!r} (modes: {', '.join(MODES)})")
+    if not moded: return _check_list(sid, ps, bad)
+    for mode in MODES: _check_list(f"{sid} ({mode})", mode_plugins(ps, mode), bad)
+
+
+def _check_list(sid, ps, bad):
     kinds = [kind(p) for p in ps]
     for k in set(kinds):
         if kinds.count(k) > 1: bad.append(f"setup {sid}: {k} appears {kinds.count(k)} times")
