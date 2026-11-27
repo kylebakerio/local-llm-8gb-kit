@@ -841,7 +841,7 @@ class TestExplicitSampling(unittest.TestCase):
     FIVE = ("--temp", "--top-p", "--top-k", "--min-p", "--presence-penalty")
 
     def test_every_model_the_kit_names(self):
-        names = set(L.RECOMMENDED) | {d["files"][0][0] for d in L.DOWNLOADS if d.get("kind") != "dir"} | set(L.BEING_TESTED)
+        names = set(L.RECOMMENDED) | {d["files"][0][0] for d in L.DOWNLOADS if d.get("kind") != "dir" and d.get("needs") != "polystrata"} | set(L.BEING_TESTED)
         for name in sorted(names):
             a = L.server_argv("llama-server", {"path": "/nonexistent/" + name, "name": name}, 8192, False, 2, None, False, 8080)
             for f in self.FIVE: self.assertIn(f, a, name)
@@ -868,7 +868,7 @@ class TestExplicitSampling(unittest.TestCase):
 
     def test_the_kits_values_are_the_files_own(self):
         """Kyle 11-27: the values the weights or quant provider give; 0 for min-p only where none is given."""
-        names = set(L.RECOMMENDED) | {d["files"][0][0] for d in L.DOWNLOADS if d.get("kind") != "dir"} | set(L.BEING_TESTED)
+        names = set(L.RECOMMENDED) | {d["files"][0][0] for d in L.DOWNLOADS if d.get("kind") != "dir" and d.get("needs") != "polystrata"} | set(L.BEING_TESTED)
         self.assertEqual(names - set(self.GGUF), set(), "record the new file's general.sampling here")
         for name, want in self.GGUF.items():
             a = L.server_argv("llama-server", {"path": "/nonexistent/" + name, "name": name}, 8192, False, 2, None, False, 8080)
@@ -897,6 +897,193 @@ class TestExplicitSampling(unittest.TestCase):
             with open(os.path.join(t, "generation_config.json"), "w") as f: json.dump({"temperature": 0.7, "top_p": 0.8, "top_k": 20}, f)
             self.assertEqual(L.exl3_sampling({"path": t, "exl3": {"sig": "none"}}),
                              {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0})
+
+
+class TestPolyStrata(unittest.TestCase):
+    """Kyle 11-27: the mixture-of-experts models run on PolyStrata only, at full quality by default: no tail skip, no
+    attention requantizing, no BF16 loop controllers (PolyStrata's lossy small-card settings are offered as "faster,
+    lower quality, not recommended"), "answer_room": false, an 8-bit K/V cache, the maker's sampling in the config's
+    sampling block, drafting only where it was measured faster, the RAM budget as --ram-experts-mib, and the files
+    PolyStrata's own installer picks for an 8 GB card and 16 GB of RAM."""
+    PICKS = {"Qwen 3.6 35B-A3B": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith 1.5 35B-A3B": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
+             "Gemma 4 26B-A4B": "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Inkling 2 Mini": "Inkling-2-Mini-UD-Q3_K_XL.gguf"}
+    # PolyStrata setup.py's HF_REVISIONS at ce7010d6 (Inkling: unsloth's later revision, the same bytes as setup's pin)
+    REVS = {"unsloth/Qwen3.6-35B-A3B-MTP-GGUF": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d", "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF": "4c326713c52d13fdb40983a2a09a46cca8e88739",
+            "unsloth/gemma-4-26B-A4B-it-GGUF": "c099eb48e663fd284577b04978a94ffccb261841", "unsloth/Inkling-2-Mini-GGUF": "8078d149286eec7193795413b9e0643da6d11fa1"}
+    SHA = {"Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": "ed7cda7e38985b4fcff76475865135039641d2bfbac3c169df15ca770f37fb0c",
+           "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": "09c342594abf0cb0cda9e899977956b61e37da79b5e5ffbe77874512dbe78148",
+           "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052",
+           "Inkling-2-Mini-UD-Q3_K_XL.gguf": "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"}
+    BUDGET_16GB = None
+
+    def setUp(self):
+        self.budget = L.suggested_budget_mib(15770)
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+        self.p = [mock.patch.object(L, "POLY_HOME", os.path.join(self.t, "polystrata"))]
+        for x in self.p: x.start()
+
+    def tearDown(self):
+        for x in self.p: x.stop()
+        self.tmp.cleanup()
+
+    def install(self):
+        h = L.POLY_HOME
+        for f in ("venv/bin/python", "engine/strata-poly", "PolyStrata/terminal/serve/server.py"):
+            os.makedirs(os.path.dirname(os.path.join(h, f)), exist_ok=True); open(os.path.join(h, f), "w").close()
+        with open(os.path.join(h, "INSTALLED"), "w") as f: f.write(L.POLY_STAMP_PREFIX + " requirements 0123456789abcdef\n")
+        with open(os.path.join(h, "lib_dirs.txt"), "w") as f: f.write("/x/nvidia/cu13/lib\n")
+
+    def model(self, name):
+        p = write_gguf(os.path.join(self.t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35moe", "qwen35moe.context_length": 262144})
+        return {"path": p, "name": name, "size": 1, "dir": self.t, "repo": "x"}
+
+    def test_the_downloads_are_setups_pins_and_only_moe_files_run_there(self):
+        ds = [d for d in L.DOWNLOADS if d.get("needs") == "polystrata"]
+        self.assertEqual(len(ds), 12)
+        for d in ds:
+            name, size, sha = d["files"][0]
+            self.assertEqual((d["rev"], len(d["files"])), (self.REVS[d["repo"]], 1), name)     # no draft or image files
+            self.assertIn(name, L.POLY)
+            if name in self.SHA: self.assertEqual(sha, self.SHA[name])
+        self.assertEqual(sorted(L.POLY), sorted(d["files"][0][0] for d in ds))
+        for old, new in L.OLD_MOE.items():
+            self.assertNotIn(old, [d["files"][0][0] for d in L.DOWNLOADS]); self.assertIn(new, L.POLY)
+        self.assertEqual(L.engine_of({"name": "Inkling-2-Mini-UD-Q3_K_XL.gguf"}), "polystrata")
+        self.assertIsNone(L.engine_of({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"}))
+
+    def test_the_budget_picks_setups_sizes_and_marks_the_others(self):
+        names = list(L.POLY)
+        for fam, pick in self.PICKS.items():
+            self.assertTrue(L.poly_fits(pick, self.budget), pick)
+            self.assertEqual(L.poly_advice(pick, self.budget, names), "", pick)
+            for n in names:
+                if L.POLY[n]["family"] != fam or n == pick: continue
+                a = L.poly_advice(n, self.budget, names)
+                if L.POLY[n]["rank"] < L.POLY[pick]["rank"]: self.assertEqual(a, "faster, lower quality, not recommended", n)
+                else: self.assertIn("read from the SSD", a, n); self.assertTrue(a.startswith("higher quality, slower here"), n)
+        self.assertEqual(L.poly_experts_mib(self.budget), self.budget - L.POLY_SERVER_MIB)
+
+    def test_only_the_recommended_size_is_offered_and_only_once_installed(self):
+        st = {"ram_budget_mib": self.budget, "offered_downloads": [x.get("subdir") or x["files"][0][0] for x in L.DOWNLOADS if x.get("needs") != "polystrata"]}
+        got = []
+        with mock.patch.object(L, "missing_files", lambda d, st=None: d["files"]), mock.patch.object(L, "save_state", lambda x: None), \
+             mock.patch.object(L, "disk_free", lambda *a: 10**12), mock.patch.object(L, "get_download", lambda d, st=None, ask_first=True: got.append(d["files"][0][0])), \
+             mock.patch("builtins.print"):
+            L.offer_new_downloads(dict(st, offered_downloads=list(st["offered_downloads"])))
+            self.assertEqual(got, [])                                          # PolyStrata not installed: not offered
+            self.install()
+            L.offer_new_downloads(st)
+        self.assertEqual(sorted(got), sorted(self.PICKS.values()))
+        self.assertEqual([L.download_advice(d, st)[:12] for d in L.DOWNLOADS if d["files"][0][0] in self.PICKS.values()], ["recommended:"] * 4)
+
+    def test_the_run_config_is_full_quality_with_explicit_sampling(self):
+        self.install()
+        for name, info in L.POLY.items():
+            m = self.model(name)
+            c = {"ctx": info["ctx"], "experts_mib": 8000, "small_card": False}
+            cfg = L.poly_config(m, c, 8090, "/p/pack", "/p/engine.log")
+            a = cfg["args"]
+            self.assertNotIn("--tail-skip", a); self.assertNotIn("--attn-requant", a); self.assertNotIn("--loop-bf16", a)
+            self.assertEqual(cfg["env"], {"STRATA_ROUTE_TAIL_SKIP": "0"})
+            self.assertIs(cfg["answer_room"], False)
+            kv = a[a.index("--kv") + 1]
+            self.assertEqual(kv, "int8" if name.startswith("gemma") else "q8_0", name)       # 8 bits: never fp16 (nor int8k: fp16 values)
+            self.assertEqual(a[a.index("--ram-experts-mib") + 1], "8000")
+            self.assertEqual(a[a.index("--max-context") + 1], str(info["ctx"]))
+            self.assertEqual(sorted(cfg["sampling"]), ["min_p", "presence_penalty", "temperature", "top_k", "top_p"])
+            self.assertEqual(cfg["sampling"], info["sampling"])
+            self.assertEqual((cfg["host"], cfg["model_name"], cfg["port"]), ("127.0.0.1", L.model_id(name), 8090))
+            self.assertEqual(cfg["lib_dirs"], ["/x/nvidia/cu13/lib"])
+            self.assertEqual("--no-draft" in a, name.startswith("Ornith"), name)              # Ornith's own block: not measured yet
+            self.assertNotIn("--draft-model", a)
+            if info["small_card"]:
+                small = L.poly_config(m, dict(c, small_card=True), 8090, "/p/pack", "/p/engine.log")
+                self.assertEqual(small["args"][-len(info["small_card"]):], info["small_card"])
+                self.assertNotIn("env", small)
+        self.assertTrue(L.POLY["Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"]["draft"])                # measured faster
+        self.assertFalse(L.POLY["Inkling-2-Mini-UD-Q3_K_XL.gguf"]["draft"])                # DSpark measured slower
+        self.assertEqual(L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["sampling"]["temperature"], 0.6)   # Kyle: until the lab's test
+
+    def test_the_questions(self):
+        m = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf")
+        asked, printed = [], []
+        with mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
+             mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
+             mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            c = L.choose_poly({"ram_budget_mib": self.budget}, m)
+        self.assertEqual(asked, [("Use them? (faster, lower quality, not recommended)", False)])
+        self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", self.budget - L.POLY_SERVER_MIB, "polystrata"))
+        text = "\n".join(printed)
+        self.assertIn("measured by the lab", text); self.assertIn("Drafting: off", text)
+        asked.clear()
+        q = self.model("gemma-4-26B-A4B-it-UD-Q3_K_M.gguf")
+        with mock.patch.object(L, "yes", lambda q, default=True: asked.append(q) or default), mock.patch.object(L, "ask", lambda q, default=None: default), \
+             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000}), mock.patch.object(L, "scan_models", lambda st: [q]), mock.patch("builtins.print"):
+            c = L.choose_poly({"ram_budget_mib": self.budget}, q)
+        self.assertEqual((asked, c["ctx"]), ([], 65536))                       # no small-card settings for Gemma; setup's default context
+
+    def test_old_files_and_a_missing_engine_are_refused_with_what_to_do(self):
+        printed = []
+        models = [self.model("Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf"), self.model("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf")]
+        answers = ["1", "2", "q"]
+        with mock.patch.object(L, "scan_models", lambda st: models), mock.patch.object(L, "load_tuned", lambda: {}), \
+             mock.patch.object(L, "ask", lambda q, default=None: answers.pop(0)), \
+             mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            with self.assertRaises(SystemExit): L.pick_model({})
+        text = "\n".join(printed)
+        self.assertIn("This file was for llama.cpp", text); self.assertIn("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf (choose d)", text)
+        self.assertIn("runs on PolyStrata (experimental), which is not installed yet", text)
+        self.install(); answers[:] = ["2"]
+        with mock.patch.object(L, "scan_models", lambda st: models), mock.patch.object(L, "load_tuned", lambda: {}), \
+             mock.patch.object(L, "ask", lambda q, default=None: answers.pop(0)), mock.patch("builtins.print"):
+            self.assertEqual(L.pick_model({})["name"], "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf")
+        self.assertTrue(L.poly_installed())
+
+    def test_llm_tune_leaves_them_out(self):
+        models = [self.model("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"), self.model("gemma-4-26B-A4B-it-UD-IQ4_XS.gguf")]
+        src = open(os.path.join(KIT, "llm-tune.py")).read()
+        self.assertIn('moe = [m for m in models if m["name"] in L.POLY or m["name"] in L.OLD_MOE]', src)
+        self.assertTrue(all(m["name"] in L.POLY or m["name"] in L.OLD_MOE for m in models))
+
+    def test_the_installer_pins_and_checks_the_driver(self):
+        sh = open(os.path.join(KIT, "install-polystrata.sh")).read()
+        for pin in ("COMMIT=ce7010d6cd1e15e6defed027360fd49de9afb246", "ENGINE=strata-poly-linux-x64-cuda13-a5588664228fc21e.tar.gz",
+                    "ENGINE_SHA=bff503d7faf7b9fe4d0ddf03024813a2cc40a66f3b5dffa96ee11a02b1dd4fec", "UV_SHA=c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
+                    "--require-hashes --no-deps -r \"$KIT/polystrata/requirements.txt\""):
+            self.assertIn(pin, sh)
+        self.assertIn('bash "$KIT/install-polystrata.sh" --from-setup', open(os.path.join(KIT, "setup.sh")).read())
+        self.assertTrue(L.POLY_STAMP_PREFIX.startswith("polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"))
+        req = [l for l in open(os.path.join(KIT, "polystrata", "requirements.txt")) if l.strip() and not l.startswith("#")]
+        self.assertTrue(all("--hash=sha256:" in l for l in req))
+        self.assertTrue(any(l.startswith("nvidia-cublas==13.0.2.14 ") for l in req) and any(l.startswith("nvidia-cuda-runtime==13.0.96 ") for l in req))
+        bin_ = os.path.join(self.t, "bin"); os.makedirs(bin_)
+        def run(driver, *args):
+            with open(os.path.join(bin_, "nvidia-smi"), "w") as f: f.write(f'#!/bin/sh\necho "{driver}"\n')
+            os.chmod(os.path.join(bin_, "nvidia-smi"), 0o755)
+            env = dict(os.environ, PATH=bin_ + ":" + os.environ["PATH"], POLYSTRATA_HOME=os.path.join(self.t, "ps"))
+            return subprocess.run(["bash", os.path.join(KIT, "install-polystrata.sh"), *args], capture_output=True, text=True, env=env, timeout=30, stdin=subprocess.DEVNULL)
+        r = run("575.64.03", "--check"); self.assertEqual(r.returncode, 3); self.assertIn("580 or newer", r.stdout)
+        self.assertEqual(run("580.95.05", "--check").returncode, 0)
+        r = run("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.", "--check")
+        self.assertEqual(r.returncode, 3); self.assertIn("not found", r.stdout)
+        r = run("575.64.03", "--from-setup")                                   # setup goes on; nothing downloaded
+        self.assertEqual(r.returncode, 0); self.assertIn("Skipped", r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.t, "ps")))
+
+    # general.sampling read from the headers of PolyStrata's files at those revisions (11-27); min_p: none given
+    GGUF = {**{f"Qwen3.6-35B-A3B-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("UD-Q2_K_XL", "UD-Q3_K_M", "UD-Q4_K_M")},
+            **{f"Ornith-1.5-35B-A3B-APEX-MTP-I-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("Mini", "Compact", "Quality")},
+            **{f"gemma-4-26B-A4B-it-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 64} for q in ("UD-Q2_K_XL", "UD-Q3_K_M", "UD-Q4_K_M")},
+            **{f"Inkling-2-Mini-{q}.gguf": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL")}}
+
+    def test_the_sampling_is_the_files_own(self):
+        self.assertEqual(sorted(self.GGUF), sorted(L.POLY))
+        for name, want in self.GGUF.items():
+            got = L.POLY[name]["sampling"]
+            for k, v in want.items():
+                self.assertEqual(got[k], 0.6 if (k == "temperature" and name.startswith("Ornith")) else v, (name, k))   # Ornith: 0.6 until the lab's test
+            if "min_p" not in want: self.assertEqual(got["min_p"], 0.0, name)
+            self.assertEqual(got["presence_penalty"], 0.0)
 
 
 class TestOutputCap(unittest.TestCase):

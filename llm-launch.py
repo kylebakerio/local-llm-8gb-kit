@@ -27,8 +27,7 @@ opencode, it stops the server.
 
 Server settings that match the tested setup: all layers on the GPU, flash attention, one request at a time, the model's
 own recommended sampling written out in full; the K/V cache q8_0 where it holds the model's context, q4_0 where it does
-not (never f16). A mixture-of-experts model bigger than the card (Gemma 4 26B-A4B, Qwen 3.6 /
-Ornith 1.5 35B-A3B) keeps the experts of its first layers in system RAM (-ot ...=CPU), the layout that was tested.
+not (never f16).
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups"):
   - task driver (the default): the v1.2 system prompt in place of opencode's own instructions (plugins/system-prompt.js +
     prompts/v1-2.md; your project's AGENTS.md is kept) with opencode-task-driver 0.4.1 in focus mode (a request with
@@ -44,6 +43,8 @@ opencode gets the plugins and settings kit.json names, for these sessions only. 
 A newer tested setup arrives as a kit update (--update).
 EXL3 models (experimental): a folder whose config.json says quant_method "exl3" runs on TabbyAPI + exllamav3 instead
 (install-exl3.sh installs them into ~/exl3); the launcher writes TabbyAPI's config.yml with the lab's settings.
+The mixture-of-experts models (Qwen 3.6 / Ornith 1.5 35B-A3B, Gemma 4 26B-A4B, Inkling 2 Mini) run on PolyStrata
+(experimental; install-polystrata.sh installs it into ~/polystrata): the launcher writes its run config (POLY).
 Files it writes: ~/.config/llm-launch/ (your choices, downloaded plugins, llm-tune's measurements), ~/.cache/llm-launch/
 (server logs), and the model entry in ~/.config/opencode/opencode.json (a backup is kept next to it the first time).
 Python 3.8+, standard library only.
@@ -157,6 +158,34 @@ DOWNLOADS = [
      "rev": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9", "new": "2026-11-27",
      "files": [("Qwen3.8-27B-UD-IQ1_M.gguf", 6729166848, "1b5165a7149ea51e683c8eaf23372188ad9fc9d1a795386f7a1b558acf847dc6"),
                ("MTP/mtp-Qwen3.8-27B-Q4_0.gguf", 1369590656, "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e")]},
+    # The mixture-of-experts models, on PolyStrata: each file pinned to the revision and sha256 PolyStrata's setup pins
+    # (Inkling 2 Mini: unsloth's later revision, whose root files are the same bytes as setup's Mainline_Support files).
+    # The menu recommends, for each model, the biggest size whose experts outside the GPU fit the RAM budget: on 16 GB the
+    # sizes PolyStrata's setup picks for an 8 GB card and 16 GB of RAM; only that one is offered when new.
+    {"label": "Qwen 3.6 35B-A3B UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "rev": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", 12574128416, "ed7cda7e38985b4fcff76475865135039641d2bfbac3c169df15ca770f37fb0c")]},
+    {"label": "Qwen 3.6 35B-A3B UD-Q3_K_M (PolyStrata; experimental)", "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "rev": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Qwen3.6-35B-A3B-UD-Q3_K_M.gguf", 17104402720, "8966dd0cd8c543c4228490a2a8b0e0814fc4f1e6a8e199ceed4de6754ae7b8e1")]},
+    {"label": "Qwen 3.6 35B-A3B UD-Q4_K_M (PolyStrata; experimental)", "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "rev": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", 22663387424, "0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b")]},
+    {"label": "Ornith 1.5 35B-A3B APEX-I-MINI (PolyStrata; experimental)", "repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "rev": "4c326713c52d13fdb40983a2a09a46cca8e88739", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", 14366220832, "09c342594abf0cb0cda9e899977956b61e37da79b5e5ffbe77874512dbe78148")]},
+    {"label": "Ornith 1.5 35B-A3B APEX-I-COMPACT (PolyStrata; experimental)", "repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "rev": "4c326713c52d13fdb40983a2a09a46cca8e88739", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf", 17437861408, "67e6cdff678e67180d3cd4eef55277277563319057de287b8855c4d1fbff4165")]},
+    {"label": "Ornith 1.5 35B-A3B APEX-I-QUALITY (PolyStrata; experimental)", "repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "rev": "4c326713c52d13fdb40983a2a09a46cca8e88739", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf", 23718411808, "2cedb760ebafb9f4943b4eac92628306110fc04eeea45dae2e1396aad626e691")]},
+    {"label": "Gemma 4 26B-A4B UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf", 10546934240, "2a1d26dfe6ea00a467940a5728316af6edb366bbdba950d65b85d232392fb658")]},
+    {"label": "Gemma 4 26B-A4B UD-Q3_K_M (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", 12728497888, "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052")]},
+    {"label": "Gemma 4 26B-A4B UD-Q4_K_M (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", 16947541728, "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f")]},
+    {"label": "Inkling 2 Mini UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Inkling-2-Mini-UD-Q2_K_XL.gguf", 9138716608, "b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1")]},
+    {"label": "Inkling 2 Mini UD-Q3_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Inkling-2-Mini-UD-Q3_K_XL.gguf", 13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639")]},
+    {"label": "Inkling 2 Mini UD-Q4_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata",
+     "files": [("Inkling-2-Mini-UD-Q4_K_XL.gguf", 17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3")]},
     {"label": "Qwen3.8-27B EXL3 1.75 bits per weight (turboderp; EXL3 engine, experimental)", "kind": "dir",
      "repo": "turboderp/Qwen3.8-27B-exl3", "rev": "2c1a38c2de43eab08cc8fba99656dc488e698cfb", "subdir": "turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw", "needs": "exl3",
      "new": "2026-11-26",
@@ -205,6 +234,46 @@ DOWNLOADS = [
      "files": [("Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf", 2675410720, "c79fcdfaf6b7bf47089b50dadcfd11f9ce7d3e96adf3bbefde7912e5ef69e22b"),
                ("Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf", 624229664, "e0cb6f6988cea323ef798cd77d019bbb819af75582f034eaab0e7232314953db")]},
 ]
+# PolyStrata (github.com/simplexai-labs/PolyStrata, MIT; experimental): the engine the kit runs the mixture-of-experts
+# models on (Kyle 11-27: "We will only run MoE models on faster strata-style engines, not llama"), installed by
+# install-polystrata.sh into ~/polystrata: its repository at v0.2.20-poly.6, its ready-made Linux engine (strata-poly,
+# CUDA 13: NVIDIA driver 580 or newer), Python 3.12 with its pinned packages. Per file (the sizes and numbers are its
+# setup.py's, FAMILIES at that commit): arena_gb = the routed experts (GB), beside_gb = the VRAM before any expert (GiB,
+# at 32K), rank = higher is higher quality. The defaults are full quality (Kyle 11-27): no --tail-skip, --attn-requant or
+# --loop-bf16 (setup's lossy "small card" settings, offered as faster and lower quality), "answer_room": false, the K/V
+# cache in 8 bits (q8_0; Gemma 4's int8 is the same Q8_0 rule), the maker's sampling in the config's sampling block, and
+# drafting only where the lab measured it faster on an 8 GB card with 11 GB of RAM (Qwen 3.6: 130 vs 90 tokens/s
+# written; Inkling 2's DSpark was 8% slower; Ornith's and Gemma's not measured yet: off). ctx: the lab's held context
+# there, else setup's default for these models, 65,536.
+POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata")
+POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
+POLY_VRAM_GIB = 7.99           # an 8 GB card, as setup counts it
+POLY_SERVER_MIB = 3072         # RAM the server and the engine's buffers take beside the experts (estimated, not measured)
+_Q36 = {"family": "Qwen 3.6 35B-A3B", "kv": "q8_0", "draft": True, "small_card": ["--tail-skip", "6"],
+        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
+_ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft": False, "small_card": None,
+        "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}   # its card's 0.6 (Kyle: until the lab's test)
+_GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft": False, "small_card": None,
+        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "presence_penalty": 0.0}}
+_INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft": False, "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
+        "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}}
+POLY = {
+    "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=262144, ctx_src="measured"),
+    "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf": dict(_Q36, size="UD-Q3_K_M", rank=3, arena_gb=14.6, beside_gb=4.8, ctx=262144, ctx_src="measured"),
+    "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf": dict(_Q36, size="UD-Q4_K_M", rank=4, arena_gb=20.1, beside_gb=4.7, ctx=262144, ctx_src="measured"),
+    "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": dict(_ORN, size="APEX-I-MINI", rank=2, arena_gb=12.9, beside_gb=3.9, ctx=65536, ctx_src="default"),
+    "Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf": dict(_ORN, size="APEX-I-COMPACT", rank=3, arena_gb=15.8, beside_gb=4.2, ctx=65536, ctx_src="default"),
+    "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf": dict(_ORN, size="APEX-I-QUALITY", rank=4, arena_gb=21.6, beside_gb=4.4, ctx=65536, ctx_src="default"),
+    "gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf": dict(_GEM, size="UD-Q2_K_XL", rank=2, arena_gb=8.7, beside_gb=4.6, ctx=65536, ctx_src="default"),
+    "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=65536, ctx_src="default"),
+    "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf": dict(_GEM, size="UD-Q4_K_M", rank=4, arena_gb=14.3, beside_gb=5.3, ctx=65536, ctx_src="default"),
+    "Inkling-2-Mini-UD-Q2_K_XL.gguf": dict(_INK, size="UD-Q2_K_XL", rank=2, arena_gb=7.888306176, beside_gb=3.5, ctx=65536, ctx_src="default"),
+    "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=131072, ctx_src="measured"),
+    "Inkling-2-Mini-UD-Q4_K_XL.gguf": dict(_INK, size="UD-Q4_K_XL", rank=4, arena_gb=15.797846016, beside_gb=3.7, ctx=65536, ctx_src="default"),
+}
+# the llama.cpp files the kit offered for these models before 11-27: not run any more; the PolyStrata file to get instead
+OLD_MOE = {"Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-IQ3_XXS.gguf": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
+           "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf": "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"}
 # EXL3 (EXPERIMENTAL, still being tested): EXL3 models run on TabbyAPI + exllamav3, installed by install-exl3.sh into
 # ~/exl3. A folder is an EXL3 model when its config.json says quant_method "exl3"; the tested ones are told apart by their
 # first weights file (name:size). K/V cache 4-bit (cache_mode 4,4), MTP draft 2 tokens, prompt chunks of 2,048 (the lab's
@@ -607,7 +676,7 @@ def wait_ready(p, port, timeout=600):
 def warm_up(port, engine=None):
     """One tiny request: some GPU buffers are only allocated at the first request, so a context that loads can still run
     out of memory here."""
-    if engine == "exl3":
+    if engine in ("exl3", "polystrata"):
         body = json.dumps({"messages": [{"role": "user", "content": "Hello"}], "max_tokens": 2, "stream": False}).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
         try:
@@ -620,6 +689,16 @@ def warm_up(port, engine=None):
         with urllib.request.urlopen(req, timeout=300) as r: r.read(); return True
     except Exception:
         return False
+
+
+def wait_loaded(p, port, timeout=1800):
+    """PolyStrata answers /health before its engine has loaded the model: wait for its "loaded"."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if p.poll() is not None: return False
+        if poly_loaded(port): return True
+        time.sleep(1)
+    return False
 
 
 def stop_server(p):
@@ -790,6 +869,186 @@ def explain_exl3_failure(log, c):
     print("   - and check nothing else is using the GPU:")
     for line in gpu_busy_advice("     "): print(line)
     print(f"   The EXL3 engine is experimental (README.md). To reinstall it:  bash {os.path.join(KIT, 'install-exl3.sh')}")
+
+
+# ------------------------------------------------------------------ PolyStrata (experimental): the mixture-of-experts models
+def engine_of(model):
+    """'exl3', 'polystrata' (a mixture-of-experts file the kit runs there), or None (PrismML's llama.cpp)."""
+    if model.get("engine"): return model["engine"]
+    return "polystrata" if model.get("name") in POLY else None
+
+
+def poly_python(): return os.path.join(POLY_HOME, "venv", "bin", "python")
+def poly_terminal(): return os.path.join(POLY_HOME, "PolyStrata", "terminal")
+def poly_engine(): return os.path.join(POLY_HOME, "engine", "strata-poly")
+
+
+def poly_installed():
+    """install-polystrata.sh finished for the pinned version: its stamp, the venv's python, the engine and the server."""
+    try:
+        with open(os.path.join(POLY_HOME, "INSTALLED")) as f: stamp = f.read().strip()
+    except OSError: return False
+    return stamp.startswith(POLY_STAMP_PREFIX) and all(os.path.exists(x) for x in (poly_python(), poly_engine(), os.path.join(poly_terminal(), "serve", "server.py")))
+
+
+def poly_lib_dirs():
+    """The folders of the CUDA 13 libraries the engine loads (install-polystrata.sh found them in the venv)."""
+    try:
+        with open(os.path.join(POLY_HOME, "lib_dirs.txt")) as f: return [d for d in f.read().strip().split(":") if d]
+    except OSError: return []
+
+
+def poly_experts_mib(budget):
+    """The RAM the engine may hold for the experts outside the GPU (--ram-experts-mib): the budget less what the server
+    and the engine's buffers take beside them (estimated)."""
+    return max(1024, int(budget) - POLY_SERVER_MIB)
+
+
+def poly_held_gb(info):
+    """About the GB of a size's experts an 8 GB card holds (PolyStrata setup's poly_held_gb, at 32K)."""
+    return min(info["arena_gb"], max(0.0, POLY_VRAM_GIB - info["beside_gb"]) * 1.073741824)
+
+
+def poly_outside_gb(info):
+    return max(0.0, info["arena_gb"] - poly_held_gb(info))
+
+
+def poly_fits(name, budget):
+    """Whether this size's experts outside the GPU fit the RAM the budget gives them (else part of them are read from the
+    SSD while it runs: slower, the same answers)."""
+    return poly_outside_gb(POLY[name]) <= poly_experts_mib(budget) * 2**20 / 1e9
+
+
+def poly_advice(name, budget, members):
+    """For a PolyStrata file: '' for the highest-quality size of its model whose experts fit the RAM budget (the one to
+    use), 'faster, lower quality, not recommended' for a smaller one, or what a bigger one costs (it is read partly from
+    the SSD). members: the file names to compare with (the files on disk, or the download menu's)."""
+    info = POLY.get(name)
+    if not info or not budget: return ""
+    if not poly_fits(name, budget):
+        over = poly_outside_gb(info) - poly_experts_mib(budget) * 2**20 / 1e9
+        return (f"higher quality, slower here: about {over:.1f} GB of its experts do not fit the RAM you allowed, so they are read "
+                f"from the SSD as needed")
+    fam = [n for n in set(members) | {name} if (POLY.get(n) or {}).get("family") == info["family"] and poly_fits(n, budget)]
+    best = max(fam, key=lambda n: POLY[n]["rank"])
+    return "" if POLY[best]["rank"] <= info["rank"] else "faster, lower quality, not recommended"
+
+
+def poly_pack(model):
+    """The folder PolyStrata keeps a model's tokenizer and expert counts in (made once from the model file, as its setup's
+    step 6 does). None when that fails."""
+    pack = os.path.join(POLY_HOME, "packs", re.sub(r"[^a-z0-9.]+", "-", re.sub(r"\.gguf$", "", model["name"].lower())).strip("-"))
+    if os.path.isfile(os.path.join(pack, "tokenizer", "vocab.json")): return pack
+    print(f"   preparing the model for PolyStrata (once: its tokenizer, from the model file) ...")
+    r = subprocess.run([poly_python(), os.path.join(poly_terminal(), "tools", "strata_tokenizer.py"), "--gguf", model["path"], "--out", pack],
+                       cwd=poly_terminal(), capture_output=True, text=True)
+    if r.returncode or not os.path.isfile(os.path.join(pack, "tokenizer", "vocab.json")):
+        print(f"{R}   could not prepare it:{N} " + (r.stderr or r.stdout).strip()[-400:]); return None
+    return pack
+
+
+def choose_poly(st, model):
+    """The RAM budget (asked once), the small-card settings (where PolyStrata has them: faster, lower quality, not the
+    default) and the context, for a model that runs on PolyStrata."""
+    info = POLY[model["name"]]
+    mem = st.setdefault("models", {}).setdefault(model["name"], {})
+    print(f"\n{B}PolyStrata{N} ({R}experimental{N}): {info['family']} {info['size']}. It runs the experts the GPU has no room for from"
+          f" system RAM, on the CPU.")
+    budget = ask_ram_budget(st)
+    experts = poly_experts_mib(budget)
+    out = poly_outside_gb(info)
+    print(f"\n{B}System RAM{N}: you allowed it {gib(budget)}.  {D}(change it: llm-launch --ram){N}")
+    if poly_fits(model["name"], budget):
+        print(f"   {D}Its experts outside the GPU (about {out:.1f} GB) fit in that RAM.{N}")
+    else:
+        print(f"   About {out - experts * 2**20 / 1e9:.1f} GB of its experts do not fit in that RAM: they are read from the SSD when a"
+              f" word needs them. The answers are the same, but it writes more slowly.")
+    adv = poly_advice(model["name"], budget, [m["name"] for m in scan_models(st)])
+    if adv.startswith("faster"): print(f"   {R}A bigger size of this model fits the RAM you allowed:{N} this one is {adv}.")
+    avail = meminfo().get("MemAvailable")
+    if avail is not None and budget + RAM_HEADROOM_MIB > avail:
+        print(f"   {R}Only {gib(avail)} of RAM is free now{N}: close other programs first (a web browser often holds 1-3 GB).")
+    small = False
+    if info.get("small_card"):
+        print(f"\n{B}Small-card settings{N} ({' '.join(info['small_card'])}): PolyStrata's own setup turns these on for an 8 GB card."
+              f" They make writing faster, but change the answers a little: they leave out some of a word's experts"
+              + (" and store some numbers more coarsely." if len(info["small_card"]) > 2 else "."))
+        small = yes("Use them? (faster, lower quality, not recommended)", default=False)
+    print(f"\n   {D}K/V cache: {info['kv']} (8 bits" + (", the q8_0 rule" if info["kv"] != "q8_0" else "") + ").  Drafting: "
+          + ("on (measured faster on an 8 GB laptop)." if info["draft"] else "off (it was slower, or is not measured yet).") + f"{N}")
+    key = "engine=polystrata" + (",small-card" if small else "")
+    last = st.get("_tried", {}).get(f"{model['name']}|{key}") or mem.get("ctx", {}).get(key)
+    native = gguf_meta(model["path"]).get("context_length")
+    print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
+    print(f"   {info['ctx']:,} tokens: " + ("measured by the lab on a card and RAM like this laptop's" if info["ctx_src"] == "measured"
+                                           else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
+    if last: print(f"   You used {last:,} last time.")
+    while True:
+        v = ask("Context", default=str(last or info["ctx"]))
+        ctx = parse_ctx(v) if v else None
+        if ctx and ctx >= 2048:
+            if native and ctx > native: ctx = native
+            break
+        print("   Enter a number of tokens, e.g. 65536 or 64k.")
+    return {"engine": "polystrata", "mtp": info["draft"], "proj": None, "proj_gpu": False, "ctx": ctx, "key": key, "kv": info["kv"],
+            "small_card": small, "experts_mib": experts, "draft_n": 0}
+
+
+def poly_config(model, c, port, pack, log):
+    """PolyStrata's run config for one model (its server reads it): the engine and its arguments, the tokenizer pack, the
+    CUDA libraries, the maker's sampling in full, "answer_room": false, and full quality unless the small-card settings
+    were chosen."""
+    info = POLY[model["name"]]
+    args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
+            "--kv", info["kv"], "--ram-experts-mib", str(c["experts_mib"])]
+    if not info["draft"] and info["family"] in ("Qwen 3.6 35B-A3B", "Ornith 1.5 35B-A3B"): args.append("--no-draft")   # their file's own block
+    if c.get("small_card") and info.get("small_card"): args += info["small_card"]
+    cfg = {"exe": poly_engine(), "args": args, "cwd": poly_terminal(), "tokenizer": os.path.join(pack, "tokenizer"),
+           "model_name": model_id(model["name"]), "display_name": f"{info['family']} {info['size']}", "log": log,
+           "lib_dirs": poly_lib_dirs(), "port": port, "host": "127.0.0.1", "sampling": dict(info["sampling"]), "answer_room": False}
+    if not c.get("small_card"): cfg["env"] = {"STRATA_ROUTE_TAIL_SKIP": "0"}      # the tail skip off, whatever else says otherwise
+    if not info["draft"]: cfg["mtp"] = False
+    return cfg
+
+
+def start_poly(model, c, port, log):
+    """PolyStrata's server with this model, its run config kept in its own folder under ~/.cache/llm-launch/."""
+    pack = poly_pack(model)
+    if not pack: return None, None
+    run = os.path.join(LOG_DIR, "polystrata-" + time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(run, exist_ok=True)
+    cfg = poly_config(model, c, port, pack, os.path.join(run, "engine.log"))
+    cfgp = os.path.join(run, "config.json")
+    with open(cfgp, "w") as f: json.dump(cfg, f, indent=1)
+    argv = [poly_python(), os.path.join(poly_terminal(), "serve", "server.py"), "--engine", "strata", "--config", cfgp, "--port", str(port)]
+    libs = poly_lib_dirs() + ([os.environ["LD_LIBRARY_PATH"]] if os.environ.get("LD_LIBRARY_PATH") else [])
+    fh = open(log, "w")
+    fh.write(f"$ (in {poly_terminal()}) {' '.join(argv)}\n{json.dumps(cfg)}\n\n"); fh.flush()
+    p = subprocess.Popen(argv, cwd=poly_terminal(), stdout=fh, stderr=subprocess.STDOUT, start_new_session=True,
+                         env=dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID", LD_LIBRARY_PATH=":".join(libs)))
+    return p, argv
+
+
+def poly_loaded(port):
+    """PolyStrata's /health says the engine has loaded the model."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r: return json.loads(r.read()).get("loaded") is True
+    except Exception: return False
+
+
+def explain_poly_failure(log, c):
+    try: lines = open(log, errors="replace").read().splitlines()
+    except OSError: lines = []
+    errs = [l for l in lines if ERR.search(l)]
+    print(f"\n{R}{B}PolyStrata did not start.{N} Its error output:\n")
+    for l in (errs[-15:] or lines[-20:]): print("   " + l[-220:])
+    print(f"\n   (full log: {log}; the engine's own log is next to its config in {LOG_DIR.replace(HOME, '~', 1)}/polystrata-*)\n")
+    print(f"{B}You can:{N}")
+    print("   a) use a smaller context")
+    print("   b) check the NVIDIA driver: PolyStrata's engine needs 580 or newer (nvidia-smi shows it)")
+    print("   - and check nothing else is using the GPU:")
+    for line in gpu_busy_advice("     "): print(line)
+    print(f"   PolyStrata is experimental (README.md). To reinstall it:  bash {os.path.join(KIT, 'install-polystrata.sh')}")
 
 
 # ------------------------------------------------------------------ opencode
@@ -1321,6 +1580,8 @@ def get_download(d, st=None, ask_first=True):
     dest = target_dir(d, st)
     if d.get("needs") == "exl3" and not exl3_installed():
         print(f"   {D}(this model needs the EXL3 engine, which is experimental: bash {os.path.join(KIT, 'install-exl3.sh')}){N}")
+    if d.get("needs") == "polystrata" and not poly_installed():
+        print(f"   {D}(this model runs on PolyStrata, which is not installed yet: bash {os.path.join(KIT, 'install-polystrata.sh')}){N}")
     if d.get("kind") == "dir":         # many files: one question for the whole folder
         total = sum(f[1] for f in miss); free = disk_free(dest)
         if free - total < DISK_MARGIN:
@@ -1347,6 +1608,21 @@ def get_download(d, st=None, ask_first=True):
     return ok
 
 
+def menu_budget(st):
+    """The RAM budget for the menus' advice (not asked there): the one chosen, else the suggestion for this machine."""
+    return ram_budget(st) or suggested_budget_mib()
+
+
+def download_advice(d, st):
+    """For a PolyStrata download: its poly_advice among the menu's sizes of that model, or 'recommended: ...' for the
+    size to get."""
+    name = d["files"][0][0]
+    if name not in POLY: return ""
+    budget = menu_budget(st)
+    a = poly_advice(name, budget, [x["files"][0][0] for x in DOWNLOADS])
+    return a or (f"recommended: the highest quality whose experts fit {gib(budget)} of RAM" if budget else "")
+
+
 def download(st):
     """The download menu: every model this kit tested, pinned to a repository revision and checked by sha256."""
     os.makedirs(MODELS_DIR, exist_ok=True)
@@ -1354,7 +1630,8 @@ def download(st):
     for i, d in enumerate(DOWNLOADS, 1):
         miss = missing_files(d, st)
         size = sum(f[1] for f in miss) if miss else sum(f[1] for f in d["files"])
-        print(f"  {i}) {d['label']}   {D}{gb(size)}{'  (have it)' if not miss else ''}{N}")
+        adv = download_advice(d, st)
+        print(f"  {i}) {d['label']}   {D}{gb(size)}{'  (have it)' if not miss else ''}{N}" + (f"  {D}({adv}){N}" if adv else ""))
     v = ask("Number (Enter to go back)")
     if not v.isdigit() or not 1 <= int(v) <= len(DOWNLOADS): return
     get_download(DOWNLOADS[int(v) - 1], st)
@@ -1365,7 +1642,12 @@ def offer_new_downloads(st):
     free disk space). A no is remembered; they stay in the menu (d)."""
     offered = st.setdefault("offered_downloads", [])
     key = lambda d: d.get("subdir") or d["files"][0][0]
-    new = [d for d in DOWNLOADS if d.get("new") and key(d) not in offered and not (d.get("needs") == "exl3" and not exl3_installed())]
+    new = [d for d in DOWNLOADS if d.get("new") and key(d) not in offered and not (d.get("needs") == "exl3" and not exl3_installed())
+           and not (d.get("needs") == "polystrata" and not poly_installed())]
+    # a model offered in several sizes: only the recommended size is offered (the others stay in the menu, d)
+    skip = [d for d in new if d["files"][0][0] in POLY and not download_advice(d, st).startswith("recommended")]
+    for d in skip: offered.append(key(d))
+    new = [d for d in new if d not in skip]
     if not new: return
     todo = [d for d in new if missing_files(d, st)]
     for d in new: offered.append(key(d))
@@ -1403,7 +1685,8 @@ def inventory(st):
         dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", "__pycache__")]
         if "config.json" in files and exl3_info(root): exl3_found.append(root)
         for f in files:
-            if f.lower().endswith(".gguf") and "mmproj" not in f.lower() and (any(f.startswith(k) for k in TESTED_FILES) or f in BEING_TESTED):
+            if f.lower().endswith(".gguf") and "mmproj" not in f.lower() and (any(f.startswith(k) for k in TESTED_FILES) or f in BEING_TESTED
+                                                                              or f in POLY or f in OLD_MOE):
                 if not re.search(r"-(\d{5})-of-\d{5}\.gguf$", f) or "-00001-of-" in f: found.append(os.path.join(root, f))
     have_b25 = False
     if not found: print("   none of the models this kit tested were found")
@@ -1413,7 +1696,12 @@ def inventory(st):
         except OSError: size = "?"
         proj = projector_for({"dir": os.path.dirname(path)})
         big = next((v for k, v in BIGGER_PACKS.items() if name.startswith(k)), None)
-        if rec:
+        if name in POLY:
+            what = (f"runs on PolyStrata (experimental), {POLY[name]['ctx']:,} tokens of context"
+                    + ("" if poly_installed() else "; needs PolyStrata: bash install-polystrata.sh"))
+        elif name in OLD_MOE:
+            what = f"the kit now runs this model on PolyStrata, with another file: {OLD_MOE[name]} (choose d in the launcher)"
+        elif rec:
             ctx = max(x for x in (rec.get("mtp_off"), rec.get("mtp_on")) if x)
             what = f"{rec_word(rec)} on 8 GB: up to {ctx:,} tokens"
             if name.startswith("Ternary-Bonsai-2.5-27B"): have_b25 = True
@@ -1463,6 +1751,14 @@ def pick_model(st):
                 if ((r0.get("heat") or {}).get("severity")) in ("moderate", "heavy"): wr += f" (slowed by heat: {r0['heat']['severity']})"
                 tag = (f"  {D}measured here: " + (f"up to {r0.get('suggested', 0):,} tokens{wr}" if r0.get("suggested") else "does not fit")
                        + (f" (+{len(here) - 1} more setting{'s' if len(here) > 2 else ''})" if len(here) > 1 else "") + f"{N}")
+            if m["name"] in POLY:
+                info = POLY[m["name"]]
+                tag = f"  {D}PolyStrata, experimental: {info['ctx']:,} tokens" + (" (measured)" if info["ctx_src"] == "measured" else "") + f"{N}"
+                adv = poly_advice(m["name"], menu_budget(st), [x["name"] for x in models])
+                if adv: tag += f"  {D}{adv}{N}"
+                if not poly_installed(): tag += f"  {R}needs PolyStrata: bash install-polystrata.sh{N}"
+            elif m["name"] in OLD_MOE:
+                tag = f"  {R}not run any more: the kit runs this model on PolyStrata (choose d){N}"
             if m.get("engine") == "exl3":
                 r = EXL3_RECOMMENDED.get(m["exl3"]["sig"]) or {}
                 best = max((r.get("ctx") or {}).values() or [0])
@@ -1482,6 +1778,14 @@ def pick_model(st):
             m = models[int(v) - 1]
             if m.get("engine") == "exl3" and not exl3_installed():
                 print(f"{R}This EXL3 model needs the EXL3 engine (experimental).{N} Install it with:  bash {os.path.join(KIT, 'install-exl3.sh')}")
+                continue
+            if m["name"] in OLD_MOE:
+                print(f"{R}This file was for llama.cpp, which no longer runs these models.{N} The kit runs this model on PolyStrata, with"
+                      f" another file: {OLD_MOE[m['name']]} (choose d). This one can be deleted when you no longer need it.")
+                continue
+            if m["name"] in POLY and not poly_installed():
+                print(f"{R}This model runs on PolyStrata (experimental), which is not installed yet.{N} Install it with:  "
+                      f"bash {os.path.join(KIT, 'install-polystrata.sh')}")
                 continue
             return m
 
@@ -1766,27 +2070,34 @@ def main():
     if sys.stdin.isatty(): offer_new_downloads(st)
     model = pick_model(st)
     exl = model.get("engine") == "exl3"
+    poly = engine_of(model) == "polystrata"
     while True:
-        c = choose_exl3(st, model) if exl else choose(st, model)
+        c = choose_exl3(st, model) if exl else choose_poly(st, model) if poly else choose(st, model)
         sid = choose_setup(st)
         mode = choose_mode(st)
         sid = usable_setup(sid, mode=mode)
         port = DEFAULT_PORT
         while not port_free(port): port += 1
-        log = os.path.join(LOG_DIR, f"{'tabbyapi' if exl else 'llama-server'}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+        log = os.path.join(LOG_DIR, f"{'tabbyapi' if exl else 'polystrata' if poly else 'llama-server'}-{time.strftime('%Y%m%d-%H%M%S')}.log")
         mid = model_id(model["name"])
-        print(f"\nStarting {'the EXL3 engine (TabbyAPI)' if exl else 'llama-server'}: {model['name']}, {c['ctx']:,} tokens, MTP {'on' if c['mtp'] else 'off'}"
+        print(f"\nStarting {'the EXL3 engine (TabbyAPI)' if exl else 'PolyStrata' if poly else 'llama-server'}: {model['name']}, {c['ctx']:,} tokens, "
+              + (f"drafting {'on' if c['mtp'] else 'off'}" if poly else f"MTP {'on' if c['mtp'] else 'off'}")
               + (f", images on the {'GPU' if c['proj_gpu'] else 'CPU'}" if c["proj"] else "") + f" (port {port})")
         if exl: p, argv = start_exl3(model, c, port, log)
+        elif poly:
+            p, argv = start_poly(model, c, port, log)
+            if p is None: sys.exit(1)
         else: p, argv = start_server(server, model, c["ctx"], c["mtp"], c["draft_n"], c["proj"], c["proj_gpu"], port, log, kv=c.get("kv"))
         RUNNING[0] = p
         st.setdefault("_tried", {})[f"{model['name']}|{c.get('ctx_key', c['key'])}"] = c["ctx"]      # proposed again on a retry in this run
-        ok = wait_ready(p, port, timeout=1800 if exl else 600) and warm_up(port, c.get("engine")) and p.poll() is None
+        ok = (wait_ready(p, port, timeout=1800 if (exl or poly) else 600) and (not poly or wait_loaded(p, port))
+              and warm_up(port, c.get("engine")) and p.poll() is None)
         if not ok:
             stop_server(p)
             if c["mtp"]: st.setdefault("_mtp_failed", {})[model["name"]] = True
-            if not exl and c.get("kv") == KV_DEFAULT: st.setdefault("_kv_failed", {})[model["name"]] = True
+            if not exl and not poly and c.get("kv") == KV_DEFAULT: st.setdefault("_kv_failed", {})[model["name"]] = True
             if exl: explain_exl3_failure(log, c)
+            elif poly: explain_poly_failure(log, c)
             else: explain_failure(log, c["mtp"], c["proj"], c["proj_gpu"], model, c.get("kv"))
             if yes("\nTry again with different settings?", default=True): continue
             sys.exit(1)
@@ -1808,6 +2119,7 @@ def main():
         if died:
             print(f"\n{R}The model server stopped while opencode was running.{N}")
             if exl: explain_exl3_failure(log, c)
+            elif poly: explain_poly_failure(log, c)
             else: explain_failure(log, c["mtp"], c["proj"], c["proj_gpu"], model, c.get("kv"))
         else:
             if yes("\nStop the model server?", default=True): stop_server(p)

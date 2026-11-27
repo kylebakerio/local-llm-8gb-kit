@@ -17,8 +17,8 @@ when it does not hold, q4_0 is measured as before. A dense model with no known c
 q8_0 is checked at the context q4_0 found.
 
 For each model and setting:
-  1. FIT: first checks system RAM: a model that keeps part of itself in RAM (mixture of experts) needs that RAM free,
-     and one that does not get it would load, pass the GPU check, then swap. Then finds the largest context that loads
+  1. FIT: first checks that enough system RAM is free (a server short of it would load, pass the GPU check, then
+     swap). Then finds the largest context that loads
      (by halving the range), fills it to 97% with real text, then sends requests at a few depths -- llama.cpp takes a
      little more memory the first time it meets each kind of request, and a context filled to the last megabyte can
      crash on that later -- stepping down until all of it holds. The suggestion leaves at least 64 MiB of the GPU free.
@@ -35,8 +35,8 @@ For each model and setting:
 
 Close other programs that use the GPU first (nvidia-smi shows them), and the ones that use a lot of RAM (a web browser)
 before measuring a model that runs partly from RAM; keep the desktop on the Intel graphics (Pop's Compute or Hybrid
-graphics mode). Roughly, per model and setting: fit 5-15 minutes, speed 10-15 (a model with experts in RAM: fit 15-45,
-speed 15-30); most of it is reading long prompts. Ctrl-C stops it and the server.
+graphics mode). Roughly, per model and setting: fit 5-15 minutes, speed 10-15; most of it is reading long prompts.
+Ctrl-C stops it and the server. The mixture-of-experts models run on PolyStrata, which this does not measure.
 Python 3.8+, standard library only; uses llm-launch.py from the same folder.
 """
 import glob, importlib.util, json, os, re, signal, subprocess, sys, threading, time, urllib.request
@@ -684,6 +684,9 @@ def main():
         exl = [m for m in models if m.get("engine") == "exl3"]
         if exl: print(f"   {D}(not measured here: {', '.join(m['name'] for m in exl)} -- EXL3 models; llm-tune measures llama.cpp models only){N}")
         models = [m for m in models if m.get("engine") != "exl3"]
+        moe = [m for m in models if m["name"] in L.POLY or m["name"] in L.OLD_MOE]
+        if moe: print(f"   {D}(not measured here: {', '.join(m['name'] for m in moe)} -- the kit runs these on PolyStrata, which llm-tune does not measure){N}")
+        models = [m for m in models if m not in moe]
         tuned = load_tuned()
         todo, have = [], []
         for m in models:
@@ -712,6 +715,8 @@ def main():
         todo = [(m, s, k) for m, s, k, n in todo]
     if one:
         model = L.pick_model(st)
+        if model["name"] in L.POLY:
+            print(f"{R}llm-tune measures llama.cpp models only{N}; a PolyStrata model's context is set in the launcher."); return 1
         if model.get("engine") == "exl3":
             print(f"{R}llm-tune measures llama.cpp models only{N}; an EXL3 model's context is set in the launcher."); return 1
         c = L.choose(st, model, ask_ctx=False)          # the MTP / images questions

@@ -13,19 +13,16 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
 ## What changed in this update
 
-- **New models to try.** Seven models are being tested for this laptop right now. The launcher finds each one when its file is there, and runs it with the tested settings. Each download is optional and asked one at a time, with its size. Results come in a later update; until then, Bonsai 2.5 27B stays the one to use.
+- **New models to try.** These models are being tested for this laptop right now. The launcher finds each one when its file is there, and runs it with the tested settings. Each download is optional and asked one at a time, with its size. Results come in a later update; until then, Bonsai 2.5 27B stays the one to use.
 
   | Model | Download | Notes |
   |---|---|---|
   | Bonsai 2.5 27B Uncensored (with the MTP head) | 6.2 GB | A community edit of Bonsai 2.5 27B with refusals removed. It has the same size and layout, so it gets the same contexts. |
-  | Gemma 4 26B-A4B (UD-IQ4_XS) | 13.6 GB | A mixture-of-experts model: see *Models that run partly from system RAM*. It has no MTP head. |
-  | Qwen 3.6 35B-A3B (IQ3_XXS) | 15.8 GB | Mixture of experts, with an MTP head. |
-  | Ornith 1.5 35B-A3B (IQ3_XXS) | 15.3 GB | Mixture of experts, with an MTP head. It is built on the same 35B-A3B design as the Qwen model above, and packed the same way. |
   | Qwen3.8-27B (UD-IQ1_S) | 6.2 GB, plus 1.4 GB for its MTP head | Qwen3.8-27B packed into 1 bit, the same size as Bonsai 2.5 27B, to compare the two. Its MTP head is a separate file; the launcher offers MTP only when that file is there. |
   | Qwen3.8-27B (UD-IQ1_M) | 6.7 GB, plus the same MTP head | The same model in a slightly bigger 1-bit packing. Both files use one MTP head file, downloaded once. |
-  | Inkling 2 Mini (UD-Q3_K_XL) | 13.6 GB, plus 0.5 GB for its draft model | Mixture of experts from Thinking Machines. **It cannot run on Pop!_OS 22.04 yet:** it needs a second llama.cpp engine that needs a newer system. See *Inkling 2 Mini*. |
+  | Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini | 12.6 to 14.4 GB each | Mixture-of-experts models, now on **PolyStrata**, a second engine (experimental). See *Models on PolyStrata*. |
 
-  The three mixture-of-experts files need about 45 GB of disk between them. The launcher checks free space before each download.
+  The four mixture-of-experts files PolyStrata recommends for this laptop need about 53 GB of disk between them. The launcher checks free space before each download.
 - **A new system prompt, v1.2.** It replaces opencode's long built-in instructions. It also replaces the short "slim" prompt this kit used before. Your project's `AGENTS.md` is kept.
   - Why: its first version, v1, nearly doubled Bonsai 2.5 27B's score on our multi-bug tests, compared with opencode's own prompt: 11 of 15 bugs fixed against 6 of 15 (7/9 and 4/6, against 4/9 and 2/6). On single bugs the two were about level so far.
   - v1.1 is v1 with some extra work trimmed. The model keeps a todo list only when a request has more than one problem. It updates that list along with its next step. It doesn't re-read code it has just edited. In first small tests on two other models, v1.1 did about as well as v1, or better. On one it fixed 9 of 11 against v1's 10 of 11, at the same cost. On the other it fixed 4 of 4 single bugs against 2 of 4, with about a third fewer tokens, and matched v1 on two multi-bug tests (5 of 6 and 7 of 9). Tests on Bonsai are running.
@@ -43,15 +40,16 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 - **A second engine, EXL3 (experimental).** It runs Qwen3.8-27B squeezed to 1.75 bits per weight. It is optional, and our tests of it are still running. See *EXL3 models (experimental)*.
 - **Every session now has the compaction plugin or the task driver.** In a test without either, after many summaries a model no longer had the bugs it was asked to fix, and asked for them again. If the plugin your setup needs is missing, the launcher uses the other setup, or stops and says what to do.
 - **No cap on the length of one answer.** opencode normally cuts an answer off at 32,000 tokens. The launcher lifts that, as in our tests, so an answer ends only when the model stops or the context is full.
-- **You choose how much RAM a model may use.** The first time you pick a model that runs partly from system RAM, the launcher asks how much of the RAM it may use. More RAM makes it faster, but leaves less for your other programs. It suggests a number that leaves 3.5 GB for the desktop, opencode and a browser: about 11.8 GB on a 16 GB laptop. It remembers your answer; `llm-launch --ram` asks again. See *Models that run partly from system RAM*.
-- **The highest quality that fits is the default.** For those models the launcher now suggests the higher-quality K/V cache, q8_0, when it fits your RAM budget. The smaller one, q4_0, stays available, marked *faster, lower quality, not recommended*. For a model offered in several sizes, the download menu recommends the biggest that fits your RAM budget and marks smaller ones the same way. Turning MTP off is never marked: it only costs speed.
+- **The mixture-of-experts models now run on PolyStrata.** Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini run on PolyStrata, a second engine built for these models (experimental), and no longer on llama.cpp. They use the files PolyStrata's own installer picks for an 8 GB card and 16 GB of RAM. The files the kit offered for llama.cpp before are not run any more: the launcher points to the file to get instead. See *Models on PolyStrata*.
+- **You choose how much RAM those models may use.** The first time you pick one, the launcher asks how much of the RAM it may use. More RAM makes it faster, but leaves less for your other programs. It suggests a number that leaves 3.5 GB for the desktop, opencode and a browser: about 11.8 GB on a 16 GB laptop. It remembers your answer; `llm-launch --ram` asks again.
+- **The highest quality that fits is the default.** For a model offered in several sizes, the download menu recommends the biggest whose experts fit the RAM you allowed. Smaller sizes are marked *faster, lower quality, not recommended*. PolyStrata's settings that make writing faster on a small card, but change the answers a little, are offered the same way and are off by default. Turning drafting or MTP off is never marked: it only costs speed.
 - **The K/V cache is q8_0 wherever it holds the model's context.** The K/V cache is where the model keeps the conversation. q8_0 is the higher quality; q4_0 holds about twice the context in the same memory. The launcher now uses q8_0 for every model wherever it holds the context the kit gives that model, and q4_0 only where it does not. It never uses the full-size f16 cache.
   - Bonsai 2.5 27B (88,064 tokens) and Ornith 1.5 9B stay on q4_0: q8_0 holds only about half their context on 8 GB. If you type a smaller context, they get q8_0 where it holds.
   - The Qwen3.8-27B files have no measured context yet, so they start with q8_0 at the context you type. Once `llm-tune` has measured them, the same rule applies.
   - Bonsai 2 9B is expected to hold its full 262,144 tokens with q8_0, and gets it.
-  - The models that run partly from system RAM get q8_0 when it fits your RAM budget (see below).
+  - The models on PolyStrata use an 8-bit K/V cache too: q8_0, or for Gemma 4 the same rule in PolyStrata's own layout.
   - `llm-tune` checks q8_0 at each model's context: one check per setting. Where q8_0 holds, the launcher uses it from then on.
-- **Sampling is written out in full for every model.** Temperature, top-p, top-k, min-p and the presence penalty are always set, at the makers' values. Qwen 3.6, Gemma 4 and Qwen3.8-27B now get min-p 0; before, they ran with llama.cpp's own default, 0.05. A model file the kit does not know gets the values written in the file, or llama.cpp's defaults, set explicitly. See the table under *Coding tests*.
+- **Sampling is written out in full for every model.** Temperature, top-p, top-k, min-p and the presence penalty are always set, at the makers' values. Where a model's file carries its makers' sampling, those values are used: so Bonsai 2.5 27B now gets min-p 0.05. Qwen3.8-27B gets min-p 0 where llama.cpp's own default, 0.05, applied before. A model file the kit does not know gets the values written in the file, or llama.cpp's defaults, set explicitly. See the table under *Coding tests*.
 - **Three ways for the agent to work; autonomous stays the default.** At each start the launcher asks *How should the agent work?* (a) as autonomously as possible, the tested mode; (p) plan first: it asks its questions up front, then works on its own; (i) interactive: it asks its questions up front and as they come up. Plan first and interactive are untested. Inside opencode, `/autonomous`, `/plan-first` and `/interactive` switch the current session. See *How the agent works*.
 
 ## One-time setup
@@ -104,7 +102,7 @@ No git? Use **Code → Download ZIP** on GitHub and unzip it to `~/local-llm-8gb
   - After this update, the launcher offers each new model once. If you say no, it stays in the `d` menu.
 
 - **Optional, experimental: the EXL3 engine** (TabbyAPI with exllamav3, into `~/exl3`). Setup asks; the answer defaults to no. See *EXL3 models (experimental)*.
-- **Mainline llama.cpp, for Inkling 2 Mini only** (into `~/llama-mainline`). Setup first checks that this system can run it. On Pop!_OS 22.04 it cannot: setup says so in one line and goes on. See *Inkling 2 Mini*.
+- **PolyStrata, for the mixture-of-experts models** (into `~/polystrata`; experimental). Setup first checks the NVIDIA driver: PolyStrata's engine needs 580 or newer. Then it asks. About 0.6 GB to download. See *Models on PolyStrata*.
 
 **Updates:** at each start, `llm-launch` checks GitHub for a newer kit and asks before it updates. A newer kit can bring new plugin versions, or a system prompt that did better in our tests. To update by hand, run `llm-launch --update`. If an update also needs a setup step, such as a new opencode version, it offers to run `setup.sh` for you. Your settings and `llm-tune`'s measurements are kept.
 
@@ -150,18 +148,16 @@ Setup puts that command in `~/.local/bin`; in a terminal opened before setup, us
 It asks, in order:
 1. **Model:** pick one from the list.
 2. **MTP:** a draft head that makes writing faster but leaves less room for context.
-   - It is asked only for model files that contain one: Bonsai 2.5's `-mtp` files (the Uncensored edit's too), Bonsai 2 9B's `PQ2_0-MTP` file, Ornith 1.5 9B, the two 35B-A3B models, and the EXL3 models. The Qwen3.8-27B files keep their head in a separate file, `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`: it is asked when that file is there (the download menu gets it with the model). With a separate head, MTP is off by default until `llm-tune` has found that MTP on fits. Inkling 2 Mini's draft model is a separate file too, `dspark-Inkling-2-Mini-Q8_0.gguf`; it is on by default.
+   - It is asked only for model files that contain one: Bonsai 2.5's `-mtp` files (the Uncensored edit's too), Bonsai 2 9B's `PQ2_0-MTP` file, Ornith 1.5 9B, and the EXL3 models. The Qwen3.8-27B files keep their head in a separate file, `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`: it is asked when that file is there (the download menu gets it with the model). With a separate head, MTP is off by default until `llm-tune` has found that MTP on fits. Inkling 2 Mini's draft model is a separate file too, `dspark-Inkling-2-Mini-Q8_0.gguf`; it is on by default.
    - For any other file it says there is none and runs without it.
-   - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. On the 35B-A3B models it keeps the context and moves more of the model into system RAM instead (see *Models that run partly from system RAM*). The launcher's default follows that.
+   - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. The launcher's default follows that.
 3. **Images:** asked only if the model has an image file next to it. On the CPU (recommended) they cost no GPU memory. On the GPU, images are read faster, but there is less context.
-   - For a model that runs partly from system RAM, two more questions come first: how much RAM it may use (only the first time) and which K/V cache to use. See *Models that run partly from system RAM*.
+   - A model on PolyStrata asks its own questions instead of these: see *Models on PolyStrata*.
 4. **Context:**
    - It suggests the tested maximum for the model and settings.
    - For a model it has no number for, you type one.
    - It remembers the context that worked for each model.
    - It then picks the K/V cache: q8_0 where it holds that context, q4_0 above that. It says how far q8_0 goes, and whether that number was measured or estimated.
-
-For a model that runs partly from system RAM, it also says how much RAM the model needs and how much is free. If the need is more than you allowed, or more than is free, it warns you before starting.
 
 5. **The lighter setup:** *Use the lighter setup, without the task driver? The task driver is much more reliable on complex tasks, but can take much longer.* The default is no (the driver), or your answer from last time.
 6. **How the agent should work:** *(a) as autonomously as possible*, *(p) plan first* or *(i) interactive*. Type `a`, `p` or `i`. The default is autonomous, or your answer from last time. See *How the agent works*.
@@ -191,62 +187,44 @@ Plan first and interactive each replace the prompt's *Questions* section with th
   - **Plan first and interactive:** version 0.4.2 with only its handling of your typed answers turned on; everything else works as in 0.4.1. Before the model has made a task list, your answer is added to your request. During a task, it is kept as a note on that task. While you are there to answer, the driver sends no prompts of its own to make the model carry on. After plan first's planning, it works as in autonomous mode.
 - **Switching inside opencode** with `/interactive` or `/plan-first` keeps the session's driver. In a session started autonomous, a notice then says that the driver takes a typed answer as a new request: to answer as you go, quit and start `llm-launch` in that mode. Answers given through the question tool stay inside the model's turn, so they work either way.
 
-### Models that run partly from system RAM
+### Models on PolyStrata (mixture of experts; experimental)
 
-Gemma 4 26B-A4B, Qwen 3.6 35B-A3B and Ornith 1.5 35B-A3B are bigger than the card: 13.6 to 15.8 GB. They are mixture-of-experts models. Each layer holds many small "experts", and for each word only a few of them run. So the launcher keeps the experts of the first layers in system RAM, and the CPU runs them. The rest of the model and the context stay on the GPU. That was the tested layout:
+Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mixture-of-experts models. Each layer holds many small "experts", and only a few of them run for each word. These models are bigger than the card, so the experts the GPU has no room for stay in system RAM and run on the CPU. The kit runs them on **PolyStrata** (github.com/simplexai-labs/PolyStrata), an engine built for this, instead of llama.cpp. **It is experimental:** our tests of these models on it are still running.
 
-| Model | Experts in system RAM | Context | GPU memory (test card) | Reading / writing at 20k (test card) |
-|---|---|---|---|---|
-| Gemma 4 26B-A4B | the first 20 of 30 layers | 88,064 | 7,418 MiB | ~200 / 15.9 t/s |
-| Qwen 3.6 35B-A3B, MTP off | the first 25 of 40 layers | 88,064 | 7,218 MiB | ~147 / 30 t/s |
-| Ornith 1.5 35B-A3B, MTP off | the first 25 of 40 layers | 88,064 | 7,218 MiB | ~141 / 30 t/s |
+**Install it:** `bash install-polystrata.sh`, or say yes when `setup.sh` asks.
+- It installs into `~/polystrata` only, with no sudo: PolyStrata v0.2.20-poly.6, its ready-made engine, and Python 3.12 with its packages. Every download is checked against its published checksum.
+- **It needs NVIDIA driver 580 or newer** (CUDA 13). `nvidia-smi` shows yours. The installer checks that first and says so if it is older; see step 2 above to update it.
+- About 0.6 GB to download, about 1 GB on disk.
+- PolyStrata's engine was built on Ubuntu 22.04, the system Pop!_OS 22.04 is based on. We checked that the engine, its CUDA libraries and its Python packages install and start on Pop!_OS 22.04. It has not yet run a model on an NVIDIA card through this kit.
 
-**MTP on the two 35B-A3B models** made writing faster on the test card: 39 t/s for Qwen and 35 to 40 for Ornith, against 30 with it off. But the head needs GPU memory of its own: 1,126 MiB for Qwen and 720 MiB for Ornith. On these models a smaller context frees little room, so with MTP on, the launcher moves the experts of more layers into RAM instead: two more for Qwen, one more for Ornith. That layout is **estimated** from the measurements and has not been run on an 8 GB card yet. `llm-tune --fit` measures it on this laptop.
+**The files.** The download menu has three sizes of each model. It recommends the one PolyStrata's own installer picks for an 8 GB card and 16 GB of RAM:
 
-**System RAM is the tight part on a 16 GB laptop.** While running, these models need about 10.5 to 11.5 GB of RAM. That covers the experts, the server's own working memory, and the prompt cache. opencode and the desktop need about 1 GB more. So **close the web browser** and other large programs first. If RAM runs out, the model slows down a lot, or the server stops.
-- The launcher shows the need and what is free before it starts.
-- When only MTP on would be short of RAM, it suggests MTP off.
-- `llm-tune`'s fit test checks RAM first, and watches for RAM running short while the context is full.
-- **MTP stays on by default.** If `llm-tune`'s fit test finds that MTP on does not fit on this laptop, in the GPU or in RAM, it measures MTP off right after. The launcher then suggests MTP off for that model.
+| Model | Recommended file | Download | Context the launcher suggests |
+|---|---|---|---|
+| Qwen 3.6 35B-A3B | UD-Q2_K_XL | 12.6 GB | 262,144 (measured by the lab on an 8 GB card with 11 GB of RAM) |
+| Ornith 1.5 35B-A3B | APEX-I-MINI | 14.4 GB | 65,536 (PolyStrata's default; not measured on a laptop like this one yet) |
+| Gemma 4 26B-A4B | UD-Q3_K_M | 12.7 GB | 65,536 (PolyStrata's default; not measured yet) |
+| Inkling 2 Mini | UD-Q3_K_XL | 13.6 GB | 131,072 (measured by the lab) |
 
-**How much RAM the model may use.** The first time you choose one of these models, the launcher asks:
+- **A bigger size** is higher quality. With the suggested RAM its experts do not all fit in RAM, so PolyStrata reads the rest from the SSD when a word needs them. The answers are the same, but it writes more slowly. The menu says so beside it.
+- **A smaller size** is marked *faster, lower quality, not recommended*.
+- **The files the kit offered for llama.cpp before** (Qwen 3.6 and Ornith IQ3_XXS, Gemma UD-IQ4_XS) are not run any more. The launcher says which file to get instead; you can delete the old ones.
+
+**How much RAM it may use.** The first time you choose one of these models, the launcher asks:
 - *How much of the RAM may it use?* More RAM makes it faster, but leaves less for your other programs.
-- It suggests all of the RAM but 3.5 GB (a fifth on a bigger machine), which leaves room for the desktop, opencode and a browser. On a 16 GB laptop that is about 11.8 GB, enough for every layout above.
-- It remembers the answer, for `llm-tune` too. To change it: `llm-launch --ram`.
+- It suggests all of the RAM but 3.5 GB (a fifth on a bigger machine), which leaves room for the desktop, opencode and a browser. On a 16 GB laptop that is about 11.8 GB.
+- It remembers the answer. To change it: `llm-launch --ram`.
+- PolyStrata then holds that much RAM, less about 3 GB for its server, for the experts the GPU has no room for. That split is our estimate: in the lab's runs PolyStrata chose by itself.
+- If less RAM is free than you allowed, the launcher says so before starting. Close the web browser and other large programs first.
 
-With that budget:
-- **The prompt cache gets what the budget leaves**, from 0.5 to 4 GB. It holds earlier prompts, so the model does not have to read them again. That is where more RAM makes it faster. The tests used 2 GB.
-- **A layout that needs more than you allowed** is flagged before starting, and `llm-tune` skips it with a note. MTP off, or the smaller K/V cache, needs less.
-- **The K/V cache** (where the model keeps the conversation) defaults to **q8_0**, the higher quality, when its layout fits the budget. q8_0 takes more GPU memory than q4_0, so the experts of one to three more layers stay in RAM, and writing is somewhat slower. **q4_0** stays available, marked *faster, lower quality, not recommended*. Every number in the table above was measured with q4_0, so the q8_0 layouts are **estimated** until `llm-tune --fit` measures them.
-- **For an estimated layout, `llm-tune --fit` first finds the layout itself.** It finds the fewest layers whose experts must stay in RAM for the suggested context to load, within your budget, and keeps that layout for the launcher. Fewer layers in RAM run faster. That takes a few extra minutes per setting.
-- **If you have several sizes of one model,** the model list marks a smaller one *faster, lower quality, not recommended* when a bigger one fits your budget. The download menu does the same, and only offers the recommended size when it is new.
+**Settings, at full quality by default:**
+- **K/V cache:** 8 bits: q8_0, or for Gemma 4 the same rule in PolyStrata's own layout. Never the full-size fp16 cache. PolyStrata offers no smaller one for these models, and at these contexts none is needed.
+- **Drafting:** on for Qwen 3.6, which wrote 130 tokens/s with it against 90 without on the lab's 8 GB laptop. Off for Inkling 2 Mini, whose draft model made it about 8% slower there. Off for Ornith and Gemma until it is measured.
+- **Small-card settings:** for an 8 GB card, PolyStrata's own setup turns on settings that make writing faster but change the answers a little. For Qwen 3.6 it leaves out some of a word's experts; for Inkling 2 Mini it also stores some numbers more coarsely. The launcher asks, marks them *faster, lower quality, not recommended*, and the default is no.
+- **Sampling:** the makers' values, written into PolyStrata's settings (the table under *Coding tests*). Inkling 2 Mini's top-k of 0 means no limit; PolyStrata's engine applies its own limit of 64.
+- PolyStrata's `answer_room` setting is off, as in the lab's runs.
 
-### Inkling 2 Mini (needs a newer system)
-
-Inkling 2 Mini is a mixture-of-experts model from Thinking Machines (Apache-2.0): 26.2B parameters in all, 3.4B of them used for each word. Its middle twelve layers run three times for each word.
-
-**It needs a second engine.** PrismML's llama.cpp build cannot run it. Mainline llama.cpp can, from release v1.1.0 (build b12774, 2026-11-26), which is the version the kit pins.
-- That build's Linux version needs a newer system than Pop!_OS 22.04: glibc 2.38 and a newer C++ library, as in Pop!_OS 24.04. It also needs NVIDIA driver 570 or newer.
-- **So on Pop!_OS 22.04, Inkling 2 Mini cannot run yet.** The launcher does not offer its download there, and says why if you have the file. Everything else in the kit works as before.
-- On a newer system: `bash install-mainline.sh` (setup.sh runs it). It checks the system first, then asks. About 0.8 GB to download, 1.3 GB on disk, into `~/llama-mainline`. Both parts of the download are pinned and checked against their published checksums.
-
-**Sizes.** The download menu has three, each with its draft model (0.5 GB):
-
-| File | Download | Needs about this much RAM, with a 2 GB prompt cache (estimated) |
-|---|---|---|
-| UD-Q2_K_XL | 9.1 GB | 6 to 7.5 GB |
-| UD-Q3_K_XL | 13.6 GB | 10 to 12 GB |
-| UD-Q4_K_XL | 17.6 GB | 14 to 16 GB |
-
-The range runs from the q4_0 K/V cache without drafting to q8_0 with it. A tighter budget gets a smaller prompt cache, down to 0.5 GB.
-
-The menu recommends the biggest that fits your RAM budget: UD-Q3_K_XL with the suggested budget on a 16 GB laptop. It marks the smaller one *faster, lower quality, not recommended*.
-
-**How it runs:**
-- **Experts in RAM:** the layers outside its looped middle go to RAM first, because an expert layer in RAM then runs once per word on the CPU, not three times. These layouts are **estimated** from the files' sizes and have not run on an 8 GB card yet. `llm-tune --fit` finds the layout on this laptop.
-- **Drafting:** a small DSpark draft model, a separate file next to the model, makes writing faster. It never changes what the model writes. It is on by default, and the launcher asks, as it does for MTP.
-- **Sampling:** its makers give temperature 1.0 only, so the launcher sets temperature 1.0 with no truncation: top-p 1.0, top-k off, min-p 0, presence penalty 0.
-- **Not covered:** LL-Dash has no profile for it.
+**Not covered yet:** `llm-tune` does not measure these models, LL-Dash does not start them, `llm-launch --attach` does not work with them, and images are not offered for them.
 
 ### EXL3 models (experimental)
 
@@ -306,7 +284,7 @@ It lists what it will measure and roughly how long that takes, asks once, then r
 
 Most of the time goes into reading long prompts. Rough times per model and setting:
 - Bonsai and the 9B models: fit 5 to 15 minutes, speed 10 to 15.
-- The models that run partly from RAM read prompts much more slowly: fit 15 to 45 minutes, speed 15 to 30. Their fit test stops searching at 131,072 tokens of context.
+- The models on PolyStrata are not measured by `llm-tune`.
 
 Measuring everything can take several hours. Keep the laptop plugged in. `Ctrl-C` stops it, and the model server with it; finished measurements stay saved.
 
@@ -444,13 +422,13 @@ Every model runs with its makers' recommended sampling settings, which the launc
 |---|---|---|---|---|---|
 | Bonsai 2.5 27B (and the Uncensored edit), as its files say | 1.0 | 0.95 | 20 | 0.05 | 0 |
 | Bonsai 2 9B | 1.0 | 0.95 | 20 | 0 | 1.0 |
-| Ornith 1.5 9B and 35B-A3B (its "precise coding" setting) | 0.6 | 0.95 | 20 | 0 | 0 |
-| Qwen 3.6 35B-A3B (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
-| Gemma 4 26B-A4B (Google's card) | 1.0 | 0.95 | 64 | 0 | 0 |
+| Ornith 1.5 9B, and 35B-A3B on PolyStrata (its "precise coding" setting) | 0.6 | 0.95 | 20 | 0 | 0 |
+| Qwen 3.6 35B-A3B on PolyStrata (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
+| Gemma 4 26B-A4B on PolyStrata (Google's card) | 1.0 | 0.95 | 64 | 0 | 0 |
 | Qwen3.8-27B, and its EXL3 version (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
-| Inkling 2 Mini (its generation settings: temperature only) | 1.0 | 1.0 | 0 (off) | 0 | 0 |
+| Inkling 2 Mini on PolyStrata (its generation settings: temperature only) | 1.0 | 1.0 | 0 (no limit; PolyStrata keeps 64) | 0 | 0 |
 
-Where a model's file carries its makers' sampling, the launcher uses those values. The Bonsai 2.5 27B files say min-p 0.05; the coding tests above ran it with 0. No maker gives a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to 0; the earlier tests of Qwen 3.6 and Gemma 4 ran with llama.cpp's own default, 0.05. Ornith keeps its card's 0.6 for now.
+Where a model's file carries its makers' sampling, the launcher uses those values. The Bonsai 2.5 27B files say min-p 0.05; the coding tests above ran it with 0. No maker gives a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to 0; the earlier llama.cpp tests of Qwen 3.6 and Gemma 4 ran with llama.cpp's own default, 0.05. Ornith keeps its card's 0.6 for now; its 35B-A3B files say 1.0, and a test of both is running.
 
 
 ## What the launcher changes on your machine
@@ -471,7 +449,7 @@ Where a model's file carries its makers' sampling, the launcher uses those value
     - a task checklist that marks each item of the request as done, in progress, or not started. The model is asked to make its todo list match it.
   - Each time a session is summarized, the plugin also saves the whole conversation so far to a text file in `~/.local/share/opencode/history/`.
   - the same interaction-mode plugin, and no cap on the length of one answer.
-- **`~/.config/llm-launch/`:** your choices (the RAM budget among them), downloaded plugins, and `llm-tune`'s measurements and the layouts it chose.
+- **`~/.config/llm-launch/`:** your choices (the RAM budget among them), downloaded plugins, and `llm-tune`'s measurements.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
-- **`~/llama-mainline/`:** mainline llama.cpp, only if you installed it for Inkling 2 Mini.
+- **`~/polystrata/`:** PolyStrata, if you installed it, with each model's tokenizer, made once from the model file.
 - **`~/.cache/llm-launch/`:** the model server's logs.

@@ -72,6 +72,10 @@ else
     echo "   installed: $("$L/llama-server" --version 2>&1 | grep -m1 version)"
 fi
 
+say "2b. PolyStrata (runs the mixture-of-experts models; experimental)"
+# checks the NVIDIA driver first (580 or newer); asks before downloading (about 0.6 GB)
+bash "$KIT/install-polystrata.sh" --from-setup || echo "   not installed; run  bash $KIT/install-polystrata.sh  to try again"
+
 OCV=$(kitval opencode); OCV=${OCV:-1.18.34}
 say "3. opencode $OCV (the version the plugins were tested with)"
 OC=$(command -v opencode || echo "$HOME/.opencode/bin/opencode")
