@@ -159,7 +159,9 @@ DOWNLOADS = [
      "files": [("Qwen3.8-27B-UD-IQ1_M.gguf", 6729166848, "1b5165a7149ea51e683c8eaf23372188ad9fc9d1a795386f7a1b558acf847dc6"),
                ("MTP/mtp-Qwen3.8-27B-Q4_0.gguf", 1369590656, "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e")]},
     # The mixture-of-experts models, on PolyStrata: each file pinned to the revision and sha256 PolyStrata's setup pins
-    # (Inkling 2 Mini: unsloth's later revision, whose root files are the same bytes as setup's Mainline_Support files).
+    # (Inkling 2 Mini: unsloth's later revision, whose root files are the same bytes as setup's Mainline_Support files;
+    # its draft model in the format PolyStrata reads comes from setup's own revision, "remote"). Gemma 4 and Inkling 2
+    # come with their draft model; Qwen 3.6 and Ornith carry theirs in the file.
     # The menu recommends, for each model, the biggest size whose experts outside the GPU fit the RAM budget: on 16 GB the
     # sizes PolyStrata's setup picks for an 8 GB card and 16 GB of RAM; only that one is offered when new.
     {"label": "Qwen 3.6 35B-A3B UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "rev": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d", "new": "2026-11-27", "needs": "polystrata",
@@ -175,17 +177,17 @@ DOWNLOADS = [
     {"label": "Ornith 1.5 35B-A3B APEX-I-QUALITY (PolyStrata; experimental)", "repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "rev": "4c326713c52d13fdb40983a2a09a46cca8e88739", "new": "2026-11-27", "needs": "polystrata",
      "files": [("Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf", 23718411808, "2cedb760ebafb9f4943b4eac92628306110fc04eeea45dae2e1396aad626e691")]},
     {"label": "Gemma 4 26B-A4B UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf", 10546934240, "2a1d26dfe6ea00a467940a5728316af6edb366bbdba950d65b85d232392fb658")]},
+     "files": [("gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf", 10546934240, "2a1d26dfe6ea00a467940a5728316af6edb366bbdba950d65b85d232392fb658"), ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b")]},
     {"label": "Gemma 4 26B-A4B UD-Q3_K_M (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", 12728497888, "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052")]},
+     "files": [("gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", 12728497888, "811882f6df81c8ea204a5d382f196d6bd601245091786912d4c70df41cdfa052"), ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b")]},
     {"label": "Gemma 4 26B-A4B UD-Q4_K_M (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", 16947541728, "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f")]},
-    {"label": "Inkling 2 Mini UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("Inkling-2-Mini-UD-Q2_K_XL.gguf", 9138716608, "b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1")]},
-    {"label": "Inkling 2 Mini UD-Q3_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("Inkling-2-Mini-UD-Q3_K_XL.gguf", 13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639")]},
-    {"label": "Inkling 2 Mini UD-Q4_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("Inkling-2-Mini-UD-Q4_K_XL.gguf", 17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3")]},
+     "files": [("gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", 16947541728, "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"), ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b")]},
+    {"label": "Inkling 2 Mini UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata", "remote": {"dspark-Inkling-2-Mini-Q8_0.gguf": ("ea0c79b2ecd73669e774c8519b79bfabfddbc027", "dspark-Inkling-2-Mini-Q8_0.gguf")},
+     "files": [("Inkling-2-Mini-UD-Q2_K_XL.gguf", 9138716608, "b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
+    {"label": "Inkling 2 Mini UD-Q3_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata", "remote": {"dspark-Inkling-2-Mini-Q8_0.gguf": ("ea0c79b2ecd73669e774c8519b79bfabfddbc027", "dspark-Inkling-2-Mini-Q8_0.gguf")},
+     "files": [("Inkling-2-Mini-UD-Q3_K_XL.gguf", 13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
+    {"label": "Inkling 2 Mini UD-Q4_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata", "remote": {"dspark-Inkling-2-Mini-Q8_0.gguf": ("ea0c79b2ecd73669e774c8519b79bfabfddbc027", "dspark-Inkling-2-Mini-Q8_0.gguf")},
+     "files": [("Inkling-2-Mini-UD-Q4_K_XL.gguf", 17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
     {"label": "Qwen3.8-27B EXL3 1.75 bits per weight (turboderp; EXL3 engine, experimental)", "kind": "dir",
      "repo": "turboderp/Qwen3.8-27B-exl3", "rev": "2c1a38c2de43eab08cc8fba99656dc488e698cfb", "subdir": "turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw", "needs": "exl3",
      "new": "2026-11-26",
@@ -242,20 +244,25 @@ DOWNLOADS = [
 # at 32K), rank = higher is higher quality. The defaults are full quality (Kyle 11-27): no --tail-skip, --attn-requant or
 # --loop-bf16 (setup's lossy "small card" settings, offered as faster and lower quality), "answer_room": false, the K/V
 # cache in 8 bits (q8_0; Gemma 4's int8 is the same Q8_0 rule), the maker's sampling in the config's sampling block, and
-# drafting only where the lab measured it faster on an 8 GB card with 11 GB of RAM (Qwen 3.6: 130 vs 90 tokens/s
-# written; Inkling 2's DSpark was 8% slower; Ornith's and Gemma's not measured yet: off). ctx: the lab's held context
-# there, else setup's default for these models, 65,536.
+# drafting on (Kyle 11-27: drafting on by default, off as the option; draft_kind "own": the block in the model's file,
+# "file": a draft model beside it, draft_file). On an 8 GB card with 11 GB of RAM the lab measured Qwen 3.6 at 130
+# tokens/s written with it against 90 without, and Inkling 2's DSpark draft model about 8% slower (draft_note says so
+# in the question). ctx: the lab's held context there, else setup's default for these models, 65,536.
 POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata")
 POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
 POLY_VRAM_GIB = 7.99           # an 8 GB card, as setup counts it
 POLY_SERVER_MIB = 3072         # RAM the server and the engine's buffers take beside the experts (estimated, not measured)
-_Q36 = {"family": "Qwen 3.6 35B-A3B", "kv": "q8_0", "draft": True, "small_card": ["--tail-skip", "6"],
+_Q36 = {"family": "Qwen 3.6 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": ["--tail-skip", "6"],
+        "draft_note": "measured faster: 130 tokens/s written against 90 without it",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
-_ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft": False, "small_card": None,
+_ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "draft_note": "not measured here yet",
         "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}   # its card's 0.6 (Kyle: until the lab's test)
-_GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft": False, "small_card": None,
+_GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft_kind": "file", "draft_file": ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816),
+        "small_card": None, "draft_note": "not measured here yet",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "presence_penalty": 0.0}}
-_INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft": False, "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
+_INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_file": ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560),
+        "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
+        "draft_note": "in the lab's test it made Inkling about 8% slower, so off may be faster",
         "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY = {
     "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=262144, ctx_src="measured"),
@@ -825,7 +832,7 @@ def choose_exl3(st, model):
         print(f"\n{B}MTP{N} (a built-in draft head that makes generation faster).")
         on, off = ctxs.get("mtp_on"), ctxs.get("mtp_off")
         if on and off: print(f"   {D}For an 8 GB card, from the lab's measurements: about {on:,} tokens with MTP on, {off:,} with it off.{N}")
-        default = mem.get("mtp", rec.get("mtp_default", bool(on) and (not off or on >= 0.9 * off)))
+        default = mem.get("draft", True)                     # Kyle 11-27: on by default; off, with more context, the option
         if st.get("_mtp_failed", {}).get(model["name"]):     # it just failed to start with MTP on: suggest it off
             default = False
             print(f"   {D}It did not start with MTP on just now: MTP off leaves more room.{N}")
@@ -931,7 +938,7 @@ def poly_fits(name, budget):
 
 def poly_advice(name, budget, members):
     """For a PolyStrata file: '' for the highest-quality size of its model whose experts fit the RAM budget (the one to
-    use), 'faster, lower quality, not recommended' for a smaller one, or what a bigger one costs (it is read partly from
+    use), 'smaller and faster, a little less accurate' for a smaller one, or what a bigger one costs (it is read partly from
     the SSD). members: the file names to compare with (the files on disk, or the download menu's)."""
     info = POLY.get(name)
     if not info or not budget: return ""
@@ -941,7 +948,19 @@ def poly_advice(name, budget, members):
                 f"from the SSD as needed")
     fam = [n for n in set(members) | {name} if (POLY.get(n) or {}).get("family") == info["family"] and poly_fits(n, budget)]
     best = max(fam, key=lambda n: POLY[n]["rank"])
-    return "" if POLY[best]["rank"] <= info["rank"] else "faster, lower quality, not recommended"
+    return "" if POLY[best]["rank"] <= info["rank"] else "smaller and faster, a little less accurate"
+
+
+def poly_draft_file(model):
+    """A PolyStrata model's draft model file when it is next to the model at its published size (where the download menu
+    puts it), else None (its own block, or a file not there)."""
+    info = POLY.get(model.get("name")) or {}
+    if info.get("draft_kind") != "file": return None
+    rel, size = info["draft_file"]
+    d = model.get("dir") or os.path.dirname(model.get("path", ""))
+    places = [os.path.join(d, rel), os.path.join(d, os.path.basename(rel))]
+    places += [os.path.join(dl_dest(x), rel) for x in DOWNLOADS if x["files"][0][0] == model.get("name")]
+    return next((p for p in places if os.path.isfile(p) and os.path.getsize(p) == size), None)
 
 
 def poly_pack(model):
@@ -974,7 +993,7 @@ def choose_poly(st, model):
         print(f"   About {out - experts * 2**20 / 1e9:.1f} GB of its experts do not fit in that RAM: they are read from the SSD when a"
               f" word needs them. The answers are the same, but it writes more slowly.")
     adv = poly_advice(model["name"], budget, [m["name"] for m in scan_models(st)])
-    if adv.startswith("faster"): print(f"   {R}A bigger size of this model fits the RAM you allowed:{N} this one is {adv}.")
+    if adv.startswith("smaller"): print(f"   {D}A bigger size of this model fits the RAM you allowed: this one is {adv}.{N}")
     avail = meminfo().get("MemAvailable")
     flag = poly_ram_flag(model["name"], budget, avail)
     if avail is not None and budget + RAM_HEADROOM_MIB > avail:
@@ -985,8 +1004,14 @@ def choose_poly(st, model):
               f" They make writing faster, but change the answers a little: they leave out some of a word's experts"
               + (" and store some numbers more coarsely." if len(info["small_card"]) > 2 else "."))
         small = yes("Use them? (faster, lower quality, not recommended)", default=False)
-    print(f"\n   {D}K/V cache: {info['kv']} (8 bits" + (", the q8_0 rule" if info["kv"] != "q8_0" else "") + ").  Drafting: "
-          + ("on (measured faster on an 8 GB laptop)." if info["draft"] else "off (it was slower, or is not measured yet).") + f"{N}")
+    draft_path, draft = poly_draft_file(model), False
+    print(f"\n{B}Drafting{N} (a draft block or model that guesses a few words ahead; it never changes what the model writes).")
+    if info["draft_kind"] == "file" and not draft_path:
+        print(f"   {D}Its draft model file, {info['draft_file'][0]}, is not next to it, so it runs without one (choose d to get it).{N}")
+    else:
+        print("   On is usually faster; off frees the GPU memory it takes for more of the model, or a longer context.")
+        draft = yes(f"Use drafting? ({info['draft_note']})", default=mem.get("draft", True))
+    print(f"\n   {D}K/V cache: {info['kv']} (8 bits" + (", the q8_0 rule" if info["kv"] != "q8_0" else "") + f").{N}")
     key = "engine=polystrata" + (",small-card" if small else "")
     last = st.get("_tried", {}).get(f"{model['name']}|{key}") or mem.get("ctx", {}).get(key)
     native = gguf_meta(model["path"]).get("context_length")
@@ -1001,8 +1026,8 @@ def choose_poly(st, model):
             if native and ctx > native: ctx = native
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
-    return {"engine": "polystrata", "mtp": info["draft"], "proj": None, "proj_gpu": False, "ctx": ctx, "key": key, "kv": info["kv"],
-            "small_card": small, "experts_mib": flag, "draft_n": 0}
+    return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False, "ctx": ctx,
+            "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0}
 
 
 def poly_config(model, c, port, pack, log):
@@ -1012,13 +1037,14 @@ def poly_config(model, c, port, pack, log):
     info = POLY[model["name"]]
     args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
             "--kv", info["kv"]] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
-    if not info["draft"] and info["family"] in ("Qwen 3.6 35B-A3B", "Ornith 1.5 35B-A3B"): args.append("--no-draft")   # their file's own block
+    if c.get("mtp") and c.get("draft_path"): args += ["--draft-model", c["draft_path"]]
+    elif not c.get("mtp") and info["draft_kind"] == "own": args.append("--no-draft")       # the block in the model's own file
     if c.get("small_card") and info.get("small_card"): args += info["small_card"]
     cfg = {"exe": poly_engine(), "args": args, "cwd": poly_terminal(), "tokenizer": os.path.join(pack, "tokenizer"),
            "model_name": model_id(model["name"]), "display_name": f"{info['family']} {info['size']}", "log": log,
            "lib_dirs": poly_lib_dirs(), "port": port, "host": "127.0.0.1", "sampling": dict(info["sampling"]), "answer_room": False}
     if not c.get("small_card"): cfg["env"] = {"STRATA_ROUTE_TAIL_SKIP": "0"}      # the tail skip off, whatever else says otherwise
-    if not info["draft"]: cfg["mtp"] = False
+    if not c.get("mtp"): cfg["mtp"] = False
     return cfg
 
 
@@ -1547,8 +1573,9 @@ def fetch_file(d, name, size, sha, dest):
     """Download one file of a pinned revision into dest; it is kept only if its sha256 matches. True when it is there."""
     out = os.path.join(dest, name)
     os.makedirs(os.path.dirname(out), exist_ok=True)          # a file in a subfolder of the repo (MTP/...)
-    url = f"{HF}/{d['repo']}/resolve/{d['rev']}/{name}"
-    hf = shutil.which("hf") if d.get("kind") != "dir" else None
+    rev, remote = (d.get("remote") or {}).get(name) or (d["rev"], name)    # a file from another revision of the repository
+    url = f"{HF}/{d['repo']}/resolve/{rev}/{remote}"
+    hf = shutil.which("hf") if d.get("kind") != "dir" and (rev, remote) == (d["rev"], name) else None
     try:
         if hf:
             rc = subprocess.call([hf, "download", d["repo"], name, "--revision", d["rev"], "--local-dir", dest])
@@ -1737,6 +1764,29 @@ def inventory(st):
     return 0 if have_b25 else 3
 
 
+# A line or two on each model for the selector (Kyle 11-27): what is known so far, hedged where it is early. The first
+# matching file name prefix wins (the Uncensored edit before Bonsai 2.5 itself).
+BLURBS = [
+    (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 3 to 4 of 5 problems in early tests on a laptop like this."),
+    (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned further for coding; strong at working out what causes a bug. Needs system RAM for its experts."),
+    (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size and speed. Not tested for coding yet."),
+    (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
+    (("Qwen3.6-35B-A3B", "Qwen_Qwen3.6-35B-A3B"), "A general-purpose base model; in our early tests it was weaker at coding than Ornith, which is built on it."),
+    (("gemma-4-26B-A4B",), "Google's mixture-of-experts model, with a draft model for faster writing. Not tested on a laptop like this one yet."),
+    (("Qwen3.8-27B",), "The strongest base model here, squeezed to 1 bit so it fits the card. Experimental: how well it codes this small is still being tested."),
+    (("Ternary-Bonsai-2-9B",), "Small and quick, with room for a very long context; in our tests it often finished fast with a fix that did not work."),
+    (("Ornith-1.5-9B",), "A small Ornith with a long context; in our tests it fixed 3 of 14 bugs and often repeated itself without changing anything."),
+]
+EXL3_BLURB = "Qwen3.8-27B at 1.75 bits on a second engine (EXL3): the strongest base model here, squeezed small. Experimental, still being tested."
+
+
+def blurb(model):
+    """The selector's short description of this model ('' for one the kit does not know)."""
+    if model.get("engine") == "exl3":
+        return EXL3_BLURB if (model.get("exl3") or {}).get("sig") in EXL3_RECOMMENDED else ""
+    return next((b for pre, b in BLURBS if model.get("name", "").startswith(pre)), "")
+
+
 def rec_word(rec):
     """How the kit's numbers for a file are known: 'expected' (the same weights as a tested file), 'estimated' (worked out,
     not run on 8 GB), or 'tested'."""
@@ -1776,6 +1826,7 @@ def pick_model(st):
                 tag = f"  {D}EXL3, experimental" + (f": about {best:,} tokens, estimated" if best else (": does not fit 8 GB in the first test" if r else "")) + f"{N}"
                 if not exl3_installed(): tag += f"  {R}needs the EXL3 engine: bash install-exl3.sh{N}"
             print(f"  {i:2d}) {m['name']}  {D}{gb(m['size'])}  {m['repo']}{N}{tag}")
+            if blurb(m): print(f"       {D}{blurb(m)}{N}")
         print(f"   d) download a model    f) add a folder to search    r) measurements on this machine    q) quit")
         v = ask("Model").lower()
         if v == "q": sys.exit(0)
@@ -1928,26 +1979,24 @@ def choose(st, model, ask_ctx=True):
             print(f"   {D}The head file takes about {gib(os.path.getsize(head) / 2**20)} of the GPU's memory besides the model, so with MTP on"
                   f" there is much less room for context. Not measured on 8 GB yet: llm-tune --fit measures both.{N}")
         on, off = rec.get("mtp_on"), rec.get("mtp_off")
-        print("   Turning MTP off leaves more room for context, at the cost of running slower.")
+        print("   MTP on writes faster; MTP off leaves room for more context.")
         if on and off:
             print(f"   {D}Tested on 8 GB: up to {on:,} tokens with MTP on, {off:,} with it off.{N}")
         elif off and not on:
             print(f"   {D}On an 8 GB card this model fits much more context with MTP off.{N}")
-        # default: on when it costs little context (or nothing is known), off when it costs a lot
-        cheap = bool(on) and (not off or on >= 0.9 * off)
-        default = mem.get("mtp", cheap or not rec)
+        # Kyle 11-27: on by default, with the context that fits beside it; off, with more context, is the option (the answer
+        # given is kept: "draft")
+        default = mem.get("draft", True)
         # llm-tune's fit test on this machine: MTP on did not fit (the GPU, or system RAM) but MTP off did -> off
         t_on, t_off = (tuned_for(f"{model['name']}|{setting_key(model['name'], m, mem.get('images_gpu', False), proj)}") for m in (True, False))
         if t_on and not t_on.get("suggested") and t_off and t_off.get("suggested"):
             default = False
             print(f"   {R}Measured on this machine (llm-tune): with MTP on it does not fit{N} ({t_on.get('note') or 'not even at 4,096 tokens'});"
                   f" with MTP off it holds {t_off['suggested']:,} tokens. MTP off is suggested.")
-        if head and not (t_on and t_on.get("suggested")):   # a separate head: off until llm-tune found MTP on fits here
-            default = mem.get("mtp", False)
         if st.get("_mtp_failed", {}).get(model["name"]):     # it just failed to start with MTP on: suggest it off
             default = False
             print(f"   {D}It did not start with MTP on just now: MTP off leaves more room.{N}")
-        mtp = yes("Use MTP?", default=default)
+        mtp = yes("Use MTP? (on: faster writing; off: more context)", default=default)
     proj_gpu = False
     if proj:
         print(f"\n{B}Images{N} ({os.path.basename(proj)}): processing them on the CPU keeps the GPU's memory for context;")
@@ -2115,7 +2164,7 @@ def main():
         print("   ready.")
         st.pop("_tried", None); st.pop("_mtp_failed", None); st.pop("_kv_failed", None)      # it worked: remember these settings
         mem = st.setdefault("models", {}).setdefault(model["name"], {})
-        mem["mtp"] = c["mtp"]; mem["images_gpu"] = c["proj_gpu"]; mem.setdefault("ctx", {})[c.get("ctx_key", c["key"])] = c["ctx"]
+        mem["mtp"] = mem["draft"] = c["mtp"]; mem["images_gpu"] = c["proj_gpu"]; mem.setdefault("ctx", {})[c.get("ctx_key", c["key"])] = c["ctx"]
         save_state(st)
         prov = update_opencode_config(mid, f"{model['name']} ({c['ctx'] // 1000}k)", c["ctx"], port)
         env = opencode_env(session_config(prov, sid, mode))

@@ -510,7 +510,7 @@ class TestSeparateMtpHead(unittest.TestCase):
         self.assertEqual((c["mtp"], [q for q, _ in asked if "MTP" in q]), (False, []))   # no head file: not asked
         self.head(self.t)
         c, asked = self.run_choose(m)
-        self.assertEqual([d for q, d in asked if "MTP" in q], [False])                   # asked; off until measured
+        self.assertEqual([d for q, d in asked if "MTP" in q], [True])                    # asked; on by default (Kyle 11-27)
         k_on = L.setting_key(m["name"], True, False)
         c, asked = self.run_choose(m, {f"{m['name']}|{k_on}": {"max_ctx": 20480, "suggested": 18432}})
         self.assertEqual([d for q, d in asked if "MTP" in q], [True])                    # llm-tune found MTP on fits
@@ -942,7 +942,14 @@ class TestPolyStrata(unittest.TestCase):
         self.assertEqual(len(ds), 12)
         for d in ds:
             name, size, sha = d["files"][0]
-            self.assertEqual((d["rev"], len(d["files"])), (self.REVS[d["repo"]], 1), name)     # no draft or image files
+            self.assertEqual(d["rev"], self.REVS[d["repo"]], name)
+            self.assertEqual([f[0] for f in d["files"][1:]], {"gemma": ["MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf"],
+                             "Inkli": ["dspark-Inkling-2-Mini-Q8_0.gguf"]}.get(name[:5], []), name)   # the draft model; no image files
+            if name.startswith("Inkling"):                                    # PolyStrata's drafter format: its pinned revision
+                self.assertEqual(d["files"][1][1:], (402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773"))
+                self.assertEqual(d["remote"]["dspark-Inkling-2-Mini-Q8_0.gguf"], ("ea0c79b2ecd73669e774c8519b79bfabfddbc027", "dspark-Inkling-2-Mini-Q8_0.gguf"))
+            if name.startswith("gemma"):
+                self.assertEqual(d["files"][1][1:], (461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"))
             self.assertIn(name, L.POLY)
             if name in self.SHA: self.assertEqual(sha, self.SHA[name])
         self.assertEqual(sorted(L.POLY), sorted(d["files"][0][0] for d in ds))
@@ -959,7 +966,7 @@ class TestPolyStrata(unittest.TestCase):
             for n in names:
                 if L.POLY[n]["family"] != fam or n == pick: continue
                 a = L.poly_advice(n, self.budget, names)
-                if L.POLY[n]["rank"] < L.POLY[pick]["rank"]: self.assertEqual(a, "faster, lower quality, not recommended", n)
+                if L.POLY[n]["rank"] < L.POLY[pick]["rank"]: self.assertEqual(a, "smaller and faster, a little less accurate", n)
                 else: self.assertIn("read from the SSD", a, n); self.assertTrue(a.startswith("higher quality, slower here"), n)
         self.assertEqual(L.poly_experts_mib(self.budget), self.budget - L.POLY_SERVER_MIB)
 
@@ -980,7 +987,7 @@ class TestPolyStrata(unittest.TestCase):
         self.install()
         for name, info in L.POLY.items():
             m = self.model(name)
-            c = {"ctx": info["ctx"], "experts_mib": 8000, "small_card": False}
+            c = {"ctx": info["ctx"], "experts_mib": 8000, "small_card": False, "mtp": True, "draft_path": None}
             cfg = L.poly_config(m, c, 8090, "/p/pack", "/p/engine.log")
             a = cfg["args"]
             self.assertNotIn("--tail-skip", a); self.assertNotIn("--attn-requant", a); self.assertNotIn("--loop-bf16", a)
@@ -994,33 +1001,42 @@ class TestPolyStrata(unittest.TestCase):
             self.assertEqual(cfg["sampling"], info["sampling"])
             self.assertEqual((cfg["host"], cfg["model_name"], cfg["port"]), ("127.0.0.1", L.model_id(name), 8090))
             self.assertEqual(cfg["lib_dirs"], ["/x/nvidia/cu13/lib"])
-            self.assertEqual("--no-draft" in a, name.startswith("Ornith"), name)              # Ornith's own block: not measured yet
-            self.assertNotIn("--draft-model", a)
+            self.assertNotIn("--no-draft", a)                                                 # drafting on (Kyle 11-27)
+            self.assertNotIn("--draft-model", a)                                              # own block, or no draft file here
+            off = L.poly_config(m, dict(c, mtp=False), 8090, "/p/pack", "/p/engine.log")
+            self.assertEqual("--no-draft" in off["args"], info["draft_kind"] == "own", name)
+            self.assertIs(off["mtp"], False)
+            if info["draft_kind"] == "file":
+                on = L.poly_config(m, dict(c, draft_path="/m/draft.gguf"), 8090, "/p/pack", "/p/engine.log")
+                self.assertEqual(on["args"][on["args"].index("--draft-model") + 1], "/m/draft.gguf")
             if info["small_card"]:
                 small = L.poly_config(m, dict(c, small_card=True), 8090, "/p/pack", "/p/engine.log")
                 self.assertEqual(small["args"][-len(info["small_card"]):], info["small_card"])
                 self.assertNotIn("env", small)
-        self.assertTrue(L.POLY["Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"]["draft"])                # measured faster
-        self.assertFalse(L.POLY["Inkling-2-Mini-UD-Q3_K_XL.gguf"]["draft"])                # DSpark measured slower
+        self.assertIn("8% slower", L.POLY["Inkling-2-Mini-UD-Q3_K_XL.gguf"]["draft_note"])   # measured; the default is on all the same
         self.assertEqual(L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["sampling"]["temperature"], 0.6)   # Kyle: until the lab's test
 
     def test_the_questions(self):
         m = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf")
+        with open(os.path.join(self.t, "dspark-Inkling-2-Mini-Q8_0.gguf"), "wb") as f: f.truncate(402278560)   # sparse
         asked, printed = [], []
         with mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
              mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
              mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
             c = L.choose_poly({"ram_budget_mib": self.budget}, m)
-        self.assertEqual(asked, [("Use them? (faster, lower quality, not recommended)", False)])
+        self.assertEqual(asked[0], ("Use them? (faster, lower quality, not recommended)", False))
+        self.assertTrue(asked[1][0].startswith("Use drafting?") and "8% slower" in asked[1][0], asked)
+        self.assertIs(asked[1][1], True)                                       # on by default (Kyle 11-27), the cost said in the option
         self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", None, "polystrata"))   # its experts fit: PolyStrata's own choice
+        self.assertEqual((c["mtp"], c["draft_path"]), (True, os.path.join(self.t, "dspark-Inkling-2-Mini-Q8_0.gguf")))
         text = "\n".join(printed)
-        self.assertIn("measured by the lab", text); self.assertIn("Drafting: off", text)
+        self.assertIn("measured by the lab", text)
         asked.clear()
         q = self.model("gemma-4-26B-A4B-it-UD-Q3_K_M.gguf")
         with mock.patch.object(L, "yes", lambda q, default=True: asked.append(q) or default), mock.patch.object(L, "ask", lambda q, default=None: default), \
              mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000}), mock.patch.object(L, "scan_models", lambda st: [q]), mock.patch("builtins.print"):
             c = L.choose_poly({"ram_budget_mib": self.budget}, q)
-        self.assertEqual((asked, c["ctx"]), ([], 65536))                       # no small-card settings for Gemma; setup's default context
+        self.assertEqual((asked, c["ctx"], c["mtp"]), ([], 65536, False))      # no small-card settings for Gemma; its draft file is not here: off
 
     def test_the_ram_budget_only_ever_lowers_polystratas_own_choice(self):
         """PolyStrata holds all the experts outside the GPU when they fit in free RAM, else free RAM less 4 GiB: the budget
@@ -1098,6 +1114,68 @@ class TestPolyStrata(unittest.TestCase):
                 self.assertEqual(got[k], 0.6 if (k == "temperature" and name.startswith("Ornith")) else v, (name, k))   # Ornith: 0.6 until the lab's test
             if "min_p" not in want: self.assertEqual(got["min_p"], 0.0, name)
             self.assertEqual(got["presence_penalty"], 0.0)
+
+
+class TestKyleFeedback1127(unittest.TestCase):
+    """Kyle 11-27: lighter wording for smaller files ("not recommended" only for PolyStrata's lossy speed settings), a
+    short description of each model in the selector, and drafting on by default (with the context that fits beside it;
+    off, with more context, is the option)."""
+    def test_not_recommended_only_for_the_small_card_settings(self):
+        for f in ("llm-launch.py", "README.md"):
+            for line in open(os.path.join(KIT, f)):
+                if "not recommended" in line: self.assertIn("mall-card" if f == "README.md" else "Use them?", line, (f, line))
+        self.assertIn("smaller and faster, a little less accurate", open(os.path.join(KIT, "README.md")).read())
+
+    def test_every_model_in_the_selector_has_a_short_description(self):
+        names = set(L.RECOMMENDED) | set(L.POLY) | set(L.BEING_TESTED) | set(L.OLD_MOE)
+        for n in names:
+            b = L.blurb({"name": n})
+            self.assertTrue(b, n)
+            self.assertTrue(12 <= len(b.split()) <= 26, (n, len(b.split()), b))
+            self.assertIsNone(C.BANNED.search(b))
+        for sig, r in L.EXL3_RECOMMENDED.items():
+            b = L.blurb({"name": "x", "engine": "exl3", "exl3": {"sig": sig}})
+            self.assertTrue(b and 12 <= len(b.split()) <= 26, b)
+        self.assertIn("8 GB", L.blurb({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"}))
+        self.assertIn("Qwen 3.6", L.blurb({"name": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"}))
+        self.assertNotEqual(L.blurb({"name": "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf"}), L.blurb({"name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"}))
+        printed = []
+        m = {"path": "/x/Inkling-2-Mini-UD-Q3_K_XL.gguf", "name": "Inkling-2-Mini-UD-Q3_K_XL.gguf", "size": 1, "dir": "/x", "repo": "r"}
+        with mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch.object(L, "load_tuned", lambda: {}), \
+             mock.patch.object(L, "ask", lambda q, default=None: "q"), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            with self.assertRaises(SystemExit): L.pick_model({})
+        self.assertIn(L.blurb(m), "\n".join(printed))
+
+    def test_drafting_is_on_by_default_with_the_context_beside_it(self):
+        with tempfile.TemporaryDirectory() as t:
+            for name, on, off in (("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", 41984, 88064), ("Ornith-1.5-9B-Q4_K_M.gguf", 180224, 249856)):
+                p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35", "qwen35.nextn_predict_layers": 1})
+                m = {"path": p, "name": name, "size": 1, "dir": t, "repo": "x"}
+                asked = []
+                with mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
+                     mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch("builtins.print"):
+                    c = L.choose({}, m)
+                    self.assertEqual([d for q, d in asked if "MTP" in q], [True], name)
+                    self.assertEqual((c["mtp"], c["ctx"]), (True, on), name)               # the context that fits beside the head
+                    c = L.choose({"models": {name: {"draft": False}}}, m)                   # an answer given is kept
+                    self.assertEqual((c["mtp"], c["ctx"]), (False, off), name)
+                self.assertTrue(any("off: more context" in q for q, d in asked), asked)
+
+    def test_a_file_from_another_revision_comes_from_there(self):
+        import hashlib, io
+        body = b"d" * 1000
+        urls = []
+        class R(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        d = {"repo": "a/b", "rev": "1" * 40, "remote": {"dspark.gguf": ("2" * 40, "old/dspark.gguf")}}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(L.shutil, "which", lambda x: "/usr/bin/hf"), \
+             mock.patch.object(L.subprocess, "call", lambda *a, **k: self.fail("hf CLI used for a file from another revision")), \
+             mock.patch.object(L.urllib.request, "urlopen", lambda req, **k: urls.append(req.full_url) or R(body)):
+            self.assertTrue(L.fetch_file(d, "dspark.gguf", 1000, hashlib.sha256(body).hexdigest(), t))
+            self.assertTrue(os.path.isfile(os.path.join(t, "dspark.gguf")))
+        self.assertEqual(urls, [f"{L.HF}/a/b/resolve/{'2' * 40}/old/dspark.gguf"])
 
 
 class TestOutputCap(unittest.TestCase):
