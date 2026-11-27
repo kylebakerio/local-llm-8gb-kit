@@ -25,8 +25,9 @@ It asks, in order:
 then it adds the model to your opencode config, starts llama-server, and starts opencode pointed at it. When you leave
 opencode, it stops the server.
 
-Server settings that match the tested setup: q4_0 K/V cache, all layers on the GPU, flash attention, one request at a
-time, the model's own recommended sampling. A mixture-of-experts model bigger than the card (Gemma 4 26B-A4B, Qwen 3.6 /
+Server settings that match the tested setup: all layers on the GPU, flash attention, one request at a time, the model's
+own recommended sampling written out in full; the K/V cache q8_0 where it holds the model's context, q4_0 where it does
+not (never f16). A mixture-of-experts model bigger than the card (Gemma 4 26B-A4B, Qwen 3.6 /
 Ornith 1.5 35B-A3B) keeps the experts of its first layers in system RAM (-ot ...=CPU), the layout that was tested.
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups"):
   - task driver (the default): the v1.2 system prompt in place of opencode's own instructions (plugins/system-prompt.js +
@@ -59,7 +60,13 @@ SETUP_VERSION_FILE = os.path.join(STATE_DIR, "setup_version")   # the kit.json s
 LOG_DIR = os.path.join(HOME, ".cache", "llm-launch")
 OC_CONFIG = os.path.join(HOME, ".config", "opencode", "opencode.json")
 PROVIDER = "llama-local"
-KV = "q4_0"                 # K/V cache type used in every tested number below
+KV = "q4_0"                 # K/V cache type used in every tested number below (the keys of those measurements)
+# Kyle 11-27: never an f16 K/V cache on her machine. q8_0 by default; q4_0 only where q8_0 does not hold the context the
+# kit gives the model (the tested or measured one; a smaller context she types gets q8_0 where it holds). Dense models:
+# the cache type follows the context (q8_0 up to what it holds, q4_0 above). Mixture-of-experts models: q8_0 when its
+# layout fits the RAM budget (their cache is small: q8_0 costs a few expert layers in RAM, not context).
+KV_DEFAULT = "q8_0"
+VRAM_FIT_MIB = 7800         # GPU memory a model may fill on her card, for the q8_0 estimate below (8 GB less the driver's part)
 DEFAULT_PORT = 8080
 
 # Tested on an RTX 3060 held to exactly what an 8 GB RTX 3070 Laptop offers (8192 MiB minus the driver's reservation
@@ -73,8 +80,11 @@ RECOMMENDED = {
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf":      {"mtp_off": 88064, "mib_per_1k": 18.55},                  # max 90112
     "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf":  {"mtp_off": 88064, "mtp_on": 41984, "mib_per_1k": 18.55}, # max 90112 / 44032
     "Ornith-1.5-9B-Q4_K_M.gguf":               {"mtp_off": 249856, "mtp_on": 180224, "mib_per_1k": 9.77}, # max 254976 / 185344
-    "Ternary-Bonsai-2-9B-PTQ1_0.gguf":         {"mtp_off": 262144, "mib_per_1k": 9.77},                  # the model's own max; 4.6 GB used
-    "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf": {"mtp_off": 262144, "mtp_on": 262144, "mib_per_1k": 11.8}, # 5.0 / 5.9 GB used
+    # used_mib: the GPU memory these used at that context (q4_0), where the model's own maximum, not the card, set the
+    # context: the q8_0 estimate adds the bigger cache to it
+    "Ternary-Bonsai-2-9B-PTQ1_0.gguf":         {"mtp_off": 262144, "mib_per_1k": 9.77, "used_mib": {"mtp_off": 4710}},   # the model's own max; 4.6 GB used
+    "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf": {"mtp_off": 262144, "mtp_on": 262144, "mib_per_1k": 11.8,
+                                                "used_mib": {"mtp_off": 5120, "mtp_on": 6042}},                         # 5.0 / 5.9 GB used
     # not measured, inferred: the same Bonsai 2 9B weights, packed between the tested PTQ1_0 (4.6 GB used at 262k) and the
     # PQ2_0-MTP file (5.0 GB used at 262k with MTP off), so 262k leaves ~3 GB spare on an 8 GB card
     "Ternary-Bonsai-2-9B-PQ2_0.gguf":          {"mtp_off": 262144, "mib_per_1k": 9.77, "inferred": True},
@@ -111,19 +121,22 @@ TESTED_FILES = {"Ternary-Bonsai-2.5-27B": "PTQ1_0 (or PTQ1_0-mtp)", "Ternary-Bon
                 "gemma-4-26B-A4B-it": "UD-IQ4_XS (unsloth)", "Qwen3.8-27B": "UD-IQ1_S or UD-IQ1_M (unsloth; being tested)"}
 # files being tested for 8 GB that have no numbers yet: you choose their context, llm-tune --fit measures them
 BEING_TESTED = {"Qwen3.8-27B-UD-IQ1_S.gguf", "Qwen3.8-27B-UD-IQ1_M.gguf"}
-# Each model's own recommended sampling (thinking mode; Ornith: its "precise coding" set), from the model cards, as
-# llama-server flags. The tests use exactly these. A model not listed gets llama.cpp's defaults plus whatever its GGUF
-# file sets. Gemma 4 (Google's card) and Qwen 3.6 (its generation_config) leave min-p to llama.cpp's default, 0.05, as
-# in the tests.
+# Each model's own recommended sampling (thinking mode; Ornith: its "precise coding" set), from the model cards and the
+# GGUF files' general.sampling keys, as llama-server flags: always all five (temperature, top-p, top-k, min-p, presence
+# penalty) and never greedy (Kyle 11-27). No maker states a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to
+# 0 (the earlier tests of the first two ran with llama.cpp's own default, 0.05). A file not listed gets its GGUF's
+# general.sampling values (sampling_args).
 SAMPLING = {
     "Ternary-Bonsai-2.5-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",
     "Ternary-Bonsai-2-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.05 --presence-penalty 0",
     "Ternary-Bonsai-2-9B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 1.0 --repeat-penalty 1.0 --repeat-last-n 64",
     "Ornith-1.5": "--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",
-    "Qwen_Qwen3.6-35B-A3B": "--temp 1.0 --top-p 0.95 --top-k 20",
-    "gemma-4-26B-A4B-it": "--temp 1.0 --top-p 0.95 --top-k 64",
-    "Qwen3.8-27B": "--temp 1.0 --top-p 0.95 --top-k 20",          # its generation_config (also in unsloth's GGUF)
+    "Qwen_Qwen3.6-35B-A3B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",   # its generation_config
+    "gemma-4-26B-A4B-it": "--temp 1.0 --top-p 0.95 --top-k 64 --min-p 0 --presence-penalty 0",     # Google's card
+    "Qwen3.8-27B": "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0",            # its generation_config (also in unsloth's GGUF)
 }
+# llama.cpp's own sampling defaults, passed explicitly for a file that says nothing about its makers' sampling
+ENGINE_SAMPLING = {"temp": 0.8, "top_p": 0.95, "top_k": 40, "min_p": 0.05}
 # MTP draft length: PrismML's preset for Bonsai 2.5 27B; 1 for the 35B-A3B models (fastest with their experts in RAM:
 # Qwen wrote 39 t/s at 1 vs 32 at 2, Ornith 40 vs 29); 2 for the rest
 DRAFT_N = {"Ternary-Bonsai-2.5-27B": 3, "Qwen_Qwen3.6-35B-A3B": 1, "Ornith-1.5-35B-A3B": 1}
@@ -237,11 +250,17 @@ DOWNLOADS = [
 # 8,470 MiB with MTP off, K/V 4,4 takes 18.06 KiB per token, and the MTP head (draft 2) 390 MiB more; so it fits 8 GB at
 # about 57,344 tokens with MTP off (the lab's figure, chunk 2048; ~70k with chunk 512) and 34,816 with MTP on (57,344
 # minus the head's 390 MiB). MTP is on by default (writing 21.9 vs 16.8 t/s). 2.00 bpw is not offered: it fits 8 GB only
-# at about 6k tokens.
+# at about 6k tokens. The 8-bit cache (8,8: the default where it holds the context, as q8_0 for llama.cpp) takes 8.5 / 4.5
+# as much per token: ctx8 is the share of those contexts it leaves (estimated; the lab measured 4,4 only). Sampling: the
+# model's generation_config values, written into TabbyAPI's model sampling section with min-p 0 and presence penalty 0.
 EXL3_HOME = os.environ.get("EXL3_HOME") or os.path.join(HOME, "exl3")
+EXL3_CACHE_HI = "8,8"       # the 8-bit cache, the default where it holds the context (never TabbyAPI's own default, FP16)
+# a model the kit has no entry for: its generation_config.json's values, else llama.cpp's defaults; always min-p and presence
 EXL3_RECOMMENDED = {
     "model-00001-of-00002.safetensors:8587658013": {"label": "Qwen3.8-27B EXL3 1.75 bpw", "ctx": {"mtp_off": 57344, "mtp_on": 34816},
-                                                    "mtp_default": True, "draft_n": 2, "cache_mode": "4,4"},
+                                                    "ctx8": {"mtp_off": 30208, "mtp_on": 18432},
+                                                    "mtp_default": True, "draft_n": 2, "cache_mode": "4,4",
+                                                    "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
 # (the system prompt is prompts/v1-2.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
 
@@ -696,13 +715,33 @@ def health(port):
         return False
 
 
+def sampling_args(model):
+    """The sampling flags for this model, always explicit: the kit's entry (SAMPLING), else the GGUF's general.sampling
+    values (min-p 0 when the file names a temperature but no min-p, presence penalty 0), else llama.cpp's own defaults
+    written out (sampling_known() says which)."""
+    v = next((v for k, v in SAMPLING.items() if model["name"].startswith(k)), None)
+    if v: return v.split()
+    meta = gguf_meta(model["path"], want=("sampling.temp", "sampling.top_p", "sampling.top_k", "sampling.min_p")) if model.get("path") else {}
+    src = meta if "temp" in meta else ENGINE_SAMPLING
+    f = lambda x: f"{round(float(x), 4):g}"
+    return ["--temp", f(src.get("temp", ENGINE_SAMPLING["temp"])), "--top-p", f(src.get("top_p", 1.0 if src is meta else ENGINE_SAMPLING["top_p"])),
+            "--top-k", str(int(src.get("top_k", 0 if src is meta else ENGINE_SAMPLING["top_k"]))),
+            "--min-p", f(src.get("min_p", 0 if src is meta else ENGINE_SAMPLING["min_p"])), "--presence-penalty", "0"]
+
+
+def sampling_known(model):
+    """'kit' (SAMPLING has it), 'file' (its GGUF names a temperature) or None (llama.cpp's defaults, written out)."""
+    if any(model["name"].startswith(k) for k in SAMPLING): return "kit"
+    return "file" if model.get("path") and "temp" in gguf_meta(model["path"], want=("sampling.temp",)) else None
+
+
 def server_argv(server, model, ctx, mtp, draft_n, proj, proj_gpu, port, cpu_layers=None, kv=None):
     """llama-server's command line for these settings. cpu_layers None: the layout for this file, MTP setting and K/V
     cache type (a mixture-of-experts model keeps the experts of some layers in system RAM). kv None: the tested q4_0."""
     kv = kv or KV
     argv = [server, "-m", model["path"], "-c", str(ctx), "-ngl", "999", "-fa", "on", "-np", "1", "--jinja", "-fit", "off",
             "--cache-type-k", kv, "--cache-type-v", kv, "--host", "127.0.0.1", "--port", str(port)]
-    argv += next((v.split() for k, v in SAMPLING.items() if model["name"].startswith(k)), [])
+    argv += sampling_args(model)
     if mtp:
         argv += ["--spec-type", "draft-mtp", "--spec-draft-n-max", str(draft_n), "--spec-draft-p-min", "0", "-ctkd", kv, "-ctvd", kv]
         head = separate_mtp_head(model)
@@ -794,6 +833,7 @@ def explain_failure(log, mtp, proj, proj_gpu, model=None, kv=None, cache=None):
     if mtp: print("   b) turn MTP off (it needs its own memory on the GPU" + ("; with it off, fewer experts stay in RAM too)" if moe else ")"))
     if proj and proj_gpu: print("   c) process images on the CPU instead of the GPU")
     if moe and kv and kv != KV: print(f"   d) use the {KV} K/V cache (faster, lower quality: fewer experts stay in RAM)")
+    elif kv and kv != KV: print(f"   d) the {KV} K/V cache (more context, lower quality): the next try suggests it")
     print("   - and check nothing else is using the GPU:")
     for line in gpu_busy_advice("     "): print(line)
     if moe and layout_estimated(model["name"], mtp, kv):
@@ -817,10 +857,25 @@ def exl3_installed():
             and os.path.isfile(os.path.join(exl3_tabby(), "main.py")))
 
 
+def exl3_sampling(model):
+    """The EXL3 model's sampling, always explicit: the kit's entry, else its generation_config.json (min-p 0 and presence
+    penalty 0 added), else llama.cpp's defaults written out."""
+    rec = EXL3_RECOMMENDED.get((model.get("exl3") or {}).get("sig", "")) or {}
+    if rec.get("sampling"): return dict(rec["sampling"])
+    try:
+        with open(os.path.join(model["path"], "generation_config.json")) as f: g = json.load(f)
+    except (OSError, ValueError): g = {}
+    if "temperature" in g:
+        return {"temperature": g["temperature"], "top_p": g.get("top_p", 1.0), "top_k": g.get("top_k", 0), "min_p": g.get("min_p", 0.0), "presence_penalty": 0.0}
+    e = ENGINE_SAMPLING
+    return {"temperature": e["temp"], "top_p": e["top_p"], "top_k": e["top_k"], "min_p": e["min_p"], "presence_penalty": 0.0}
+
+
 def exl3_config(model, ctx, mtp, draft_n, cache_mode, port):
     """TabbyAPI's settings for one model: the lab's launch settings (loopback only, so no API key; one request at a time;
-    the model's own generation_config.json sampling -- temperature 1.0, top-p 0.95, top-k 20 for Qwen3.8 -- for requests
-    that set none, as opencode's; its chat template's reasoning and tool-call format)."""
+    explicit sampling for requests that set none, as opencode's: the model's own values in its sampling section, which
+    wins over generation_config.json and the global preset -- temperature 1.0, top-p 0.95, top-k 20, min-p 0, presence
+    penalty 0 for Qwen3.8; its chat template's reasoning and tool-call format)."""
     d = model["path"].rstrip("/")
     return {
         "network": {"host": "127.0.0.1", "port": port, "disable_auth": True, "allowed_origins": [], "web_ui": False,
@@ -833,7 +888,8 @@ def exl3_config(model, ctx, mtp, draft_n, cache_mode, port):
                   "cache_mode": cache_mode, "max_batch_size": 1, "chunk_size": 2048, "output_chunking": True,
                   "tensor_parallel": False, "gpu_split_auto": True, "vision": False, "use_generation_config": True,
                   "warmup": True, "reasoning": True, "reasoning_start_token": "auto", "reasoning_end_token": "auto",
-                  "start_in_reasoning": "auto", "tool_format": "auto"},
+                  "start_in_reasoning": "auto", "tool_format": "auto",
+                  "sampling": {k: {"override": v, "force": False} for k, v in exl3_sampling(model).items()}},
         "draft_model": ({"draft_mode": "mtp", "draft_cache_mode": cache_mode, "draft_num_tokens": draft_n} if mtp
                         else {"draft_mode": "disabled"}),
         "sampling": {"override_preset": "safe_defaults"},
@@ -885,6 +941,8 @@ def choose_exl3(st, model):
     if suggested: print(f"   Worked out from the lab's measurements for an 8 GB card: {suggested:,} (not run on her card yet: if it does not fit, try less)")
     else: print("   No number for this model: enter one (if it does not fit, the server will say so)")
     if last: print(f"   You used {last:,} last time.")
+    lim8 = (rec.get("ctx8") or {}).get("mtp_on" if mtp else "mtp_off")
+    if lim8: print(f"   K/V cache: {EXL3_CACHE_HI} bits (the higher quality) holds up to about {lim8:,} tokens (estimated); for more, {rec.get('cache_mode', '4,4')}.")
     while True:
         v = ask("Context", default=str(last or suggested or ""))
         ctx = parse_ctx(v) if v else None
@@ -893,8 +951,11 @@ def choose_exl3(st, model):
             ctx = ctx // 256 * 256                     # exllamav3: a multiple of 256
             break
         print("   Enter a number of tokens, e.g. 40960 or 40k.")
+    # never FP16: 8,8 where it holds the context (or for a model with no numbers), the entry's 4,4 above that
+    cache_mode = EXL3_CACHE_HI if (not rec or (lim8 and ctx <= lim8)) else rec.get("cache_mode", "4,4")
+    print(f"   K/V cache: {cache_mode} bits")
     return {"mtp": mtp, "proj": None, "proj_gpu": False, "ctx": ctx, "key": key, "draft_n": rec.get("draft_n", 2),
-            "cache_mode": rec.get("cache_mode", "4,4"), "engine": "exl3"}
+            "cache_mode": cache_mode, "engine": "exl3"}
 
 
 def explain_exl3_failure(log, c):
@@ -1700,6 +1761,30 @@ def results_table(tuned=None):
     return [line(rows[0]), "   " + "  ".join("-" * w for w in wid)] + [line(r) for r in rows[1:]]
 
 
+def q8_limit(name, mtp, ctx4, rec8=None):
+    """For a dense model: (tokens the q8_0 K/V cache holds on this card, 'measured' | 'estimated'), or (None, None) with
+    nothing to go on. ctx4: the context the kit gives it (q4_0, tested or measured). rec8: llm-tune's q8_0 record. The
+    estimate: the full context when the entry's measured GPU memory plus the bigger cache stays under VRAM_FIT_MIB;
+    else the share of the context the bigger cache leaves (as if all of the per-token memory were cache: on the low side)."""
+    if rec8 and rec8.get("suggested"): return rec8["suggested"], "measured"
+    if not ctx4: return None, None
+    rec = RECOMMENDED.get(name) or {}
+    ratio = KV_BITS[KV_DEFAULT] / KV_BITS[KV]
+    used, per1k = (rec.get("used_mib") or {}).get("mtp_on" if mtp else "mtp_off"), rec.get("mib_per_1k")
+    if used and per1k and used + per1k * ctx4 / 1000 * (ratio - 1) <= VRAM_FIT_MIB and not (rec8 and rec8.get("checked")):
+        return ctx4, "estimated"
+    est = int(ctx4 / ratio) // 1024 * 1024
+    if rec8 and rec8.get("checked"): est = min(est, rec8["checked"] - 1024)       # it did not hold the context it was checked at
+    return max(0, est), "estimated"
+
+
+def kv_for_context(name, mtp, ctx, ctx4=None, rec8=None):
+    """The K/V cache type for a dense model at this context: q8_0 where it holds, q4_0 above that (and q8_0 when nothing
+    is known about the model)."""
+    lim, _ = q8_limit(name, mtp, ctx4, rec8)
+    return KV_DEFAULT if (lim is None and not ctx4) or (lim and ctx <= lim) else KV
+
+
 def choose_kv(model, mtp, budget, proj=None, proj_gpu=False):
     """The K/V cache type for a mixture-of-experts model: the highest quality whose layout fits the RAM budget is the
     default; a smaller one stays selectable, marked as faster and lower quality."""
@@ -1807,10 +1892,12 @@ def choose(st, model, ask_ctx=True):
         if r["short"]:
             print(f"   {R}That leaves too little for opencode and the desktop{N} (keep about {gib(RAM_HEADROOM_MIB)} more free): close other "
                   f"programs first, a web browser often holds 1-3 GB. Running short makes it very slow, or the server stops.")
-    key = setting_key(model["name"], mtp, proj_gpu, proj, kv)
+    key = setting_key(model["name"], mtp, proj_gpu, proj, kv)         # dense: the q4_0 key (the tested numbers); the type follows the context
     draft_n = next((n for k, n in DRAFT_N.items() if model["name"].startswith(k)), 2)
-    if not ask_ctx:
+    if not ask_ctx:                                                   # llm-tune: a dense model is checked with q8_0 first
+        if not moe: kv = KV_DEFAULT; key = setting_key(model["name"], mtp, proj_gpu, proj, kv)
         return {"mtp": mtp, "proj": proj, "proj_gpu": proj_gpu, "ctx": None, "key": key, "draft_n": draft_n, "kv": kv, "cache_mib": cache}
+    ctx_key = key
     mine = tuned_for(f"{model['name']}|{key}")
     suggested = rec.get("mtp_on" if mtp else "mtp_off")
     if suggested and proj and proj_gpu and rec.get("mib_per_1k"):
@@ -1832,6 +1919,20 @@ def choose(st, model, ask_ctx=True):
               f"   {D}To measure it on this laptop: llm-tune --fit --one{N}")
     elif suggested: print(f"   Tested to fit on an 8 GB RTX 3070 Laptop with these settings: {suggested:,}")
     else: print("   No tested number for this model: enter one (if it does not fit, the server will say so), or measure it: llm-tune")
+    lim8 = rec8 = ctx4 = None
+    if not moe:                     # the K/V cache follows the context: q8_0 where it holds, q4_0 above (never f16)
+        ctx4 = suggested
+        rec8 = tuned_for(f"{model['name']}|{setting_key(model['name'], mtp, proj_gpu, proj, KV_DEFAULT)}")
+        lim8, src8 = q8_limit(model["name"], mtp, ctx4, rec8)
+        if st.get("_kv_failed", {}).get(model["name"]):
+            lim8 = 0
+            print(f"   {D}It did not start with the {KV_DEFAULT} K/V cache just now: {KV} this time.{N}")
+        elif lim8 and ctx4 and lim8 >= ctx4:
+            suggested = max(ctx4, lim8)
+            print(f"   K/V cache: {KV_DEFAULT}, the higher quality: it holds this context ({src8}).")
+        elif lim8:
+            print(f"   K/V cache: {KV_DEFAULT} (the higher quality) holds up to about {lim8:,} tokens here ({src8}"
+                  + ("" if src8 == "measured" else ": llm-tune measures it") + f"); for more context than that, {KV}.")
     if last: print(f"   You used {last:,} last time.")
     if native: print(f"   {D}The model's own maximum: {native:,}{N}")
     while True:
@@ -1841,7 +1942,12 @@ def choose(st, model, ask_ctx=True):
             if native and ctx > native: print(f"   (more than the model's maximum {native:,}; using {native:,})"); ctx = native
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
-    return {"mtp": mtp, "proj": proj, "proj_gpu": proj_gpu, "ctx": ctx, "key": key, "draft_n": draft_n, "kv": kv, "cache_mib": cache}
+    if not moe:
+        kv = KV if st.get("_kv_failed", {}).get(model["name"]) else kv_for_context(model["name"], mtp, ctx, ctx4, rec8)
+        key = setting_key(model["name"], mtp, proj_gpu, proj, kv)
+        print(f"   K/V cache: {kv}" + (f" ({KV_DEFAULT} holds only about {lim8:,} tokens here)" if kv == KV and lim8 else ""))
+    return {"mtp": mtp, "proj": proj, "proj_gpu": proj_gpu, "ctx": ctx, "key": key, "draft_n": draft_n, "kv": kv, "cache_mib": cache,
+            "ctx_key": ctx_key, "moe": moe}
 
 
 RUNNING = [None]          # the server this run started: stopped if the terminal closes or the script is killed
@@ -1935,19 +2041,20 @@ def main():
         else: p, argv = start_server(server, model, c["ctx"], c["mtp"], c["draft_n"], c["proj"], c["proj_gpu"], port, log,
                                      kv=c.get("kv"), cache_mib=c.get("cache_mib"))
         RUNNING[0] = p
-        st.setdefault("_tried", {})[f"{model['name']}|{c['key']}"] = c["ctx"]      # proposed again on a retry in this run
+        st.setdefault("_tried", {})[f"{model['name']}|{c.get('ctx_key', c['key'])}"] = c["ctx"]      # proposed again on a retry in this run
         ok = wait_ready(p, port, timeout=1800 if exl else 600) and warm_up(port, c.get("engine")) and p.poll() is None
         if not ok:
             stop_server(p)
             if c["mtp"]: st.setdefault("_mtp_failed", {})[model["name"]] = True
+            if not exl and not c.get("moe") and c.get("kv") == KV_DEFAULT: st.setdefault("_kv_failed", {})[model["name"]] = True
             if exl: explain_exl3_failure(log, c)
             else: explain_failure(log, c["mtp"], c["proj"], c["proj_gpu"], model, c.get("kv"), c.get("cache_mib"))
             if yes("\nTry again with different settings?", default=True): continue
             sys.exit(1)
         print("   ready.")
-        st.pop("_tried", None); st.pop("_mtp_failed", None)      # it worked: remember these settings for this model
+        st.pop("_tried", None); st.pop("_mtp_failed", None); st.pop("_kv_failed", None)      # it worked: remember these settings
         mem = st.setdefault("models", {}).setdefault(model["name"], {})
-        mem["mtp"] = c["mtp"]; mem["images_gpu"] = c["proj_gpu"]; mem.setdefault("ctx", {})[c["key"]] = c["ctx"]
+        mem["mtp"] = c["mtp"]; mem["images_gpu"] = c["proj_gpu"]; mem.setdefault("ctx", {})[c.get("ctx_key", c["key"])] = c["ctx"]
         save_state(st)
         prov = update_opencode_config(mid, f"{model['name']} ({c['ctx'] // 1000}k)", c["ctx"], port)
         env = opencode_env(session_config(prov, sid, mode))

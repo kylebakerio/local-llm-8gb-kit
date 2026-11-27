@@ -15,6 +15,10 @@ A mixture-of-experts model is measured within the RAM budget (the same answer ll
 with llm-launch --ram), with the K/V cache llm-launch suggests: the highest quality whose layout fits that budget. When
 its layout is estimated (not measured by the lab), the fit test first finds how many layers' experts must stay in RAM
 for the suggested context to load (as few as it can: fewer is faster), within the budget, and keeps that layout.
+K/V cache (never f16; Kyle 11-27): q8_0 where it holds the context the kit gives the model, q4_0 only where it does not.
+For a dense model with a known context (tested, or measured here with q4_0) the q8_0 test is one check at that context;
+when it does not hold, q4_0 is measured as before. A dense model with no known context is measured with q4_0 first, then
+q8_0 is checked at the context q4_0 found.
 
 For each model and setting:
   1. FIT: first checks system RAM: a model that keeps part of itself in RAM (mixture of experts) needs that RAM free,
@@ -320,7 +324,8 @@ def ask_at_depth(depth, n_predict, offset=0):
 def fit(server, model, s, idx, native, logdir, info=None):
     """(largest context that held, suggested context, notes). info (a dict) gets the system RAM record: need_mib and
     avail_mib before the search (short_mib when it was not enough: then nothing is started), and while the context was
-    full, min_avail_mib, swap_growth_mib and tight."""
+    full, min_avail_mib, swap_growth_mib and tight. s["check_at"]: no search, only whether that context loads and holds
+    (with HEADROOM_MIB of the GPU left at the fullest)."""
     info = {} if info is None else info
     r = L.ram_check(model, s["mtp"], s.get("proj"), s.get("proj_gpu"), kv=s.get("kv"), cache=s.get("cache_mib"))
     info.update(need_mib=r["need"], avail_mib=r["avail"])
@@ -362,6 +367,14 @@ def fit(server, model, s, idx, native, logdir, info=None):
             return False, low
         finally:
             stop()
+    if s.get("check_at"):
+        c = s["check_at"]
+        print(f"   checking {c:,} tokens (the context this model gets) with a full prompt and requests at a few depths ...", flush=True)
+        ok, u = loads(c)
+        ok, low = holds(c) if ok else (False, None)
+        if not ok or (low is not None and low < HEADROOM_MIB):
+            return None, None, f"the {s.get('kv') or L.KV} K/V cache does not hold {c:,} tokens here" + (f" ({low} MiB of the GPU left)" if ok else "")
+        return c, c, f"{low} MiB of the GPU stayed free at the fullest" if low is not None else ""
     lo, hi = 4096, native
     pts = {}
     ok, u = loads(lo)
@@ -572,7 +585,7 @@ def _tune_one(server, model, s, setting_key, idx, gname, native, logdir, t0, hl,
         info = {}
         held, sug, note = fit(server, model, s, idx, native, logdir, info)
         rec = {"max_ctx": held or 0, "suggested": sug or 0, "speed": None, "gpu": gname, "measured": time.strftime("%Y-%m-%d %H:%M"),
-               "ram": info}
+               "ram": info, **({"checked": s["check_at"]} if s.get("check_at") else {})}
         if old and old.get("speed") and held and old.get("suggested") == sug:      # same context: its speed still holds
             rec.update(speed=old["speed"], **({"heat": old["heat"]} if old.get("heat") else {}))
         if not held:
@@ -627,9 +640,22 @@ def settings_for(model, budget=None):
     out = []
     for mtp in ([False, True] if meta.get("nextn_predict_layers") or L.separate_mtp_head(model) else [False]):
         s = {"mtp": mtp, "draft_n": draft_n, "proj": proj, "proj_gpu": False}
-        if moe: s.update(kv=kv, budget=budget, cache_mib=L.moe_plan(model, mtp, kv, budget, proj)["cache"])
-        out.append((s, L.setting_key(model["name"], mtp, False, proj, kv)))
+        if moe:
+            s.update(kv=kv, budget=budget, cache_mib=L.moe_plan(model, mtp, kv, budget, proj)["cache"])
+            out.append((s, L.setting_key(model["name"], mtp, False, proj, kv)))
+            continue
+        target = dense_target(model, mtp, proj)
+        if target: out.append((dict(s, kv=L.KV_DEFAULT, check_at=target), L.setting_key(model["name"], mtp, False, proj, L.KV_DEFAULT)))
+        else: out.append((s, L.setting_key(model["name"], mtp, False, proj)))      # q4_0 first; q8_0 is checked at what it finds
     return out
+
+
+def dense_target(model, mtp, proj=None, proj_gpu=False):
+    """The context the kit gives a dense model with this setting: measured here with q4_0, else the tested number (None
+    when there is neither)."""
+    r = load_tuned().get(f"{model['name']}|{L.setting_key(model['name'], mtp, proj_gpu, proj)}")
+    if r and r.get("suggested"): return r["suggested"]
+    return (L.RECOMMENDED.get(model["name"]) or {}).get("mtp_on" if mtp else "mtp_off")
 
 
 def run_todo(server, todo, idx, gname, what, redo):
@@ -647,6 +673,21 @@ def run_todo(server, todo, idx, gname, what, redo):
             stop(); print(f"{R}   {m['name']} ({L.setting_label(k)}) stopped with an error: {e}{N}"); continue
         done.add((m["name"], k))
         if ((rec or {}).get("heat") or {}).get("severity") in ("moderate", "heavy"): hot.append(rec["heat"])
+        moe = bool((L.RECOMMENDED.get(m["name"]) or {}).get("cpu_layers"))
+        if rec is not None and not moe:
+            k4 = L.setting_key(m["name"], s["mtp"], s.get("proj_gpu"), s.get("proj"))
+            k8 = L.setting_key(m["name"], s["mtp"], s.get("proj_gpu"), s.get("proj"), L.KV_DEFAULT)
+            queued = lambda key: (m["name"], key) in done or any(x[0]["name"] == m["name"] and x[2] == key for x in queue[i:])
+            s4 = {x: v for x, v in s.items() if x not in ("kv", "check_at")}
+            if s.get("kv") == L.KV_DEFAULT and not rec.get("suggested") and not queued(k4):
+                if any(needs(load_tuned().get(f"{m['name']}|{k4}"), what)):
+                    print(f"   {B}{L.KV_DEFAULT} does not hold that context here, so {L.KV} is measured next{N} (the launcher then uses {L.KV} there)")
+                    queue.insert(i, (m, s4, k4))
+                else:
+                    print(f"   {L.KV_DEFAULT} does not hold that context here; {L.KV} was measured before: the launcher uses it there")
+            elif not s.get("kv") and rec.get("suggested") and not queued(k8) and needs(load_tuned().get(f"{m['name']}|{k8}"), "fit")[0]:
+                print(f"   {B}next: does {L.KV_DEFAULT}, the higher-quality K/V cache, hold {rec['suggested']:,} tokens too?{N}")
+                queue.insert(i, (m, dict(s4, kv=L.KV_DEFAULT, check_at=rec["suggested"]), k8))
         if s.get("mtp") and rec is not None and not rec.get("max_ctx"):
             k_off = L.setting_key(m["name"], False, s.get("proj_gpu"), s.get("proj"), s.get("kv"))
             off = load_tuned().get(f"{m['name']}|{k_off}")
@@ -744,8 +785,14 @@ def main():
         if model.get("engine") == "exl3":
             print(f"{R}llm-tune measures llama.cpp models only{N}; an EXL3 model's context is set in the launcher."); return 1
         c = L.choose(st, model, ask_ctx=False)          # the MTP / images questions (and the RAM budget and K/V cache)
-        todo = [(model, {"mtp": c["mtp"], "draft_n": c["draft_n"], "proj": c["proj"], "proj_gpu": c["proj_gpu"], "kv": c.get("kv"),
-                         "cache_mib": c.get("cache_mib"), "budget": L.ram_budget(st)}, c["key"])]
+        s1 = {"mtp": c["mtp"], "draft_n": c["draft_n"], "proj": c["proj"], "proj_gpu": c["proj_gpu"], "kv": c.get("kv"),
+              "cache_mib": c.get("cache_mib"), "budget": L.ram_budget(st)}
+        key1 = c["key"]
+        if not (L.RECOMMENDED.get(model["name"]) or {}).get("cpu_layers"):       # dense: q8_0 checked at its context, or q4_0 first
+            target = dense_target(model, c["mtp"], c["proj"], c["proj_gpu"])
+            if target: s1["check_at"] = target
+            else: s1.pop("kv", None); key1 = L.setting_key(model["name"], c["mtp"], c["proj_gpu"], c["proj"])
+        todo = [(model, s1, key1)]
         redo = True                                     # one model picked by hand: measure it (again)
     t0 = time.time()
     hot = run_todo(server, todo, idx, gname, what, redo)

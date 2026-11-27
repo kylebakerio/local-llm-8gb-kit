@@ -44,6 +44,13 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 - **No cap on the length of one answer.** opencode normally cuts an answer off at 32,000 tokens. The launcher lifts that, as in our tests, so an answer ends only when the model stops or the context is full.
 - **You choose how much RAM a model may use.** The first time you pick a model that runs partly from system RAM, the launcher asks how much of the RAM it may use. More RAM makes it faster, but leaves less for your other programs. It suggests a number that leaves 3.5 GB for the desktop, opencode and a browser: about 11.8 GB on a 16 GB laptop. It remembers your answer; `llm-launch --ram` asks again. See *Models that run partly from system RAM*.
 - **The highest quality that fits is the default.** For those models the launcher now suggests the higher-quality K/V cache, q8_0, when it fits your RAM budget. The smaller one, q4_0, stays available, marked *faster, lower quality, not recommended*. For a model offered in several sizes, the download menu recommends the biggest that fits your RAM budget and marks smaller ones the same way. Turning MTP off is never marked: it only costs speed.
+- **The K/V cache is q8_0 wherever it holds the model's context.** The K/V cache is where the model keeps the conversation. q8_0 is the higher quality; q4_0 holds about twice the context in the same memory. The launcher now uses q8_0 for every model wherever it holds the context the kit gives that model, and q4_0 only where it does not. It never uses the full-size f16 cache.
+  - Bonsai 2.5 27B (88,064 tokens) and Ornith 1.5 9B stay on q4_0: q8_0 holds only about half their context on 8 GB. If you type a smaller context, they get q8_0 where it holds.
+  - The Qwen3.8-27B files have no measured context yet, so they start with q8_0 at the context you type. Once `llm-tune` has measured them, the same rule applies.
+  - Bonsai 2 9B is expected to hold its full 262,144 tokens with q8_0, and gets it.
+  - The models that run partly from system RAM get q8_0 when it fits your RAM budget (see below).
+  - `llm-tune` checks q8_0 at each model's context: one check per setting. Where q8_0 holds, the launcher uses it from then on.
+- **Sampling is written out in full for every model.** Temperature, top-p, top-k, min-p and the presence penalty are always set, at the makers' values. Qwen 3.6, Gemma 4 and Qwen3.8-27B now get min-p 0; before, they ran with llama.cpp's own default, 0.05. A model file the kit does not know gets the values written in the file, or llama.cpp's defaults, set explicitly. See the table under *Coding tests*.
 - **Three ways for the agent to work; autonomous stays the default.** At each start the launcher asks *How should the agent work?* (a) as autonomously as possible, the tested mode; (p) plan first: it asks its questions up front, then works on its own; (i) interactive: it asks its questions up front and as they come up. Plan first and interactive are untested. Inside opencode, `/autonomous`, `/plan-first` and `/interactive` switch the current session. See *How the agent works*.
 
 ## One-time setup
@@ -150,6 +157,7 @@ It asks, in order:
    - It suggests the tested maximum for the model and settings.
    - For a model it has no number for, you type one.
    - It remembers the context that worked for each model.
+   - It then picks the K/V cache: q8_0 where it holds that context, q4_0 above that. It says how far q8_0 goes, and whether that number was measured or estimated.
 
 For a model that runs partly from system RAM, it also says how much RAM the model needs and how much is free. If the need is more than you allowed, or more than is free, it warns you before starting.
 
@@ -232,7 +240,8 @@ EXL3 is a different way of packing a model into fewer bits, run by a different e
 - **The launcher** finds EXL3 model folders like the other models, and marks them *EXL3, experimental*. `llm-tune` cannot measure EXL3 models yet, so this launch is the test of what fits.
   - It asks about MTP (a draft of 2 tokens) and the context, starts TabbyAPI, and opens opencode on it, with the same plugins as the other models.
   - MTP is on by default, at the context that leaves room for its head. If the engine does not start with MTP on, the launcher suggests MTP off and the larger context for the next try.
-  - The K/V cache is 4-bit, and sampling follows the model's own settings: temperature 1.0, top-p 0.95, top-k 20.
+  - The K/V cache is 8-bit where it holds the context: estimated up to about 30,000 tokens with MTP off and 18,000 with it on, since only the 4-bit cache has been measured. Above that it is 4-bit.
+  - Sampling is set in TabbyAPI's model settings: temperature 1.0, top-p 0.95, top-k 20, min-p 0, presence penalty 0.
   - If the context does not fit, the launcher shows TabbyAPI's error. Try a smaller one.
 - **Not covered yet:** `llm-tune` measures llama.cpp models only, LL-Dash has no profiles for EXL3, and `llm-launch --attach` does not work with it.
 
@@ -312,7 +321,7 @@ The installer:
 - downloads the dashboard from this repo's release and checks it;
 - installs it in `~/llm-lab`;
 - sets it to listen on `127.0.0.1:3000` only, so nothing else on the network can reach it;
-- writes one launch profile for each tested model it finds, with the same settings as the launcher;
+- writes one launch profile for each tested model it finds, with the same settings as the launcher (the K/V cache it would use at that context, and the sampling in full);
 - adds these commands to `~/.local/bin`:
 
 | Command | What it does |
@@ -321,7 +330,7 @@ The installer:
 | `lldash-cli start bonsai2.5-27b-88k` | Start a profile by its name, or the start of it if that is unique, and wait until it is ready |
 | `lldash-cli stop` | Stop it |
 | `lldash-cli profile list` | List the launch profiles: `<model>[-mtp]-<context>k`, for example `bonsai2.5-27b-88k`, `bonsai2.5-27b-mtp-41k`, `ornith1.5-9b-249k` |
-| `llm-launch --attach` | Open opencode on the model the dashboard is serving, with the same opencode setup as the launcher |
+| `llm-launch --attach` | Open opencode on the model the dashboard is serving, with the same opencode setup as the launcher. The K/V cache and sampling are whatever the profile set. |
 
 After downloading another tested model, run `python3 ~/local-llm-8gb-kit/make-profiles.py` to add its profile.
 
@@ -400,15 +409,18 @@ The test conditions:
 - **Plugins:** the tests used an earlier version of the compaction plugin in place of the task driver, and ran the 27B models at 90,112 tokens of context; the launcher suggests 88,064. A later test of the launcher's own setup was stopped partway, in favour of a new system prompt. On the 8 bugs it finished, every setup fixed 7 or 8, so the plugins made no clear difference there.
 - **The new system prompt (v1):** on two tests that each hold several bugs, Bonsai 2.5 27B fixed 7 of 9 and 4 of 6 with it, against 4 of 9 and 2 of 6 with opencode's own prompt: 11 of 15 against 6 of 15. On single bugs the two were about level so far. This kit now uses v1.2 (see *What changed*). The new models are being tested with v1 and the checklist-and-request parts of the compaction plugin.
 
-Every model runs with its makers' recommended sampling settings, which the launcher sets itself:
+Every model runs with its makers' recommended sampling settings, which the launcher sets itself, all five of them each time:
 
 | Model | temperature | top-p | top-k | min-p | presence penalty |
 |---|---|---|---|---|---|
 | Bonsai 2.5 27B | 1.0 | 0.95 | 20 | 0 | 0 |
 | Bonsai 2 9B | 1.0 | 0.95 | 20 | 0 | 1.0 |
 | Ornith 1.5 9B and 35B-A3B (its "precise coding" setting) | 0.6 | 0.95 | 20 | 0 | 0 |
-| Qwen 3.6 35B-A3B (its generation settings) | 1.0 | 0.95 | 20 | 0.05 (llama.cpp's default) | 0 |
-| Gemma 4 26B-A4B (Google's card) | 1.0 | 0.95 | 64 | 0.05 (llama.cpp's default) | 0 |
+| Qwen 3.6 35B-A3B (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
+| Gemma 4 26B-A4B (Google's card) | 1.0 | 0.95 | 64 | 0 | 0 |
+| Qwen3.8-27B, and its EXL3 version (its generation settings) | 1.0 | 0.95 | 20 | 0 | 0 |
+
+No maker gives a min-p for Qwen 3.6, Gemma 4 or Qwen3.8-27B, so it is set to 0. The earlier tests of Qwen 3.6 and Gemma 4 ran with llama.cpp's own default, 0.05.
 
 The Uncensored Bonsai 2.5 edit runs with Bonsai 2.5's settings.
 

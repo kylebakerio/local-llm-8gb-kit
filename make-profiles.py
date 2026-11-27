@@ -7,9 +7,10 @@ after downloading another model).
   - <lab>/dashboard/dashboard.config.json, when there is none: the PrismML llama-server at ~/llama-prism, ~/models,
     the dashboard on 127.0.0.1:3000 only (its API can start programs; nothing else on the network should reach it).
   - <lab>/logs/profiles.json: one profile per tested model file found (Hugging Face downloads and ~/models), with MTP
-    on and off where the file has an MTP head, each at the context tested to fit in 8 GB, q4_0 K/V, the model's own
-    recommended sampling, the image projector (when it is next to the model) on the CPU, and for a mixture-of-experts
-    model the tested layout (the experts of its first layers in system RAM). Profiles you made yourself are kept; ones
+    on and off where the file has an MTP head, each at the context tested to fit in 8 GB, the K/V cache llm-launch
+    would use there (q8_0 where it holds that context, q4_0 where it does not; never f16), the model's own recommended
+    sampling written out in full, the image projector (when it is next to the model) on the CPU, and for a
+    mixture-of-experts model its layout for that cache within the RAM budget. Profiles you made yourself are kept; ones
     this script made before are updated.
 The numbers and settings come from llm-launch.py (the same folder), so the launcher and the dashboard agree."""
 import importlib.util, json, os, re, sys, time
@@ -22,8 +23,8 @@ FLAG_FIELDS = {"--temp": "temp", "--top-k": "topK", "--top-p": "topP", "--min-p"
                "--presence-penalty": "presencePenalty", "--repeat-penalty": "repeatPenalty"}
 
 
-def sampling_fields(name):
-    flags = next((v.split() for k, v in L.SAMPLING.items() if name.startswith(k)), [])
+def sampling_fields(model):
+    flags = L.sampling_args(model)
     fields, rest = {}, []
     i = 0
     while i < len(flags):
@@ -54,20 +55,25 @@ def profiles_for(model):
     meta = L.gguf_meta(model["path"])
     has_mtp = bool(meta.get("nextn_predict_layers"))
     proj = L.projector_for(model)
-    fields, rest = sampling_fields(model["name"])
+    fields, rest = sampling_fields(model)
+    moe = bool(rec.get("cpu_layers"))
+    budget = L.menu_budget(L.load_state()) if moe else None
+    tuned = L.load_tuned()
     out = {}
     for mtp in ([True, False] if has_mtp else [False]):
         ctx = rec.get("mtp_on" if mtp else "mtp_off")
         if not ctx: continue
-        n = L.cpu_layers_for(model["name"], mtp)          # experts of layers 0 .. n-1 in system RAM (the tested layout)
+        if moe: kv = L.best_kv(model, mtp, budget, proj)
+        else: kv = L.kv_for_context(model["name"], mtp, ctx, ctx, tuned.get(f"{model['name']}|{L.setting_key(model['name'], mtp, False, proj, L.KV_DEFAULT)}"))
+        n = L.cpu_layers_for(model["name"], mtp, kv)      # the experts of these layers in system RAM (the model's RAM order)
         cfg = {"modelPath": model["path"], "build": "prism", "ctx": ctx, "ngl": 999, "port": 8080, "devices": [],
-               "fa": True, "cacheK": L.KV, "cacheV": L.KV, "jinja": True, "verbosity": 3,
-               "argString": " ".join(["-np", "1", "-fit", "off"] + rest + (["-ot", L.experts_override(n)] if n else [])),
+               "fa": True, "cacheK": kv, "cacheV": kv, "jinja": True, "verbosity": 3,
+               "argString": " ".join(["-np", "1", "-fit", "off"] + rest + (["-ot", L.experts_override(n, model["name"])] if n else [])),
                "note": TAG, **fields}
         if mtp:
             n = next((v for k, v in L.DRAFT_N.items() if model["name"].startswith(k)), 2)
             cfg.update(specType="draft-mtp", specDraftNMax=n, specDraftNMin=0)
-            cfg["argString"] += f" --spec-draft-p-min 0 -ctkd {L.KV} -ctvd {L.KV}"
+            cfg["argString"] += f" --spec-draft-p-min 0 -ctkd {kv} -ctvd {kv}"
         if proj:
             cfg.update(mmprojPath=proj, mmprojOffload=False)      # images on the CPU (turn Images on in the launcher)
         label = f"{nice(model['name'])}{'-mtp' if mtp else ''}-{ctx // 1000}k"

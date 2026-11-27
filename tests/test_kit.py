@@ -2,7 +2,7 @@
 
 They use tiny synthetic GGUF files (a real header, sparse data) and stand-ins for nvidia-smi, /proc/meminfo and
 llama-server, so they run anywhere. The interaction-mode plugin's tests run it under node (skipped when node is missing)."""
-import importlib.util, json, os, shutil, struct, subprocess, sys, tempfile, unittest
+import importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -157,7 +157,7 @@ class TestMoELaunch(unittest.TestCase):
         m = {"path": "/x/Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", "name": "Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf"}
         a = L.server_argv("llama-server", m, 88064, False, 1, None, False, 8080)
         self.assertEqual(a[a.index("-ot") + 1], "blk\\.(" + "|".join(map(str, range(25))) + ")\\.ffn_.*_exps.*=CPU")
-        self.assertEqual(" ".join(a[a.index("--temp"):a.index("-ot")]), "--temp 1.0 --top-p 0.95 --top-k 20")
+        self.assertEqual(" ".join(a[a.index("--temp"):a.index("-ot")]), "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0")
         a = L.server_argv("llama-server", m, 88064, True, 1, None, False, 8080)
         self.assertIn("--spec-draft-n-max 1 --spec-draft-p-min 0 -ctkd q4_0 -ctvd q4_0", " ".join(a))
         self.assertTrue(a[a.index("-ot") + 1].startswith("blk\\.(0|1|") and "|26)" in a[a.index("-ot") + 1])
@@ -788,8 +788,8 @@ class TestRamBudget(unittest.TestCase):
                  mock.patch.object(L, "yes", lambda q, default=True: self.fail(q) if "K/V" in q or "q8_0" in q else default), \
                  mock.patch("builtins.print"):
                 c = L.choose({}, m, ask_ctx=False)
-        self.assertEqual((c["kv"], c["cache_mib"]), (None, None))
-        self.assertIn("--cache-type-k q4_0", " ".join(L.server_argv("llama-server", m, 88064, False, 3, None, False, 8080, kv=c["kv"])))
+        self.assertEqual((c["kv"], c["cache_mib"]), ("q8_0", None))      # llm-tune checks q8_0 first; no RAM budget, the tested cache size
+        self.assertIn("--cache-type-k q8_0", " ".join(L.server_argv("llama-server", m, 88064, False, 3, None, False, 8080, kv=c["kv"])))
 
     def test_the_budget_sizes_the_prompt_cache_and_gates_the_layout(self):
         m = {"name": self.QWEN, "path": None}
@@ -964,6 +964,174 @@ class TestLayoutSearch(unittest.TestCase):
         self.assertEqual([(s["mtp"], s["kv"], k) for s, k in got],
                          [(False, "q8_0", "mtp=off,images=cpu,kv=q8_0,ram_layers=27"), (True, "q8_0", "mtp=on,images=cpu,kv=q8_0,ram_layers=29")])
         self.assertTrue(all(s["budget"] == 12032 and s["cache_mib"] >= L.CACHE_MIN_MIB for s, k in got))
+
+
+class TestKvRule(unittest.TestCase):
+    """Kyle 11-27: never an f16 K/V cache; q8_0 by default, q4_0 only where q8_0 does not hold the context the kit gives
+    the model. Dense models: the type follows the context (no question); llm-tune checks q8_0 once at that context."""
+    B27, B9, B9M = "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Ternary-Bonsai-2-9B-PTQ1_0.gguf", "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf"
+
+    def test_the_type_follows_the_context(self):
+        self.assertEqual(L.kv_for_context(self.B27, False, 88064, 88064), "q4_0")      # q8_0 cannot hold the tested 88k
+        lim, src = L.q8_limit(self.B27, False, 88064)
+        self.assertEqual(src, "estimated"); self.assertTrue(40000 <= lim < 88064, lim)
+        self.assertEqual(L.kv_for_context(self.B27, False, 40960, 88064), "q8_0")      # a smaller context she types: q8_0
+        self.assertEqual(L.kv_for_context(self.B9, False, 262144, 262144), "q8_0")     # 4.6 GB used at 262k: room for q8_0
+        self.assertEqual(L.kv_for_context(self.B9M, True, 262144, 262144), "q4_0")     # 5.9 GB used: no room
+        self.assertEqual(L.kv_for_context("someone-else-7B.gguf", False, 32768), "q8_0")   # nothing known: q8_0
+        self.assertEqual(L.q8_limit(self.B27, False, 97280, {"suggested": 49152})[0], 49152)        # measured wins
+        lim, _ = L.q8_limit(self.B9, False, 262144, {"suggested": 0, "checked": 262144})              # it did not hold 262k
+        self.assertLess(lim, 262144)
+
+    def choose(self, name, tuned=None, answer=None, st=None):
+        with tempfile.TemporaryDirectory() as t:
+            p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen3", "qwen3.context_length": 262144})
+            m = {"path": p, "name": name, "size": 1, "dir": t, "repo": "x"}
+            printed = []
+            with mock.patch.object(L, "load_tuned", lambda: tuned or {}), mock.patch.object(L, "yes", lambda q, default=True: default), \
+                 mock.patch.object(L, "ask", lambda q, default=None: answer or default), \
+                 mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+                return L.choose(st or {}, m), "\n".join(printed)
+
+    def test_the_launcher_picks_it_from_the_context(self):
+        c, text = self.choose(self.B27)
+        self.assertEqual((c["ctx"], c["kv"], c["key"]), (88064, "q4_0", "mtp=off,images=cpu"))      # the tested key, as before
+        self.assertIn("q8_0 (the higher quality) holds up to about", text)
+        c, _ = self.choose(self.B27, answer="32k")
+        self.assertEqual((c["kv"], c["key"], c["ctx_key"]), ("q8_0", "mtp=off,images=cpu,kv=q8_0", "mtp=off,images=cpu"))
+        c, text = self.choose(self.B9)
+        self.assertEqual((c["ctx"], c["kv"]), (262144, "q8_0"))
+        self.assertIn("it holds this context (estimated)", text)
+        c, _ = self.choose(self.B27, st={"_kv_failed": {self.B27: True}}, answer="32k")                 # it just failed with q8_0
+        self.assertEqual(c["kv"], "q4_0")
+
+    def test_llm_tune_checks_q8_0_once_at_the_context_then_falls_back(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = write_gguf(os.path.join(t, self.B27), {"token_embd.weight": MIB}, {"general.architecture": "qwen3"})
+            m = {"path": p, "name": self.B27, "size": 1, "dir": t, "repo": "x"}
+            tuned = os.path.join(t, "tuned.json")
+            with mock.patch.object(T, "TUNED", tuned), mock.patch.object(L, "load_tuned", lambda: T.load_tuned()):
+                got = T.settings_for(m)
+                self.assertEqual([(s["kv"], s["check_at"], k) for s, k in got], [("q8_0", 88064, "mtp=off,images=cpu,kv=q8_0")])
+                calls = []
+                def fake_tune(server, mm, ss, k, idx, gname, what, redo):
+                    calls.append((k, ss.get("check_at")))
+                    rec = {"max_ctx": 0, "suggested": 0, "checked": ss["check_at"]} if ss.get("kv") else {"max_ctx": 90112, "suggested": 88064}
+                    T.save(f"{mm['name']}|{k}", rec); return rec
+                with mock.patch.object(T, "tune_one", fake_tune), mock.patch("builtins.print"):
+                    T.run_todo("srv", [(m, *got[0])], "0", "gpu", "fit", False)
+                self.assertEqual(calls, [("mtp=off,images=cpu,kv=q8_0", 88064), ("mtp=off,images=cpu", None)])
+                calls.clear()                                                  # both measured: nothing more next time
+                with mock.patch.object(T, "tune_one", fake_tune), mock.patch("builtins.print"):
+                    T.run_todo("srv", [(m, *T.settings_for(m)[0])], "0", "gpu", "fit", False)
+                self.assertEqual(calls[1:], [])
+            # a model with no known context: q4_0 first, then q8_0 checked at what q4_0 found
+            other = dict(m, name="Other-8B.gguf")
+            with mock.patch.object(T, "TUNED", os.path.join(t, "t2.json")):
+                got = T.settings_for(other)
+                self.assertEqual([k for s, k in got], ["mtp=off,images=cpu"])
+                calls = []
+                def fake2(server, mm, ss, k, idx, gname, what, redo):
+                    calls.append((k, ss.get("check_at"))); rec = {"max_ctx": 65536, "suggested": 63488}; T.save(f"{mm['name']}|{k}", rec); return rec
+                with mock.patch.object(T, "tune_one", fake2), mock.patch("builtins.print"):
+                    T.run_todo("srv", [(other, *got[0])], "0", "gpu", "fit", False)
+                self.assertEqual(calls, [("mtp=off,images=cpu", None), ("mtp=off,images=cpu,kv=q8_0", 63488)])
+
+    def test_the_check_is_one_load_and_one_full_prompt(self):
+        loads, holds = [], []
+        class P:
+            pid = 1
+            def poll(self): return None
+        def fake_start(server, model, ctx, s, log): loads.append((ctx, s.get("kv"))); return P(), True
+        posted = []
+        s = {"mtp": False, "draft_n": 2, "proj": None, "proj_gpu": False, "kv": "q8_0", "check_at": 88064}
+        m = {"path": None, "name": self.B27}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(T, "start", fake_start), mock.patch.object(T, "stop", lambda: None), \
+             mock.patch.object(T, "mem", lambda idx: (7000, 900)), mock.patch.object(T, "post", lambda *a, **k: posted.append(a[0]) or {"tokens": [1] * 10}), \
+             mock.patch.object(T, "ask_at_depth", lambda *a, **k: {}), mock.patch.object(T, "majflt", lambda *a: 0), \
+             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 12000}), mock.patch("builtins.print"):
+            held, sug, note = T.fit("srv", m, s, "0", 262144, t, {})
+        self.assertEqual((held, sug), (88064, 88064))
+        self.assertEqual(loads, [(88064, "q8_0"), (88064, "q8_0")])              # loads, then the full-prompt hold: no search
+
+
+class TestNoF16(unittest.TestCase):
+    """Every path that starts an engine passes an explicit, non-f16 K/V cache type for the model and for its draft."""
+    F16 = re.compile(r"\bf16\b|\bfp16\b", re.I)
+
+    def test_llama_server_command_lines(self):
+        for name, mtp in (("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", True), ("Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf", True), ("x.gguf", False)):
+            for kv in (None, "q4_0", "q8_0"):
+                a = L.server_argv("llama-server", {"path": "/x/" + name, "name": name}, 8192, mtp, 2, None, False, 8080, kv=kv)
+                for flag in ("--cache-type-k", "--cache-type-v") + (("-ctkd", "-ctvd") if mtp else ()):
+                    self.assertIn(a[a.index(flag) + 1], ("q4_0", "q8_0"), (name, kv, flag))
+                self.assertIsNone(self.F16.search(" ".join(a)))
+        seen = []
+        with mock.patch.object(L, "start_server", lambda *a, **k: seen.append(k.get("kv")) or (None, None)), mock.patch.object(L, "wait_ready", lambda *a, **k: False):
+            T.start("srv", {"path": "/x", "name": "x"}, 4096, {"mtp": False, "draft_n": 2, "proj": None, "proj_gpu": False, "kv": "q8_0"}, "/dev/null")
+        self.assertEqual(seen, ["q8_0"])
+
+    def test_tabby_and_lldash_profiles(self):
+        m = {"path": "/m/turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw/", "name": "x", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013"}}
+        for mode in ("8,8", "4,4"):
+            c = L.exl3_config(m, 20480, True, 2, mode, 8081)
+            self.assertEqual((c["model"]["cache_mode"], c["draft_model"]["draft_cache_mode"]), (mode, mode))
+        asked = []
+        with mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch("builtins.print"):
+            for ctx, want in (("16k", "8,8"), ("20k", "4,4"), ("", "4,4")):   # MTP on: 8,8 holds about 18k (estimated)
+                with mock.patch.object(L, "ask", lambda q, default=None, ctx=ctx: ctx or default):
+                    self.assertEqual(L.choose_exl3({}, {"name": "y", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013", "bits": 1.75,
+                                                                               "mtp": True, "native": 262144}})["cache_mode"], want, ctx)
+            with mock.patch.object(L, "ask", lambda q, default=None: "40000"):
+                self.assertEqual(L.choose_exl3({}, {"name": "z", "exl3": {"sig": "none", "bits": 2.0, "mtp": False, "native": 262144}})["cache_mode"], "8,8")
+        P = load("make_profiles", "make-profiles.py")
+        with tempfile.TemporaryDirectory() as t:
+            for name in ("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", "Ternary-Bonsai-2-9B-PTQ1_0.gguf"):
+                write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen3", "qwen3.nextn_predict_layers": int("mtp" in name)})
+            with mock.patch.object(P.L, "load_tuned", lambda: {}), mock.patch.object(P.L, "load_state", lambda: {}):
+                profs = {}
+                for name in os.listdir(t):
+                    profs.update(P.profiles_for({"path": os.path.join(t, name), "name": name, "dir": t}))
+        self.assertEqual({k: (v["cacheK"], v["cacheV"]) for k, v in profs.items()},
+                         {"bonsai2.5-27b-mtp-41k": ("q4_0", "q4_0"), "bonsai2.5-27b-88k": ("q4_0", "q4_0"), "bonsai2-9b-262k": ("q8_0", "q8_0")})
+        self.assertIn("-ctkd q4_0 -ctvd q4_0", profs["bonsai2.5-27b-mtp-41k"]["argString"])
+        self.assertEqual({k: (v["temp"], v["topP"], v["topK"], v["minP"], v["presencePenalty"]) for k, v in profs.items()}["bonsai2.5-27b-88k"], (1.0, 0.95, 20, 0, 0))
+
+
+class TestExplicitSampling(unittest.TestCase):
+    """Kyle 11-27: sampling is always explicit, at the maker's values, never greedy: every file the kit names gets all five
+    values on its command line; any other file gets its GGUF's values, or llama.cpp's defaults written out."""
+    FIVE = ("--temp", "--top-p", "--top-k", "--min-p", "--presence-penalty")
+
+    def test_every_model_the_kit_names(self):
+        names = set(L.RECOMMENDED) | {d["files"][0][0] for d in L.DOWNLOADS if d.get("kind") != "dir"} | set(L.BEING_TESTED)
+        for name in sorted(names):
+            a = L.server_argv("llama-server", {"path": "/nonexistent/" + name, "name": name}, 8192, False, 2, None, False, 8080)
+            for f in self.FIVE: self.assertIn(f, a, name)
+            self.assertEqual(L.sampling_known({"name": name, "path": None}), "kit", name)
+            self.assertGreater(float(a[a.index("--temp") + 1]), 0, name)                    # never greedy
+        a = L.server_argv("s", {"path": "/x", "name": "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf"}, 8192, False, 2, None, False, 1)
+        self.assertEqual(" ".join(a[a.index("--temp"):a.index("--temp") + 10]), "--temp 1.0 --top-p 0.95 --top-k 64 --min-p 0 --presence-penalty 0")
+
+    def test_other_files_use_their_gguf_or_the_engine_defaults_written_out(self):
+        with tempfile.TemporaryDirectory() as t:
+            b = write_gguf(os.path.join(t, "b.gguf"), {"token_embd.weight": MIB}, {"general.architecture": "x"})
+            m = {"path": b, "name": "b.gguf"}
+            self.assertIsNone(L.sampling_known(m))
+            self.assertEqual(L.sampling_args(m), ["--temp", "0.8", "--top-p", "0.95", "--top-k", "40", "--min-p", "0.05", "--presence-penalty", "0"])
+            with mock.patch.object(L, "gguf_meta", lambda p, want=(): {"temp": 1.0, "top_p": 0.949999988079071, "top_k": 20}):
+                self.assertEqual(L.sampling_known(m), "file")
+                self.assertEqual(L.sampling_args(m), ["--temp", "1", "--top-p", "0.95", "--top-k", "20", "--min-p", "0", "--presence-penalty", "0"])
+
+    def test_the_exl3_engine_gets_all_of_them_too(self):
+        m = {"path": "/m/turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw/", "name": "x", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013"}}
+        c = L.exl3_config(m, 20480, False, 2, "8,8", 8081)
+        self.assertEqual(c["model"]["sampling"], {k: {"override": v, "force": False} for k, v in
+                                                  {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}.items()})
+        with tempfile.TemporaryDirectory() as t:
+            with open(os.path.join(t, "generation_config.json"), "w") as f: json.dump({"temperature": 0.7, "top_p": 0.8, "top_k": 20}, f)
+            self.assertEqual(L.exl3_sampling({"path": t, "exl3": {"sig": "none"}}),
+                             {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0})
 
 
 class TestOutputCap(unittest.TestCase):
