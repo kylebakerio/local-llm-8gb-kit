@@ -1031,10 +1031,16 @@ class TestPolyStrata(unittest.TestCase):
                       open(os.path.join(KIT, "README.md")).read())
         for name, info in L.POLY.items():
             self.assertEqual(info["draft_default"], name.startswith("Qwen3.6"), name)        # Kyle: never on where it measured slower
-        self.assertIn("67.9 vs 72.9", L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["draft_note"])
-        self.assertIn("60.3 vs 59.3", L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["draft_note"])
-        self.assertIn("23.8 vs 27.0", L.POLY["gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"]["draft_note"])
-        self.assertIn("18.3 vs 18.4", L.POLY["gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"]["draft_note"])
+        # slower with it on for short prompts, about even after 24K (on was a little faster there for Ornith)
+        self.assertEqual(L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["draft_note"],
+                         "slower with it on for short prompts (67.9 vs 72.9 tokens/s), about even after 24K (60.3 vs 59.3)")
+        self.assertEqual(L.POLY["gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"]["draft_note"],
+                         "slower with it on for short prompts (23.8 vs 27.0 tokens/s), even after 24K (18.3 vs 18.4)")
+        r = open(os.path.join(KIT, "README.md")).read()
+        self.assertNotIn("both measured slower with it on", r)
+        self.assertIn("Off means no draft model or draft block", r)                    # PolyStrata's own prompt-lookup guessing stays
+        self.assertIn("about even after 24K", r)
+        self.assertEqual(sorted(i["family"] for i in L.POLY.values() if i.get("lookup")), ["Gemma 4 26B-A4B"] * 3 + ["Ornith 1.5 35B-A3B"] * 3)
         # measured holding 262,144 (with drafting on) on a card and RAM like the laptop's: the picks; the other sizes not yet
         for name, info in L.POLY.items():
             if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"):
@@ -1098,7 +1104,7 @@ class TestPolyStrata(unittest.TestCase):
                  mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000}), mock.patch.object(L, "scan_models", lambda st, q=q: [q]), mock.patch("builtins.print"):
                 c = L.choose_poly({"ram_budget_mib": self.budget}, q)
             self.assertEqual(([d for x, d in asked if x.startswith("Use drafting?")], c["mtp"], c["ctx"]), ([False], False, 262144), q["name"])   # measured slower: off
-            self.assertTrue(any("measured slower" in x for x, d in asked), asked)
+            self.assertTrue(any("slower with it on for short prompts" in x for x, d in asked), asked)
 
     def test_the_ram_budget_only_ever_lowers_polystratas_own_choice(self):
         """PolyStrata holds all the experts outside the GPU when they fit in free RAM, else free RAM less 4 GiB: the budget

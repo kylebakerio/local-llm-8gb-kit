@@ -273,7 +273,9 @@ DOWNLOADS = [
 # drafting on by default, off as the option, except where it measured slower (draft_default False); draft_note says
 # what was measured. On an 8 GB card with 11 GB of RAM the lab measured Qwen 3.6 at 130 tokens/s written with it
 # against 90 without; Inkling 2's DSpark draft model about 8% slower, Ornith's own block and Gemma 4's draft model
-# slower too (APEX-I-MINI and UD-Q3_K_M, short and after 24K): off by default. ctx: the lab's held context there
+# slower for short prompts and about even after 24K (APEX-I-MINI and UD-Q3_K_M): off by default. Off means no draft
+# model or draft block; for Ornith and Gemma 4 PolyStrata's own lossless prompt-lookup guessing (an engine default)
+# still ran with it off in the lab's measurements ("lookup"); Inkling 2's did not. ctx: the lab's held context there
 # (Ornith APEX-I-MINI and Gemma 4 UD-Q3_K_M: 262,144, held with drafting on), else setup's default, 65,536.
 POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata")
 POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
@@ -283,11 +285,11 @@ _Q36 = {"family": "Qwen 3.6 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_
         "draft_default": True, "draft_note": "measured faster: 130 vs 90 tokens/s written",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
 _ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "draft_default": False,
-        "draft_note": "measured slower with it on: 67.9 vs 72.9 tokens/s written short, 60.3 vs 59.3 after 24K",
+        "draft_note": "slower with it on for short prompts (67.9 vs 72.9 tokens/s), about even after 24K (60.3 vs 59.3)", "lookup": True,
         "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}   # its card's 0.6 (Kyle: until the lab's test)
 _GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft_kind": "file", "draft_file": ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816),
         "small_card": None, "draft_default": False,
-        "draft_note": "measured slower with it on: 23.8 vs 27.0 tokens/s written short, 18.3 vs 18.4 after 24K",
+        "draft_note": "slower with it on for short prompts (23.8 vs 27.0 tokens/s), even after 24K (18.3 vs 18.4)", "lookup": True,
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "presence_penalty": 0.0}}
 _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_file": ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560),
         "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
@@ -1055,7 +1057,8 @@ def choose_poly(st, model):
     if info["draft_kind"] == "file" and not draft_path:
         print(f"   {D}Its draft model file, {info['draft_file'][0]}, is not next to it, so it runs without one (choose d to get it).{N}")
     else:
-        print("   On is meant to write faster, but for some models it measured slower; off frees the GPU memory it takes.")
+        print("   On is meant to write faster, but for some models it measured slower. Off means no draft model or draft block"
+              + (" (PolyStrata's own guessing from the conversation stays on)" if info.get("lookup") else "") + " and frees the GPU memory it takes.")
         default = mem.get("draft", info["draft_default"])  # Kyle 11-27: on by default, off where it measured slower
         if st.get("_mtp_failed", {}).get(model["name"]):  # it just failed to start with drafting on: suggest it off
             default = False
