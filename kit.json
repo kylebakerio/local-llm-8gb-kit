@@ -14,23 +14,24 @@
     "Only one plugin may replace opencode's own prompt (compaction-anchor's slim part or system-prompt.js), and only one may",
     "replace the turn after a summary (system-prompt.js continueText, compaction-anchor's no-stop-and-ask, or a task driver,",
     "which handles that turn itself); a task driver runs without the compaction-anchor parts. check-kit.py enforces these.",
-    "A task driver entry may name the interaction modes it is for ('modes'); each mode then gets exactly one driver. Today:",
-    "0.4.1 (the tested build) for autonomous; for plan-first and interactive, 0.4.2 with all of its new parts off except its",
-    "handling of typed answers (0.4.1 takes a typed answer for a new request). In autonomous mode that build does what 0.4.1",
-    "does. A session started autonomous tells the mode plugin so (answersAsRequests): /interactive there shows a warning.",
+    "A task driver entry may name the interaction modes it is for ('modes'); each mode then gets exactly one driver. Today",
+    "one entry serves every mode: v4.2.1 (opencode-task-driver 0.4.2-2, the build the lab's v4.2.1 runs use, all of its",
+    "options at their defaults), which reads the mode the interaction-mode plugin publishes and handles typed answers by it.",
+    "A session whose driver takes a typed answer for a new request in every mode tells the mode plugin so",
+    "(answersAsRequests): /interactive there shows a warning. None does today.",
     "interaction-mode.js (marked \"untested\": true) rides along in every setup, after system-prompt.js: in autonomous mode (the default",
     "here, the tested one) it changes nothing the model sees; plan-first and interactive (untested) replace the prompt's Questions",
     "section. The launcher asks at each start which mode to start in and passes it as the plugin's 'default'.",
     "Before pushing a change here: python3 check-kit.py --fetch"
   ],
-  "setup": "task driver 0.4.1 + v1.2 prompt",
+  "setup": "task driver v4.2.1 + v1.2 prompt",
   "setup_version": 4,
   "opencode": "1.18.34",
   "setups": [
     {
       "id": "task-driver",
       "default": true,
-      "name": "task driver 0.4.1 + v1.2 prompt",
+      "name": "task driver v4.2.1 + v1.2 prompt",
       "plugins": [
         {
           "name": "system prompt v1.2 (in place of opencode's own instructions; the task driver handles the turn after a summary)",
@@ -40,19 +41,10 @@
           "options": {"file": "{kit}/prompts/v1-2.md"}
         },
         {
-          "name": "task driver 0.4.1 (focus mode: a request with several problems is split into tasks, worked one at a time; autonomous mode, the tested one)",
-          "file": "plugins/opencode-task-driver-0.4.1.js",
-          "sha256": "bad0a8e04e939152c00b515c76fa62ef832fc2dd19ed4c7495520ffe44998675",
-          "modes": ["autonomous"],
+          "name": "task driver v4.2.1 (opencode-task-driver 0.4.2-2, focus mode: a request with several separate tasks is filed as a task list first, then worked one task at a time; in plan first and interactive a typed answer joins the request or becomes a note on the current task)",
+          "file": "plugins/opencode-task-driver-0.4.2-2.js",
+          "sha256": "e182a1e7bb05f317d80e1106c97c354ae2c5467bff76cd75679a09911fe31cc4",
           "options": {"mode": "focus"}
-        },
-        {
-          "name": "task driver 0.4.2 with only its handling of typed answers on (plan first and interactive, untested: an answer joins the request or becomes a note on the current task, and no prompts of its own while the user can answer; otherwise 0.4.1's behaviour)",
-          "label": "task driver 0.4.2's handling of typed answers",
-          "file": "plugins/opencode-task-driver-0.4.2.js",
-          "sha256": "34faa56d695c973c9e7d55b53d6b20d42718efa24724a6d41a4edb038efe40d0",
-          "modes": ["plan-first", "interactive"],
-          "options": {"mode": "focus", "doneNotes": false, "notesAnyTask": false, "startGate": false, "leanTools": false, "typedFirstMessage": false}
         },
         {
           "name": "interaction modes (autonomous = the v1.2 prompt exactly, the tested mode and the default; plan-first and interactive UNTESTED: they replace its Questions section; the launcher asks at each start, /autonomous /plan-first /interactive switch)",

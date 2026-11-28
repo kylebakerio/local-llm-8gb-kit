@@ -30,10 +30,10 @@ own recommended sampling written out in full; the K/V cache q8_0 where it holds 
 not (never f16).
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups"):
   - task driver (the default): the v1.2 system prompt in place of opencode's own instructions (plugins/system-prompt.js +
-    prompts/v1-2.md; your project's AGENTS.md is kept) with opencode-task-driver 0.4.1 in focus mode (a request with
-    several problems is split into tasks, worked one at a time; it handles the turn after a summary). In plan-first and
-    interactive mode the driver is 0.4.2 with only its handling of typed answers on (0.4.1 takes an answer for a new
-    request); otherwise it does what 0.4.1 does.
+    prompts/v1-2.md; your project's AGENTS.md is kept) with task driver v4.2.1 (opencode-task-driver 0.4.2-2, the build
+    the lab's v4.2.1 runs use) in focus mode (a request with several separate tasks is filed as a task list first, then
+    worked one task at a time; it handles the turn after a summary). It reads the interaction mode: in plan-first and
+    interactive a typed answer joins the request or becomes a note on the current task.
   - standard (the lighter setup, asked at each start): the v1.2 prompt, "Continue with the task." after a summary, and
     two parts of the compaction-anchor plugin: after a summary, the original request word for word and a task checklist.
   - both also get plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
@@ -82,9 +82,7 @@ DEFAULT_PORT = 8080
 # shrinks the suggestion when images go on the GPU. The largest contexts that held are in the comments.
 RECOMMENDED = {
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf":      {"mtp_off": 97280, "mib_per_1k": 18.55},                  # held 100352 (on the laptop itself)
-    # MTP on: estimated from the Uncensored edit, the same size and layout, measured in the calibrated limit (held
-    # 53,248, suggested 50,176; at 97,280 both files peaked at the same 8,668 MiB with MTP on)
-    "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf":  {"mtp_off": 97280, "mtp_on": 50176, "mib_per_1k": 18.55, "estimated": ["mtp_on"]},   # held 100352
+    "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf":  {"mtp_off": 97280, "mtp_on": 50176, "mib_per_1k": 18.55},   # held 100352 / 52224
     "Ornith-1.5-9B-Q4_K_M.gguf":               {"mtp_off": 249856, "mtp_on": 180224, "mib_per_1k": 9.77}, # max 254976 / 185344 (earlier limit)
     # used_mib: the GPU memory these used at that context (q4_0), where the model's own maximum, not the card, set the
     # context: the q8_0 estimate adds the bigger cache to it
@@ -1350,20 +1348,20 @@ def _keeper(p):
 
 def setup_plugins(setup, mode=None):
     """The plugins of one kit.json setup for a session in this interaction mode: a task driver entry with "modes" is only
-    for those modes (today: 0.4.1 for autonomous, 0.4.2 with its typed-answer handling for plan-first and interactive).
+    for those modes (today one v4.2.1 entry serves every mode).
     No mode (a kit without the mode plugin): autonomous."""
     mode = mode if mode in MODES else "autonomous"
     return [p for p in setup.get("plugins", []) if "modes" not in p or mode in (p.get("modes") or [])]
 
 
 def _driver_takes_answers(plugins):
-    """False when this session's task driver takes a typed answer for a new request (an entry only for autonomous mode:
-    0.4.1); True when it handles answers, or there is no driver."""
+    """False when this session's task driver takes a typed answer for a new request (an entry only for autonomous mode,
+    as 0.4.1 was until 11-27); True when it handles answers (v4.2.1 does, in every mode), or there is no driver."""
     return all(any(m in (p.get("modes") or MODES) for m in ("plan-first", "interactive")) for p in plugins if "task-driver" in (p.get("file") or p.get("url") or ""))
 
 
 def setup_label(setup_id=None, mode=None, kit=None):
-    """'task driver 0.4.1 + v1.2 prompt, interactive (untested), with task driver 0.4.2's handling of typed answers': the
+    """'task driver v4.2.1 + v1.2 prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
     setup's name, the mode, and the driver entry's label when this mode has a driver of its own."""
     s = setup_of(setup_id, kit)
     extra = [p["label"] for p in setup_plugins(s, mode) if "modes" in p and p.get("label") and mode in MODES and mode != "autonomous"]
@@ -1393,8 +1391,7 @@ def usable_setup(setup_id, kit=None, mode=None):
 def session_config(prov, setup_id=None, mode=None):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
     the chosen kit.json setup (today's default: the v1.2 system prompt in place of opencode's own instructions, your
-    project's AGENTS.md kept, and the task driver: 0.4.1, or in plan-first and interactive 0.4.2 with its typed-answer
-    handling; the lighter one has "Continue with the task." after a summary and the compaction-anchor plugin's checklist
+    project's AGENTS.md kept, and task driver v4.2.1, which handles typed answers by the interaction mode; the lighter one has "Continue with the task." after a summary and the compaction-anchor plugin's checklist
     and reinsert parts instead of the driver; every setup also has the interaction-mode plugin, started in `mode` when
     given, and told when this session's driver takes a typed answer for a new request, so /interactive can warn),
     kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
