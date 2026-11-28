@@ -42,9 +42,11 @@ The mixture-of-experts models run on PolyStrata (when it is installed): each is 
 llm-launch gives it by default (full quality, its drafting default, the 8-bit K/V cache, the RAM budget). PolyStrata
 starts at any context and fails only when a request grows past what fits (no VRAM for the attention cache), so the
 check is a prompt filling 97% of the context, then requests at 2,048 and min(32,768, a third of it) tokens, on the
-server it started; it holds only if all three answer and the server stays up. Contexts tried: 262,144, then 196,608,
-131,072 and 65,536, stopping at the first that holds. At 262,144 the long prompt takes about 15 minutes (the lab's
-card read about 330 tokens/s). Then writing speed short and after about 24,000 tokens, and reading speed.
+server it started; it holds only if all three answer and the server stays up. By default it checks 131,072 (the kit's
+default ceiling for these models, Kyle 11-28; then 65,536 if that does not hold): about 7 minutes at the lab's speed
+(about 330 tokens/s). Asked first, it checks the larger ones too: 262,144, then 196,608, 131,072 and 65,536, stopping at
+the first that holds (15-30 minutes more for each model). Then writing speed short and after about 24,000 tokens, and
+reading speed. Saved: the largest that held (max_ctx) and the context proposed, no more than 131,072 (suggested).
 Python 3.8+, standard library only; uses llm-launch.py from the same folder.
 """
 import contextlib, glob, importlib.util, json, os, re, signal, subprocess, sys, threading, time, urllib.error, urllib.request
@@ -414,10 +416,28 @@ def fit(server, model, s, idx, native, logdir, info=None):
 
 
 # ------------------------------------------------------------------ PolyStrata
-POLY_LADDER = (262144, 196608, 131072, 65536)       # the contexts tried, largest first; the first that holds is kept
-POLY_TIME_NOTE = ("A PolyStrata model is checked with one prompt that fills its whole context: at 262,144 tokens that takes about "
-                  "15 minutes (the lab's card read about 330 tokens/s; this laptop may be slower). A smaller context is tried only "
-                  "when that one does not hold.")
+POLY_LADDER = (131072, 65536)                       # the contexts tried by default, largest first: the kit's ceiling first
+POLY_LADDER_HIGH = (262144, 196608, 131072, 65536)  # asked for: the larger ones too; the first that holds is kept
+HIGHER = [False]                                    # this run also checks the larger ones (ask_higher)
+POLY_TIME_NOTE = ("A PolyStrata model is checked with one prompt that fills its context: at 131,072 tokens, the kit's default "
+                  "ceiling, that takes about 7 minutes (the lab's card read about 330 tokens/s; this laptop may be slower). A "
+                  "smaller context is tried only when that one does not hold.")
+
+
+def ask_higher():
+    """Whether this run also checks the PolyStrata contexts above the ceiling (asked once; no without a terminal)."""
+    if not (sys.stdin and sys.stdin.isatty()): return False
+    return L.yes("Also measure up to 262,144 tokens? (about 15-30 minutes more for each model)", default=False)
+
+
+def poly_needs(rec, what, redo=False):
+    """needs(), plus: when this run checks the larger contexts and a record checked only up to the ceiling held it, its
+    fit is measured again (with the larger ones)."""
+    f, sp = needs(rec, what, redo)
+    if HIGHER[0] and rec and what in ("fit", "both") and rec.get("ladder_top", POLY_LADDER_HIGH[0]) < POLY_LADDER_HIGH[0] \
+            and (rec.get("max_ctx") or 0) >= rec.get("ladder_top", 0):
+        f = True
+    return f, sp
 _CPT = [3.4]                                        # characters per token of the prompt text for this model (calibrated)
 
 
@@ -571,11 +591,12 @@ def poly_hold(model, c, ctx, logdir, calibrated, after=None):
     return rec
 
 
-def poly_fit(model, c, logdir, after=None):
-    """(the context that held or None, the contexts tried, a note): down POLY_LADDER (no larger than the model's own
-    maximum), stopping at the first that holds; stopped at once when the model loaded without the GPU."""
-    native = int(L.gguf_meta(model["path"]).get("context_length") or POLY_LADDER[0])
-    ladder = [x for x in POLY_LADDER if x <= native] or [native]
+def poly_fit(model, c, logdir, after=None, higher=False):
+    """(the context that held or None, the contexts tried, a note): down POLY_LADDER, or POLY_LADDER_HIGH when `higher`
+    (no larger than the model's own maximum), stopping at the first that holds; stopped at once when the model loaded
+    without the GPU."""
+    native = int(L.gguf_meta(model["path"]).get("context_length") or POLY_LADDER_HIGH[0])
+    ladder = [x for x in (POLY_LADDER_HIGH if higher else POLY_LADDER) if x <= native] or [native]
     tried, calibrated = [], [False]
     _CPT[0] = 3.4
     for ctx in ladder:
@@ -599,7 +620,7 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
     <file>|engine=polystrata,draft=on|off, where llm-launch reads it."""
     key = f"{model['name']}|{setting_key}"
     old = load_tuned().get(key)
-    do_fit, do_speed = needs(old, what, redo)
+    do_fit, do_speed = poly_needs(old, what, redo)
     print(f"\n{B}{model['name']}{N}  ({L.setting_label(setting_key)}, K/V {c['kv']}"
           + (f", {L.gib(c['experts_mib'])} of RAM for its experts" if c.get("experts_mib") else "") + ")")
     if not do_fit and not do_speed:
@@ -610,10 +631,12 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
         print(f"   {R}Only {L.gib(avail)} of RAM is free now{N}: close other programs first (a web browser often holds 1-3 GB), or the result is lower than it could be.")
     t0 = time.time()
     if do_fit or not (old and old.get("suggested")):
-        held, tried, note = poly_fit(model, c, logdir, after=poly_speed if do_speed else None)
+        higher = HIGHER[0]
+        held, tried, note = poly_fit(model, c, logdir, after=poly_speed if do_speed else None, higher=higher)
         if tried and tried[-1].get("unmeasured"):           # neither held nor failed: nothing to save
             print(f"{R}   {note}{N}  (logs: {logdir}; llm-tune measures it again next time)"); return None
-        rec = {"engine": "polystrata", "max_ctx": held or 0, "suggested": held or 0, "speed": None, "gpu": gname,
+        top = min((POLY_LADDER_HIGH if higher else POLY_LADDER)[0], int(L.gguf_meta(model["path"]).get("context_length") or POLY_LADDER_HIGH[0]))
+        rec = {"engine": "polystrata", "max_ctx": held or 0, "suggested": min(held or 0, L.POLY_CEILING), "ladder_top": top, "speed": None, "gpu": gname,
                "measured": time.strftime("%Y-%m-%d %H:%M"), "tried": [{k: v for k, v in t.items() if k != "after"} for t in tried],
                "config": {"draft": c["mtp"], "small_card": c["small_card"], "kv": c["kv"], "experts_mib": c.get("experts_mib")}}
         if held:
@@ -637,7 +660,8 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
     rec["minutes"] = round((time.time() - t0) / 60, 1)
     save(key, rec)
     if rec.get("suggested"):
-        print(f"{B}Result{N} ({rec['minutes']} min): {rec['suggested']:,} tokens hold (llm-launch proposes this from now on)")
+        print(f"{B}Result{N} ({rec['minutes']} min): {rec['max_ctx']:,} tokens hold; llm-launch proposes {rec['suggested']:,} from now on"
+              + (f" and offers up to {rec['max_ctx']:,}" if rec["max_ctx"] > rec["suggested"] else ""))
         if rec.get("speed"): print("\n".join(L.speed_lines(rec, indent="   ", heat_summary=False)))
     return rec
 
@@ -742,7 +766,8 @@ def needs(rec, what, redo=False):
 def minutes(model, s, what):
     """Rough minutes (low, high) for one setting: most of it is reading long prompts."""
     f, sp = what
-    if s.get("engine") == "polystrata": return (15 * f + 4 * sp, 45 * f + 6 * sp)   # one long prompt per context tried
+    if s.get("engine") == "polystrata":                   # one long prompt per context tried
+        return ((25 if HIGHER[0] else 7) * f + 4 * sp, (60 if HIGHER[0] else 15) * f + 6 * sp)
     return (5 * f + 10 * sp, 15 * f + 15 * sp)
 
 
@@ -949,10 +974,13 @@ def main():
             poly = []
         models = [m for m in models if m["name"] not in L.POLY and m not in old]
         tuned = load_tuned()
+        if poly and what in ("fit", "both"):
+            print(f"\n{B}PolyStrata models{N} ({', '.join(m['name'] for m in poly)}): {POLY_TIME_NOTE}")
+            HIGHER[0] = ask_higher()
         todo, have = [], []
         for m in models + poly:
             for s, k in (poly_settings(st, m) if m["name"] in L.POLY else settings_for(m)):
-                n = needs(tuned.get(f"{m['name']}|{k}"), what, redo)
+                n = (poly_needs if m["name"] in L.POLY else needs)(tuned.get(f"{m['name']}|{k}"), what, redo)
                 (todo if any(n) else have).append((m, s, k, n))
         label = {"fit": "the fit test", "speed": "the speed test", "both": "the fit and speed tests"}[what]
         print(f"\n{B}Every model found, {label}{N}: {len(todo)} to measure"
@@ -966,7 +994,6 @@ def main():
             if r and r["short"]: short.append(m["name"])
         if not todo:
             print("   nothing left to measure"); print("\n".join(L.results_table(tuned))); return 0
-        if any(s.get("engine") == "polystrata" for m, s, k, n in todo): print(f"   {D}{POLY_TIME_NOTE}{N}")
         lo = sum(minutes(m, s, n)[0] for m, s, k, n in todo); hi = sum(minutes(m, s, n)[1] for m, s, k, n in todo)
         print(f"   about {lo}-{hi} minutes in all. Leave the laptop plugged in; Ctrl-C stops it (finished ones stay saved).")
         if short:
@@ -980,6 +1007,7 @@ def main():
         if model["name"] in L.POLY:
             if not L.poly_installed(): print(f"{R}PolyStrata is not installed{N}: bash install-polystrata.sh"); return 1
             print(f"   {D}{POLY_TIME_NOTE}{N}")
+            if what in ("fit", "both"): HIGHER[0] = ask_higher()
             s1, key1 = poly_settings(st, model)[0]
             hot = run_todo(server, [(model, s1, key1)], idx, gname, what, True)
             print("\n".join(L.results_table())); return 0

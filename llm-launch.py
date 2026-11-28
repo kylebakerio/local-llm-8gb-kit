@@ -278,6 +278,10 @@ DOWNLOADS = [
 # still ran with it off in the lab's measurements ("lookup"); Inkling 2's did not. ctx: the lab's held context there
 # (Ornith APEX-I-MINI and Gemma 4 UD-Q3_K_M: 262,144, held with drafting on), else setup's default, 65,536.
 POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata")
+# Kyle 11-28: "assume 131k is going to be as strong as 262k ... make that the default ceiling, though allow it to be set
+# higher if it's possible to go higher". ctx (the default) is never above it; ctx_max: the largest context the lab saw
+# hold (with the drafting default; ctx_max_draft: with drafting on, where that is less), offered only when asked for.
+POLY_CEILING = 131072
 POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
 POLY_VRAM_GIB = 7.99           # an 8 GB card, as setup counts it
 POLY_SERVER_MIB = 3072         # RAM the server and the engine's buffers take beside the experts (estimated, not measured)
@@ -293,24 +297,25 @@ _GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft_kind": "file", "draft_
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "presence_penalty": 0.0}}
 _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_file": ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560),
         "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
-        "draft_default": False, "draft_note": "measured about 8% slower with it on, and at 262,144 tokens it does not fit: on needs a lower context",
+        "draft_default": False, "draft_note": "measured about 8% slower with it on; up to 131,072 tokens fit with it, 262,144 does not fit with it",
         "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY = {
-    "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=262144, ctx_src="measured"),
-    "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf": dict(_Q36, size="UD-Q3_K_M", rank=3, arena_gb=14.6, beside_gb=4.8, ctx=262144, ctx_src="measured"),
-    "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf": dict(_Q36, size="UD-Q4_K_M", rank=4, arena_gb=20.1, beside_gb=4.7, ctx=262144, ctx_src="measured"),
-    "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": dict(_ORN, size="APEX-I-MINI", rank=2, arena_gb=12.9, beside_gb=3.9, ctx=262144, ctx_src="measured"),
+    "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=POLY_CEILING, ctx_src="measured", ctx_max=262144),
+    "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf": dict(_Q36, size="UD-Q3_K_M", rank=3, arena_gb=14.6, beside_gb=4.8, ctx=POLY_CEILING, ctx_src="measured", ctx_max=262144),
+    "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf": dict(_Q36, size="UD-Q4_K_M", rank=4, arena_gb=20.1, beside_gb=4.7, ctx=POLY_CEILING, ctx_src="measured", ctx_max=262144),
+    "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": dict(_ORN, size="APEX-I-MINI", rank=2, arena_gb=12.9, beside_gb=3.9, ctx=POLY_CEILING, ctx_src="measured", ctx_max=262144),
     "Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf": dict(_ORN, size="APEX-I-COMPACT", rank=3, arena_gb=15.8, beside_gb=4.2, ctx=65536, ctx_src="default"),
     "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf": dict(_ORN, size="APEX-I-QUALITY", rank=4, arena_gb=21.6, beside_gb=4.4, ctx=65536, ctx_src="default"),
     "gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf": dict(_GEM, size="UD-Q2_K_XL", rank=2, arena_gb=8.7, beside_gb=4.6, ctx=65536, ctx_src="default"),
-    "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=262144, ctx_src="measured"),
+    "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=POLY_CEILING, ctx_src="measured", ctx_max=262144),
     "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf": dict(_GEM, size="UD-Q4_K_M", rank=4, arena_gb=14.3, beside_gb=5.3, ctx=65536, ctx_src="default"),
     "Inkling-2-Mini-UD-Q2_K_XL.gguf": dict(_INK, size="UD-Q2_K_XL", rank=2, arena_gb=7.888306176, beside_gb=3.5, ctx=65536, ctx_src="default"),
-    # Kyle 11-28 (Inkling 2 Mini in the kit): 262,144 tokens with drafting off, measured (a 250K prompt held at full quality,
-    # K/V q8_0, on a card and RAM like the laptop's); with its draft model that context missed by 8 MiB, 131,072 held
-    # (ctx_draft). In the lab's tests on 16 problems: 11 solved at 262K drafting off, 8 at 131K drafting on.
-    "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=262144, ctx_src="measured",
-                                           ctx_draft=131072),
+    # Kyle 11-28 (Inkling 2 Mini in the kit): 262,144 tokens held with drafting off (a 250K prompt at full quality, K/V
+    # q8_0, on a card and RAM like the laptop's); with its draft model that context missed by 8 MiB, 131,072 held
+    # (ctx_max_draft). In the lab's tests on 16 problems: 11 solved at 262K drafting off, 8 at 131K drafting on; more
+    # runs at 131K are under way.
+    "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=POLY_CEILING, ctx_src="measured",
+                                           ctx_max=262144, ctx_max_draft=131072),
     "Inkling-2-Mini-UD-Q4_K_XL.gguf": dict(_INK, size="UD-Q4_K_XL", rank=4, arena_gb=15.797846016, beside_gb=3.7, ctx=65536, ctx_src="default"),
 }
 # the llama.cpp files the kit offered for these models before 11-27: not run any more; the PolyStrata file to get instead
@@ -1083,27 +1088,35 @@ def choose_poly(st, model):
             print(f"   {D}It did not start with drafting on just now: drafting off leaves more room.{N}")
         draft = yes(f"Use drafting? ({info['draft_note']})", default=default)
     print(f"\n   {D}K/V cache: {info['kv']} (8 bits" + (", the q8_0 rule" if info["kv"] != "q8_0" else "") + f").{N}")
-    lower = draft and info.get("ctx_draft")             # a model whose drafting needs a lower context (Inkling 2 Mini)
-    key = "engine=polystrata" + (",small-card" if small else "") + (",draft" if lower else "")
+    draft_max = info.get("ctx_max_draft") if draft else None   # less holds with drafting on (Inkling 2 Mini)
+    key = "engine=polystrata" + (",small-card" if small else "") + (",draft" if draft_max else "")
     last = st.get("_tried", {}).get(f"{model['name']}|{key}") or mem.get("ctx", {}).get(key)
     native = gguf_meta(model["path"]).get("context_length")
-    suggested = info["ctx_draft"] if lower else info["ctx"]
+    suggested = min(info["ctx"], draft_max or info["ctx"])
+    held, held_src = (draft_max or info.get("ctx_max")), "measured by the lab" + (" with drafting off" if info.get("ctx_max_draft") and not draft else "")
     print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
     mine = tuned_for(f"{model['name']}|{poly_tune_key(draft, small)}")      # llm-tune on this machine, these settings
     if mine and mine.get("suggested"):
-        suggested = mine["suggested"]
+        suggested = min(mine["suggested"], POLY_CEILING)
         print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): {suggested:,} tokens held through a full prompt")
         if mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
-        if last and last > suggested:                    # more than holds here: it would fail once a request grows that long
-            print(f"   {D}You used {last:,} last time, more than holds here: {suggested:,} is proposed.{N}"); last = None
+        if (mine.get("max_ctx") or 0) > suggested: held, held_src = mine["max_ctx"], "held here"
+        elif mine.get("ladder_top", 0) > suggested: held = None                       # larger ones were measured here and did not hold
     else:
         if mine: print(f"   {R}Measured on this machine (llm-tune, {mine.get('measured', '')}): {mine.get('note') or 'no context held'}{N}")
-        if lower:
-            print(f"   {suggested:,} tokens with drafting on: measured by the lab on a card and RAM like this laptop's ({info['ctx']:,} with it off)")
-        else:
-            print(f"   {info['ctx']:,} tokens: " + ("measured by the lab on a card and RAM like this laptop's" if info["ctx_src"] == "measured"
-                                                   else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
-        print(f"   {D}llm-tune measures what holds on this laptop (a 262,144-token check takes about 15 minutes).{N}")
+        print(f"   {suggested:,} tokens: " + ("the kit's default ceiling, measured by the lab on a card and RAM like this laptop's"
+                                             + (" (with drafting on)" if draft_max else "") if info["ctx_src"] == "measured"
+                                             else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
+        print(f"   {D}llm-tune measures what holds on this laptop (131,072 tokens: about 7 minutes).{N}")
+    limit = suggested
+    if held and held > suggested:                       # Kyle 11-28: more only when asked for, saying what it costs
+        print(f"   More is possible: up to {held:,} tokens ({held_src}). A larger context was not shown to help yet, and"
+              f" {suggested:,} leaves more of the model's experts on the GPU, so it writes faster deep in a conversation.")
+        if yes(f"Use up to {held:,} tokens instead?", default=bool(mem.get("more_ctx"))):
+            suggested = limit = held
+        mem["more_ctx"] = suggested > POLY_CEILING
+    if last and last > limit:                            # more than proposed now: it could fail once a request grows that long
+        print(f"   {D}You used {last:,} last time; {suggested:,} is proposed now.{N}"); last = None
     if last: print(f"   You used {last:,} last time.")
     while True:
         v = ask("Context", default=str(last or suggested))
@@ -1896,7 +1909,7 @@ def inventory(st):
 # A line or two on each model for the selector (Kyle 11-27): what is known so far, hedged where it is early. The first
 # matching file name prefix wins (the Uncensored edit before Bonsai 2.5 itself).
 BLURBS = [
-    (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 11 of 16 problems in our tests on a laptop like this."),
+    (("Inkling-2-Mini",), "The newest model here, and fast: in our tests it solved 11 of 16 problems at its full context, 8 at 131K; more tests running."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned for coding, good at finding a bug's cause; it solved 4 of 16 test problems at a hotter setting than the kit's."),
     (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size, and about the same context, measured on this kind of card."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
