@@ -1612,8 +1612,8 @@ def kit_json():
 
 
 def driver_entry(mode):
-    """kit.json's task-driver entry for this interaction mode in the default setup."""
-    d = next(s for s in kit_json()["setups"] if s.get("default"))
+    """kit.json's task-driver entry for this interaction mode in the task-driver setup."""
+    d = next(s for s in kit_json()["setups"] if s["id"] == "task-driver")
     return next(p for p in d["plugins"] if "task-driver" in p["file"] and mode in p.get("modes", ["autonomous", "plan-first", "interactive"]))
 
 
@@ -1717,10 +1717,10 @@ class TestDefaultSetup(unittest.TestCase):
     counts."""
     SHA = "e182a1e7bb05f317d80e1106c97c354ae2c5467bff76cd75679a09911fe31cc4"   # the lab's task-driver-0.4.2-2.js (its v4.2.1 key)
 
-    def test_the_driver_setup_is_the_default_with_v421(self):
+    def test_the_driver_setup_has_v421(self):
         k = kit_json()
-        d = next(s for s in k["setups"] if s.get("default"))
-        self.assertEqual((d["id"], d["name"], k["setup"]), ("task-driver", "task driver v4.2.1 + v1.2 prompt", d["name"]))
+        d = next(s for s in k["setups"] if s["id"] == "task-driver")
+        self.assertEqual(d["name"], "task driver v4.2.1 + v1.2 prompt")
         files = [p["file"] for p in d["plugins"]]
         self.assertEqual(files, ["plugins/system-prompt.js", "plugins/opencode-task-driver-0.4.2-2.js", "plugins/interaction-mode.js"])
         sp, drv = d["plugins"][0], d["plugins"][1]
@@ -1732,8 +1732,8 @@ class TestDefaultSetup(unittest.TestCase):
         self.assertTrue(body.startswith(b"// opencode-task-driver 0.4.2-2 -- built from"), body[:80])
         for old in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js"):
             self.assertFalse(os.path.exists(os.path.join(KIT, old)), old)              # no longer shipped
-        light = next(s for s in k["setups"] if not s.get("default"))
-        self.assertIn("much more reliable on complex tasks, but can take much longer", light["ask"])
+        light = next(s for s in k["setups"] if s["id"] == "standard")
+        self.assertIn("did better in our tests, but can take much longer", light["ask"])              # asked for Inkling 2 Mini
         self.assertIn("plugins/compaction-anchor.js", [p["file"] for p in light["plugins"]])
 
     def test_each_session_gets_the_driver_of_its_mode(self):
@@ -1753,21 +1753,72 @@ class TestDefaultSetup(unittest.TestCase):
         self.assertEqual(L.setup_label("standard", "plan-first"), "v1.2 prompt + checklist + reinsert, plan first (untested)")
 
     def test_an_answer_from_before_the_switch_no_longer_counts(self):
+        """Per model now (Kyle 11-28): the setup a model gets by default, the other one a yes / no question, the answer
+        remembered for that model; an answer given while that model had another default no longer counts."""
         class TTY:
             def isatty(self): return True
         asked, answers, saved = [], [], []
         def fake_yes(q, default=True):
-            asked.append(default); v = answers.pop(0); return default if v is None else v
-        st = {"setup": "standard"}                                 # saved under the old default (the driver was off)
+            asked.append((q, default)); v = answers.pop(0); return default if v is None else v
+        INK, B25 = "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
+        st = {"setup": "task-driver", "setup_default": "task-driver"}         # a kit-wide answer from before: no longer counts
         with mock.patch.object(L.sys, "stdin", TTY()), mock.patch.object(L, "yes", fake_yes), \
-             mock.patch.object(L, "save_state", lambda x: saved.append(dict(x))), mock.patch("builtins.print"):
-            answers[:] = [None]; self.assertEqual(L.choose_setup(st), "task-driver")      # Enter: the new default
-            answers[:] = [True]; self.assertEqual(L.choose_setup(st), "standard")         # she picks the lighter one
-            answers[:] = [None]; self.assertEqual(L.choose_setup(st), "standard")         # remembered now
-        self.assertEqual(asked, [False, False, True])
-        self.assertEqual(saved[-1], {"setup": "standard", "setup_default": "task-driver"})
-        self.assertEqual(L.choose_setup({"setup": "standard"}), "task-driver")               # no terminal: the same rule
-        self.assertEqual(L.choose_setup({"setup": "standard", "setup_default": "task-driver"}), "standard")
+             mock.patch.object(L, "save_state", lambda x: saved.append(json.loads(json.dumps(x)))), mock.patch("builtins.print"):
+            answers[:] = [None]; self.assertEqual(L.choose_setup(st, model=B25), "standard")      # Enter: this model's default
+            answers[:] = [True]; self.assertEqual(L.choose_setup(st, model=B25), "task-driver")   # the driver turned on for it
+            answers[:] = [None]; self.assertEqual(L.choose_setup(st, model=B25), "task-driver")   # remembered for that model
+            answers[:] = [None]; self.assertEqual(L.choose_setup(st, model=INK), "task-driver")   # Inkling: the driver
+            answers[:] = [True]; self.assertEqual(L.choose_setup(st, model=INK), "standard")      # the lighter one turned on
+        self.assertEqual([d for q, d in asked], [False, False, True, False, False])
+        self.assertTrue(all("task driver" in q.lower() for q, d in asked))
+        self.assertEqual(saved[-1]["models"][B25], {"setup": "task-driver", "setup_default": "standard"})
+        self.assertEqual(saved[-1]["models"][INK], {"setup": "standard", "setup_default": "task-driver"})
+        self.assertEqual(L.choose_setup({}, model=B25), "standard")                                # no terminal: the model's default
+        self.assertEqual(L.choose_setup({"models": {B25: {"setup": "task-driver", "setup_default": "task-driver"}}}, model=B25), "standard")
+        self.assertEqual(L.choose_setup({"models": {B25: {"setup": "task-driver", "setup_default": "standard"}}}, model=B25), "task-driver")
+
+
+class TestSetupPerModel(unittest.TestCase):
+    """Kyle 11-28 (the kit mirrors the lab's runs; pending the lab's paired evidence): the lab runs Inkling 2 Mini on
+    task driver v4.2.1 + v1.2 and every other model on v1.2 + the compaction plugin (checklist + reinsert), no driver:
+    under v4.2.1 the weaker models split single bugs into several tasks. The kit's default setup follows the model, and
+    no session ever runs without the driver or the compaction plugin."""
+    MODELS = ("Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-Q2_K_XL.gguf", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+              "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf", "Qwen3.8-27B-UD-IQ1_S.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
+              "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw", None)
+
+    def test_kit_json_names_the_setup_per_model(self):
+        k = kit_json()
+        d = next(s for s in k["setups"] if s.get("default"))
+        self.assertEqual((d["id"], k["setup"]), ("standard", d["name"]))                       # every model but Inkling
+        self.assertEqual([(m["prefix"], m["setup"]) for m in k["model_setups"]], [("Inkling-2-Mini", "task-driver")])
+        for m in self.MODELS:
+            self.assertEqual(L.default_setup_for(m), "task-driver" if m and m.startswith("Inkling") else "standard", m)
+
+    def test_every_session_has_the_driver_or_the_compaction_plugin(self):
+        for m in self.MODELS:
+            for mode in L.MODES:
+                cfg = json.loads(L.session_config({"models": {}}, L.choose_setup({}, model=m), mode))
+                files = [f.rsplit("/", 1)[-1] for f, o in cfg["plugin"]]
+                driver = any("task-driver" in f for f in files)
+                anchor = any(f.endswith("/compaction-anchor.js") and "reinsert" in (o.get("parts") or []) for f, o in cfg["plugin"])
+                self.assertTrue(driver != anchor, (m, mode, files))
+                self.assertEqual(driver, bool(m and m.startswith("Inkling")), (m, mode))
+
+    def test_check_kit_refuses_a_model_setup_it_cannot_resolve(self):
+        k = kit_json()
+        self.assertEqual(C.check(k), [])
+        bad = dict(k, model_setups=[{"prefix": "Inkling-2-Mini", "setup": "nope"}])
+        self.assertTrue(any("model_setups" in x and "nope" in x for x in C.check(bad)), C.check(bad))
+        bad = dict(k, model_setups=[{"prefix": "", "setup": "task-driver"}])
+        self.assertTrue(any("model_setups" in x for x in C.check(bad)))
+        noask = json.loads(json.dumps(k)); next(s for s in noask["setups"] if s.get("default")).pop("ask", None)
+        self.assertTrue(any("ask" in x for x in C.check(noask)))                                 # each setup is some model's other choice
+
+    def test_the_launcher_and_attach_pass_the_model(self):
+        import inspect
+        self.assertIn('choose_setup(st, model=model["name"])', inspect.getsource(L.main))
+        self.assertIn("choose_setup(st, model=name)", inspect.getsource(L.attach))
 
 
 @unittest.skipUnless(NODE, "node is not installed")

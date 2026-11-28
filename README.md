@@ -30,11 +30,12 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   - v1.2's own test results are still to come. Its earlier versions are measured: the numbers above are for v1 and v1.1.
   - When opencode summarizes a long session, the model is now told "Continue with the task." Before, it was told to continue or to stop and ask.
 - **After a summary, the request comes back.** The original request returns word for word, along with a checklist of which of its items are done. That is the setup the new models are being tested with.
-- **The task driver is on by default, now at version v4.2.1, with the v1.2 prompt.** When a request holds several separate tasks (bugs to fix, features to build, questions to research), it has the model file them as a task list first, then work through them one at a time. It is much more reliable on complex tasks, but can take much longer. v4.2.1 is the version the lab's current tests run (its file is `plugins/opencode-task-driver-0.4.2-2.js`).
+- **The setup now follows the model.** Inkling 2 Mini runs with the task driver v4.2.1 and the v1.2 prompt. Every other model runs with the v1.2 prompt and the compaction plugin (the lighter setup), without the driver. That is how the lab now runs them: with the driver, the other models often split a single bug into several tasks (for the EXL3 model 3 of 3 single-bug runs, for Bonsai 2.5 27B 4 of 13, two of which ran out of time), and Inkling 2 Mini did not. At each start the launcher offers the other setup, and remembers your answer for that model.
+- **The task driver is now at version v4.2.1, with the v1.2 prompt.** When a request holds several separate tasks (bugs to fix, features to build, questions to research), it has the model file them as a task list first, then work through them one at a time. It is much more reliable on complex tasks, but can take much longer. v4.2.1 is the version the lab's current tests run (its file is `plugins/opencode-task-driver-0.4.2-2.js`).
   - What is new since 0.4.1: a request with one task gets no task list at all. Once the model has started a list, it files the tasks before any other tool runs. If it cannot (three refused calls, or three filings that fail), the list is dropped and it works the request in one piece.
   - So far its gains were measured on a desktop GPU, on tests that each hold several bugs, with an earlier version (0.3): Qwen3.8-27B fixed 33 of 36 bugs with it against 22 of 36 without, and Qwen3.8 Flash-Next 33 of 36 against 28 of 36.
   - In plan first and interactive (both untested), your typed answers join the request instead of starting a new one. See *How the agent works*.
-  - At each start the launcher offers the lighter setup instead: the v1.2 prompt with the compaction plugin, without the driver. The driver is the default even if you said no to it before the last update.
+  - An answer from before this update about which setup to use no longer counts: each model starts on its own default.
 - **`llm-tune` runs the fit test and the speed test separately.** For any model you can run either one. The fit test now also checks system RAM. It measures every model with MTP off, and with MTP on when it has an MTP head, including a head that comes as a separate file (the Qwen3.8-27B files). When MTP on does not fit, it measures MTP off right after.
 - **A newer llama.cpp build, PrismML prism-b12232** (released 2026-11-26). After this update the launcher offers to run `setup.sh`, which installs it. The contexts measured on 11-27 under *What was measured* come from this build; the older numbers there, and the speed tables, from the build before, prism-b12178. `llm-tune --fit` measures what fits on the laptop itself.
 - **A second engine, EXL3 (experimental).** It runs Qwen3.8-27B squeezed to 1.75 bits per weight. It is optional, and our tests of it are still running. See *EXL3 models (experimental)*.
@@ -167,7 +168,7 @@ It asks, in order:
    - It remembers the context that worked for each model.
    - It then picks the K/V cache: q8_0 where it holds that context, q4_0 above that. It says how far q8_0 goes, and whether that number was measured or estimated.
 
-5. **The lighter setup:** *Use the lighter setup, without the task driver? The task driver is much more reliable on complex tasks, but can take much longer.* The default is no (the driver), or your answer from last time.
+5. **The other setup:** each model has a default setup, and the launcher offers the other one. For Inkling 2 Mini it asks *Use the lighter setup, without the task driver?*; for every other model, *Use the task driver?* The default is no (the model's own setup), or your answer from last time for that model.
 6. **How the agent should work:** *(a) as autonomously as possible*, *(p) plan first* or *(i) interactive*. Type `a`, `p` or `i`. The default is autonomous, or your answer from last time. See *How the agent works*.
 
 If the model server fails to start:
@@ -190,7 +191,7 @@ Plan first and interactive each replace the prompt's *Questions* section with th
 - **Switching:** answer the launcher's question, or type `/autonomous`, `/plan-first` or `/interactive` in opencode. A switch applies to the current session; a new session (`/new`) starts in the mode you chose in the launcher.
 - **The command sends a message.** A notice shows which mode is on. The model gets a one-line note that the mode changed, replies, and carries on with any work in progress. After `/plan-first`, it asks its questions first if it has any.
 - **A switch costs one slow reply.** It changes the system prompt, which comes before the whole conversation, so the next reply reads the conversation again. The same happens once when plan first's planning ends. On a model that runs partly from system RAM, that can take minutes in a long session.
-- **With the task driver (the default),** every mode runs v4.2.1, and the driver follows the mode:
+- **With the task driver (Inkling 2 Mini's default),** every mode runs v4.2.1, and the driver follows the mode:
   - **Autonomous:** anything you type is a new request, with its own check for whether it needs a task list.
   - **Plan first and interactive:** before the model has filed a task list, your answer is added to your request. During a task, it is kept as a note on that task. While you are there to answer, the driver sends no prompts of its own to make the model carry on. After plan first's planning, it works as in autonomous mode.
   - **Switching inside opencode** with `/interactive`, `/plan-first` or `/autonomous` works the same way: the driver follows the switch.
@@ -470,7 +471,7 @@ Where a model's file carries its makers' sampling, the launcher uses those value
   - **No cap on the length of one answer** (`OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX`). The model entry's output limit is the whole context.
   - **The interaction-mode plugin** (`plugins/interaction-mode.js`), started in the mode you chose. In autonomous mode it changes nothing in the prompt and leaves the question tool out. Plan first and interactive (untested) replace the prompt's *Questions* section. It adds the `/autonomous`, `/plan-first` and `/interactive` commands, and records each switch in `~/.local/share/opencode/interaction-mode/`.
 
-- **With the lighter setup,** the session gets a different set:
+- **With the lighter setup (every other model's default),** the session gets a different set:
   - the same v1.2 system prompt;
   - **"Continue with the task."** in place of opencode's automatic "continue, or stop and ask" turn after it summarizes a long session;
   - **two parts of the compaction-anchor plugin** (`plugins/compaction-anchor.js`), which act only after a summary:
@@ -478,6 +479,7 @@ Where a model's file carries its makers' sampling, the launcher uses those value
     - a task checklist that marks each item of the request as done, in progress, or not started. The model is asked to make its todo list match it.
   - Each time a session is summarized, the plugin also saves the whole conversation so far to a text file in `~/.local/share/opencode/history/`.
   - the same interaction-mode plugin, and no cap on the length of one answer.
+  - In plan first and interactive (untested), what you type is part of the conversation as usual, never a new task. After a summary, though, only your first request is repeated word for word: an answer you typed later is kept only as the summary words it.
 - **`~/.config/llm-launch/`:** your choices (the RAM budget among them), downloaded plugins, and `llm-tune`'s measurements.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
 - **`~/polystrata/`:** PolyStrata, if you installed it, with each model's tokenizer, made once from the model file.

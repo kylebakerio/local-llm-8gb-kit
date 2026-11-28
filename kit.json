@@ -4,8 +4,11 @@
     "A new tested setup is an edit here plus a push; llm-launch offers the update at its next start on each machine.",
     "setup_version: raise it when setup.sh gains a step every machine must run (a new llama.cpp build, say); opencode: the",
     "version these plugins were tested with. After an update, the launcher offers to run setup.sh when either one moved on.",
-    "setups: the first with default true is used unless the person turns another on; every other setup is a yes / no",
-    "question at each start (its 'ask' text), the answer remembered. 'setup' (top level) is the default setup's name.",
+    "setups: each model gets one by default: the setup its 'model_setups' entry names (the first whose 'prefix' starts the",
+    "model's file name), else the one with default true; every other setup is a yes / no question at each start (its 'ask'",
+    "text), the answer remembered for that model. 'setup' (top level) is the default setup's name. Today (Kyle 11-28, as",
+    "the lab runs them): Inkling 2 Mini gets the task driver; every other model the v1.2 prompt with the compaction plugin",
+    "(checklist + reinsert), no driver. Every session has one of the two.",
     "Plugin source: 'file' = a file in this repo (with 'sha256': it must match), or 'url' + 'sha256' = downloaded once into",
     "~/.config/llm-launch/plugins/ (kept only if the checksum matches). In option values, {kit} is this folder and {state}",
     "is ~/.config/llm-launch. A replacement system prompt is a text file in prompts/, passed to plugins/system-prompt.js as",
@@ -24,14 +27,18 @@
     "section. The launcher asks at each start which mode to start in and passes it as the plugin's 'default'.",
     "Before pushing a change here: python3 check-kit.py --fetch"
   ],
-  "setup": "task driver v4.2.1 + v1.2 prompt",
+  "setup": "v1.2 prompt + checklist + reinsert",
+  "model_setups": [
+    {"prefix": "Inkling-2-Mini", "setup": "task-driver",
+     "why": "the lab runs Inkling 2 Mini on task driver v4.2.1; under it the other models split single bugs into several tasks"}
+  ],
   "setup_version": 4,
   "opencode": "1.18.34",
   "setups": [
     {
       "id": "task-driver",
-      "default": true,
       "name": "task driver v4.2.1 + v1.2 prompt",
+      "ask": "Use the task driver? It has the model file a request with several tasks as a task list, then work them one at a time. In our tests it split single bugs into several tasks for models other than Inkling 2 Mini, which made them slower",
       "plugins": [
         {
           "name": "system prompt v1.2 (in place of opencode's own instructions; the task driver handles the turn after a summary)",
@@ -57,8 +64,9 @@
     },
     {
       "id": "standard",
+      "default": true,
       "name": "v1.2 prompt + checklist + reinsert",
-      "ask": "Use the lighter setup, without the task driver? The task driver is much more reliable on complex tasks, but can take much longer",
+      "ask": "Use the lighter setup, without the task driver? With this model the task driver did better in our tests, but can take much longer",
       "plugins": [
         {
           "name": "compaction-anchor (checklist + reinsert: after a summary, a task checklist and the original request word for word)",

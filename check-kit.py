@@ -169,10 +169,17 @@ def check(kit, fetch=False):
     if len(set(ids)) != len(ids) or not all(ids): bad.append("every setup needs its own id")
     sha_cache = {}
     for s in sets:
-        if not s.get("default") and not s.get("ask"): bad.append(f"setup {s.get('id')}: needs an 'ask' text (the launcher's question)")
+        if (not s.get("default") or kit.get("model_setups")) and not s.get("ask"):
+            bad.append(f"setup {s.get('id')}: needs an 'ask' text (the launcher's question)")
         if not s.get("name"): bad.append(f"setup {s.get('id')}: needs a name")
         for p in s.get("plugins") or []: check_plugin(p, fetch, bad, sha_cache)
         check_setup(s, bad)
+    known = set(ids)
+    for e in kit.get("model_setups") or []:       # a model's own default setup (Kyle 11-28): a file-name prefix -> a setup id
+        if not (isinstance(e, dict) and isinstance(e.get("prefix"), str) and e["prefix"].strip()):
+            bad.append(f"kit.json model_setups: an entry needs a non-empty 'prefix' (a model file name's start): {e}")
+        elif e.get("setup") not in known:
+            bad.append(f"kit.json model_setups: {e['prefix']} names setup {e.get('setup')!r}, which kit.json does not have")
     return bad
 
 

@@ -1333,22 +1333,36 @@ def fetch_plugins(kit=None, quiet=False):
     return out
 
 
-def choose_setup(st, kit=None):
-    """Which of kit.json's setups this session uses: the default, or another one the person turns on (each non-default
-    setup is a yes / no question with its own description; the answer is remembered as the next default). An answer
-    given while another setup was the kit's default no longer counts: a kit update that makes a new setup the default
-    reaches everyone, and the question still offers the other one at each start."""
+def default_setup_for(model=None, kit=None):
+    """The setup a model gets by default (Kyle 11-28: as the lab runs it): the first kit.json "model_setups" entry whose
+    prefix starts the model's file (or folder) name, else the kit's default setup."""
+    kit = kit or load_kit()
     sets = kit_setups(kit)
-    remembered = st.get("setup") if st.get("setup_default") == sets[0]["id"] else None
-    cur = setup_of(remembered, kit)
+    ids = {s["id"] for s in sets}
+    for e in kit.get("model_setups") or []:
+        if model and e.get("prefix") and model.startswith(e["prefix"]) and e.get("setup") in ids: return e["setup"]
+    return sets[0]["id"]
+
+
+def choose_setup(st, kit=None, model=None):
+    """Which of kit.json's setups this session uses: the model's default (default_setup_for), or another one the person
+    turns on (each other setup is a yes / no question with its own description; the answer is remembered for that model
+    as its next default). An answer given while that model had another default no longer counts: a kit update that
+    gives a model a new default reaches everyone, and the question still offers the other one at each start."""
+    sets = kit_setups(kit)
+    dflt = default_setup_for(model, kit)
+    mem = ((st.get("models") or {}).get(model) or {}) if model else st
+    remembered = mem.get("setup") if mem.get("setup_default") == dflt else None
+    cur = setup_of(remembered or dflt, kit)
     if len(sets) < 2 or not sys.stdin.isatty(): return cur["id"]
     def keep(sid):
-        st["setup"] = sid; st["setup_default"] = sets[0]["id"]; save_state(st); return sid
+        m = st.setdefault("models", {}).setdefault(model, {}) if model else st
+        m["setup"] = sid; m["setup_default"] = dflt; save_state(st); return sid
     print()
-    for s in sets[1:]:
+    for s in [x for x in sets if x["id"] != dflt]:
         if yes(f"{B}{s.get('ask') or 'Use ' + s.get('name', s['id'])}{N}", default=cur["id"] == s["id"]):
             return keep(s["id"])
-    return keep(sets[0]["id"])
+    return keep(dflt)
 
 
 MODES = ("autonomous", "plan-first", "interactive")
@@ -2179,7 +2193,7 @@ def attach(port):
     name = os.path.basename(path.rstrip("/")); mid = model_id(name)
     print(f"Model server on port {port}: {name}, {ctx:,} tokens of context")
     st = load_state()
-    sid = choose_setup(st)
+    sid = choose_setup(st, model=name)
     mode = choose_mode(st)
     sid = usable_setup(sid, mode=mode)
     prov = update_opencode_config(mid, f"{name} ({ctx // 1000}k)", ctx, port)
@@ -2234,7 +2248,7 @@ def main():
     poly = engine_of(model) == "polystrata"
     while True:
         c = choose_exl3(st, model) if exl else choose_poly(st, model) if poly else choose(st, model)
-        sid = choose_setup(st)
+        sid = choose_setup(st, model=model["name"])
         mode = choose_mode(st)
         sid = usable_setup(sid, mode=mode)
         port = DEFAULT_PORT
