@@ -83,7 +83,10 @@ DEFAULT_PORT = 8080
 RECOMMENDED = {
     "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf":      {"mtp_off": 97280, "mib_per_1k": 18.55},                  # held 100352 (on the laptop itself)
     # q8: the contexts the 8-bit (q8_0) K/V cache held there, measured (with MTP off / on)
-    "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf":  {"mtp_off": 97280, "mtp_on": 50176, "mib_per_1k": 18.55,
+    # mtp_default False (Kyle 11-28): MTP off at the full context. On the same 3 problems, MTP on both ways and only the
+    # context differing, the 50K runs compacted 6-15 times against 0-2 at 97K, wrote about twice the tokens and took 1.7-
+    # 3.4x as long, for the same quality (2/3 both). To be revisited with drafting + the 2-bit K/V cache.
+    "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf":  {"mtp_off": 97280, "mtp_on": 50176, "mib_per_1k": 18.55, "mtp_default": False,
                                                 "q8": {"mtp_off": 53248, "mtp_on": 26624}},              # held 101376 / 52224
     "Ornith-1.5-9B-Q4_K_M.gguf":               {"mtp_off": 249856, "mtp_on": 180224, "mib_per_1k": 9.77}, # max 254976 / 185344 (earlier limit)
     # used_mib: the GPU memory these used at that context (q4_0), where the model's own maximum, not the card, set the
@@ -98,11 +101,11 @@ RECOMMENDED = {
     # (Bonsai 2 27B was measured too, and dropped 11-25: Bonsai 2.5 27B does as well and adds images and MTP)
     # the uncensored edit of Bonsai 2.5 27B (kelsey1337's MTP repack), measured with MTP off and on; MTP off: the lower
     # of two fits in the limit (100,352 held in one, 96,256 in the other)
-    "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"mtp_off": 96256, "mtp_on": 50176, "mib_per_1k": 18.55},   # held 96256 / 53248
+    "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"mtp_off": 96256, "mtp_on": 50176, "mib_per_1k": 18.55, "mtp_default": False},   # held 96256 / 53248
     # Qwen3.8-27B in 1 bit (unsloth). Its MTP head is a separate 1.3 GB file. Measured in the limit with it: IQ1_S holds
     # 16,384 tokens (MTP off by default: "mtp_default", pending Kyle's ruling), IQ1_M none ("mtp_no_fit": not offered,
     # unless llm-tune measures that it fits on this machine)
-    "Qwen3.8-27B-UD-IQ1_S.gguf":               {"mtp_off": 84992, "mtp_on": 16384, "mib_per_1k": 18.55, "mtp_default": False},  # held 87040 / 18432
+    "Qwen3.8-27B-UD-IQ1_S.gguf":               {"mtp_off": 84992, "mtp_on": 16384, "mib_per_1k": 18.55, "mtp_default": False, "mtp_pending": True},  # held 87040 / 18432
     "Qwen3.8-27B-UD-IQ1_M.gguf":               {"mtp_off": 57344, "mtp_on": None, "mib_per_1k": 18.55, "mtp_no_fit": True},     # held 60416 / none
 }
 # What the lab measured for MTP's writing speed (tokens/s written, MTP on vs off; Kyle 11-27: drafting is never on by
@@ -110,8 +113,8 @@ RECOMMENDED = {
 # first matching file name prefix wins. Drafting on with a smaller context is a default under test: it goes if it costs
 # answer quality or total time.
 MTP_SPEED = [
-    ("Ternary-Bonsai-2.5-27B-Uncensored", "measured faster: 57 vs 34 tokens/s written"),   # in the limit, both at 50,176
-    ("Ternary-Bonsai-2.5-27B", "measured faster: 62 vs 34 tokens/s written"),          # in the calibrated limit, at 50,176 / 97,280
+    ("Ternary-Bonsai-2.5-27B-Uncensored", "it writes faster (57 vs 34 tokens/s), but the smaller context it leaves made our runs take 2 to 3 times longer overall"),
+    ("Ternary-Bonsai-2.5-27B", "it writes faster (62 vs 34 tokens/s), but the smaller context it leaves made our runs take 2 to 3 times longer overall"),
     ("Ternary-Bonsai-2-9B", "measured faster: 136 vs 116 tokens/s written"),
     ("Qwen3.8-27B-UD-IQ1_S", "measured faster: 36 vs 27 tokens/s written"),            # in the limit, at 16,384 / 84,992
 ]
@@ -2157,13 +2160,13 @@ def choose(st, model, ask_ctx=True):
         # Kyle 11-27: on by default, with the context that fits beside it; off, with more context, is the option (the answer
         # given is kept: "draft"). Off where MTP leaves too little room for context on 8 GB.
         tight = bool(rec) and rec.get("mtp_off") and "mtp_on" in rec and not rec["mtp_on"]
-        if rec.get("mtp_default") is False and on and off:   # pending Kyle's ruling: MTP leaves little context here
-            print(f"   {D}With MTP on, an 8 GB card holds only {on:,} tokens of context, so MTP off is suggested.{N}")
+        if rec.get("mtp_default") is False and on and off:   # Bonsai 2.5 (Kyle 11-28); the 1-bit files: pending his ruling
+            print(f"   {D}With MTP on, an 8 GB card holds only {on:,} tokens of context ({off:,} with it off), so MTP off is suggested.{N}")
         default = mem.get("draft", rec.get("mtp_default", not tight))
         # llm-tune's fit test on this machine: MTP on did not fit (the GPU, or system RAM) but MTP off did -> off
         t_on, t_off = (tuned_for(f"{model['name']}|{setting_key(model['name'], m, mem.get('images_gpu', False), proj)}") for m in (True, False))
-        if (tight or rec.get("mtp_default") is False) and t_on and t_on.get("suggested"):   # llm-tune found MTP on fits here: on,
-            default = mem.get("draft", True)                                                  # as before (the IQ1 defaults: pending Kyle)
+        if (tight or rec.get("mtp_pending")) and t_on and t_on.get("suggested"):   # llm-tune found MTP on fits here: on, as before
+            default = mem.get("draft", True)                                         # (the 1-bit files' defaults: pending Kyle)
         if t_on and not t_on.get("suggested") and t_off and t_off.get("suggested"):
             default = False
             print(f"   {R}Measured on this machine (llm-tune): with MTP on it does not fit{N} ({t_on.get('note') or 'not even at 4,096 tokens'});"

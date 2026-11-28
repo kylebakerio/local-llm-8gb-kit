@@ -1234,7 +1234,7 @@ class TestKyleFeedback1127(unittest.TestCase):
 
     def test_drafting_is_on_by_default_with_the_context_beside_it(self):
         with tempfile.TemporaryDirectory() as t:
-            for name, on, off in (("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", 50176, 97280), ("Ornith-1.5-9B-Q4_K_M.gguf", 180224, 249856)):
+            for name, on, off in (("Ornith-1.5-9B-Q4_K_M.gguf", 180224, 249856),):        # Bonsai 2.5: off by default since 11-28 (TestBonsaiMtpOff)
                 p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35", "qwen35.nextn_predict_layers": 1})
                 m = {"path": p, "name": name, "size": 1, "dir": t, "repo": "x"}
                 asked = []
@@ -1246,7 +1246,7 @@ class TestKyleFeedback1127(unittest.TestCase):
                     c = L.choose({"models": {name: {"draft": False}}}, m)                   # an answer given is kept
                     self.assertEqual((c["mtp"], c["ctx"]), (False, off), name)
                 self.assertTrue(any("off: more context" in q for q, d in asked), asked)
-                self.assertTrue(any(("measured faster" if "Bonsai" in name else "not measured yet") in q for q, d in asked), asked)
+                self.assertTrue(any("not measured yet" in q for q, d in asked), asked)
 
     def test_a_file_from_another_revision_comes_from_there(self):
         import hashlib, io
@@ -1304,7 +1304,7 @@ class TestCalibratedContexts1127(unittest.TestCase):
 
     def test_a_measured_context_says_tested_and_an_estimated_one_says_so(self):
         c, asked, text = self.choose(self.B25M)
-        self.assertEqual((c["mtp"], c["ctx"]), (True, 50176))
+        self.assertEqual((c["mtp"], c["ctx"]), (False, 97280))                  # MTP off by default (Kyle 11-28)
         self.assertIn("Tested to fit", text); self.assertNotIn("stimated", text.split("K/V cache")[0])   # measured: no estimate mark
         self.assertIn("62 vs 34", asked[0][0])
         printed = []                                   # the EXL3 model's MTP-on context is estimated: its lines say so
@@ -1315,9 +1315,9 @@ class TestCalibratedContexts1127(unittest.TestCase):
         self.assertIn("25,600 tokens with MTP on (estimated)", "\n".join(printed))
         self.assertIn("Estimated from the lab's measurements for an 8 GB card: 25,600", "\n".join(printed))
         c, asked, text = self.choose(self.UNC)
-        self.assertEqual((c["mtp"], c["ctx"]), (True, 50176))
+        self.assertEqual((c["mtp"], c["ctx"]), (False, 96256))
         self.assertIn("Tested to fit", text)
-        self.assertIn("measured faster: 57 vs 34", asked[0][0])               # its own writing speeds, measured in the cap
+        self.assertIn("57 vs 34", asked[0][0])                                 # its own writing speeds, measured in the cap
 
     def test_mtp_is_off_where_its_head_leaves_too_little_room(self):
         c, asked, text = self.choose("Qwen3.8-27B-UD-IQ1_S.gguf", nextn=0, head=True)
@@ -1740,6 +1740,42 @@ class TestAtomicChatInkling(unittest.TestCase):
         self.assertEqual((c["ctx"], c["mtp"]), (131072, False))
         self.assertIn("expected from stock Inkling 2 Mini", "\n".join(printed))
         self.assertNotIn("Use up to", "\n".join(printed))
+
+
+class TestBonsaiMtpOff(unittest.TestCase):
+    """Kyle 11-28: Bonsai 2.5 27B (stock and Uncensored) defaults to MTP off at its full measured context (97,280 /
+    96,256); MTP on stays an option at 50,176. On the same 3 problems, MTP on both ways and only the context differing,
+    the 50K runs compacted 6-15 times against 0-2 at 97K, wrote about twice the tokens and took 1.7-3.4x as long, for
+    the same quality (2/3 both): MTP's faster writing did not make up for the extra work."""
+    def choose(self, name, tuned=None, mem=None):
+        with tempfile.TemporaryDirectory() as t:
+            p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35", "qwen35.nextn_predict_layers": 1})
+            m = {"path": p, "name": name, "size": 1, "dir": t, "repo": "x"}
+            asked, printed = [], []
+            with mock.patch.object(L, "load_tuned", lambda: tuned or {}), mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
+                 mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+                c = L.choose({"models": {name: mem}} if mem else {}, m)
+            return c, [(q, d) for q, d in asked if "MTP" in q], "\n".join(printed)
+
+    def test_off_by_default_at_the_full_context(self):
+        for name, off in (("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", 97280), ("Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf", 96256)):
+            self.assertIs(L.RECOMMENDED[name]["mtp_default"], False)
+            c, asked, text = self.choose(name)
+            self.assertEqual(([d for q, d in asked], c["mtp"], c["ctx"]), ([False], False, off), name)
+            self.assertIn("the smaller context it leaves made our runs take 2 to 3 times longer overall", asked[0][0])
+            c, asked, text = self.choose(name, mem={"draft": True})                   # turned on: its own lower context
+            self.assertEqual((c["mtp"], c["ctx"]), (True, 50176), name)
+
+    def test_a_fit_measured_here_does_not_turn_it_back_on(self):
+        name = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
+        k_on = L.setting_key(name, True, False)
+        c, asked, text = self.choose(name, tuned={f"{name}|{k_on}": {"max_ctx": 53248, "suggested": 50176}})
+        self.assertEqual([d for q, d in asked], [False])
+
+    def test_the_readme_says_so(self):
+        r = open(os.path.join(KIT, "README.md")).read()
+        self.assertIn("Bonsai 2.5 27B (both files) has MTP off by default", r)
+        self.assertIn("2 to 3 times longer overall", r)
 
 
 class TestOutputCap(unittest.TestCase):
