@@ -10,7 +10,10 @@
 //     request (given to it word for word, with the session's todo list) marked done / in progress / not started. The
 //     todo list as it stood at that moment is shown under the summary, then a line asking the model to make its todo
 //     list (todowrite) match the checklist, work from it and check it before it finishes.
-//   - "reinsert": after a summary, the first message starts with the original request, word for word.
+//   - "reinsert": after a summary, the first message starts with the original request, word for word, and (v1.1) what
+//     the user typed after it before that summary (an answer, a correction, a new request), word for word, oldest first.
+//     "checklist" gives the summarizer those later messages too. A session with nothing typed after the first request
+//     gets exactly what v1.0 gave.
 //   - "pointer": the summary ends with one line saying where the full conversation file is.
 //   - "no-stop-and-ask": the automatic turn after a summary reads "Continue with the task."
 //   - "slim": fewer fixed tokens in every request, for a small context window. Unlike the other parts it applies from the
@@ -27,6 +30,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+const VERSION = "1.1";       // 1.1: the user's later typed messages are carried through a summary as the request is
 
 const TASK_MAX = 32000;      // characters of the original request repeated after a summary
 const PARTS = ["checklist", "reinsert", "pointer", "no-stop-and-ask", "slim"];
@@ -87,7 +92,7 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
     } catch {}
   };
   const fileOf = (sid) => path.join(dir, `${sid}.md`);
-  event({ event: "loaded", directory, parts: [...parts] });
+  event({ event: "loaded", version: VERSION, directory, parts: [...parts] });
 
   async function messages(sid) {
     const r = await client.session.messages({ path: { id: sid } });
@@ -96,16 +101,32 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
     return data;
   }
 
-  // the first request of the session: the text the user typed (parts opencode added itself, such as an attached file's
-  // contents, are marked synthetic and left out)
+  // what the user typed in a message (parts opencode or a plugin added, such as an attached file's contents, the turn
+  // after a summary, or a mode switch's note, are marked synthetic and left out); "" for a summary request
+  const typedOf = (m) => m.info.role !== "user" || m.parts.some((p) => p.type === "compaction") ? ""
+    : m.parts.filter((p) => p.type === "text" && !p.synthetic && !p.ignored && p.text).map((p) => p.text).join("\n").trim();
+
+  // the first request of the session: the text the user typed
   function taskOf(msgs) {
     for (const m of msgs) {
-      if (m.info.role !== "user" || m.parts.some((p) => p.type === "compaction")) continue;
-      const text = m.parts.filter((p) => p.type === "text" && !p.synthetic && !p.ignored && p.text).map((p) => p.text).join("\n").trim();
+      const text = typedOf(m);
       if (text) return text;
     }
     return null;
   }
+
+  // v1.1: what the user typed after the first request, oldest first, up to the most recent summary request (what comes
+  // after it is still in the conversation as it is)
+  function laterOf(msgs) {
+    let end = msgs.length;
+    for (let k = msgs.length - 1; k >= 0; k--) if (msgs[k].info.role === "user" && msgs[k].parts.some((p) => p.type === "compaction")) { end = k; break; }
+    const typed = msgs.slice(0, end).map(typedOf).filter(Boolean);
+    return typed.slice(1);
+  }
+  const laterText = (later) => {
+    const t = later.join("\n\n");
+    return t.length > TASK_MAX ? t.slice(0, TASK_MAX) + "\n[...]" : t;
+  };
 
   function render(msgs, sid) {
     const out = [];
@@ -159,7 +180,7 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
     fs.writeFileSync(tmp, r.text);
     fs.renameSync(tmp, file);
     const task = taskOf(msgs);
-    known.set(sid, { task, file });
+    known.set(sid, { task, file, later: laterOf(msgs) });
     event({ event: "wrote", why, session: sid, file, bytes: Buffer.byteLength(r.text), messages: r.messages, tool_calls: r.calls,
             summaries: r.summaries, task_chars: task ? task.length : 0 });
     return known.get(sid);
@@ -169,8 +190,8 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
   async function stateOf(sid) {
     if (known.has(sid)) return known.get(sid);
     if (fs.existsSync(fileOf(sid))) {
-      const task = taskOf(await messages(sid));
-      known.set(sid, { task, file: fileOf(sid) });
+      const msgs = await messages(sid);
+      known.set(sid, { task: taskOf(msgs), file: fileOf(sid), later: laterOf(msgs) });
       return known.get(sid);
     }
     return await write(sid, "late");
@@ -191,7 +212,7 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
     todoSnap.set(sid, todos);
     return todos;
   }
-  function checklistAsk(task, todos) {
+  function checklistAsk(task, todos, later = []) {
     const out = [
       "Additional requirement for this summary, which takes precedence over the template above: start the summary with a section \"## Task checklist\", placed before \"## Objective\"; every other section follows as the template says.",
       "- One line for every distinct task, issue or requirement in the original request below, in the request's order, using the request's own numbering when it has one. A request that asks for a single thing gets a one-line checklist.",
@@ -200,6 +221,8 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
     ];
     if (todos.length) out.push("- The session's todo list is below. Use it as evidence of progress; the checklist still follows the original request.");
     out.push("", "<original-request>", task.length > TASK_MAX ? task.slice(0, TASK_MAX) + "\n[...]" : task, "</original-request>");
+    if (later.length) out.push("", "What the user wrote after the request, word for word, oldest first (it can add to or change the request: the checklist covers it too):",
+                               "<later-messages>", laterText(later), "</later-messages>");
     if (todos.length) out.push("", "<todo-list>", todoLines(todos), "</todo-list>");
     return out.join("\n");
   }
@@ -247,8 +270,9 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
         todoSnap.set(sid, todos);
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, `${sid}.todos.json`), JSON.stringify({ t: Date.now(), todos }));
-        const task = st ? st.task : (await stateOf(sid)).task;
-        if (task) output.context.push(checklistAsk(task, todos));
+        const s2 = st || (await stateOf(sid));
+        const task = s2.task;
+        if (task) output.context.push(checklistAsk(task, todos, s2.later || []));
         event({ event: "asked", session: sid, task_chars: task ? task.length : 0, todos: todos.length });
       } catch (e) { event({ event: "error", where: "checklist", session: sid, error: String((e && e.stack) || e).slice(0, 600) }); }
     },
@@ -270,8 +294,12 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
           const task = st.task.length > TASK_MAX
             ? st.task.slice(0, TASK_MAX) + `\n\n[... the rest of this request is the first message in ${st.file}]`
             : st.task;
+          // v1.1: what was typed after it, unless it is still in the conversation after the summary (re-sent, or newer)
+          const later = (st.later || []).filter((t) => !msgs.slice(i + 2).some((m) => m.info.role === "user" && norm(textOf(m)) === norm(t)));
+          const more = later.length ? `What I wrote after it, word for word, oldest first:\n\n${laterText(later)}\n\n` : "";
           const part = { id: `${u.info.id}-request`, sessionID: sid, messageID: u.info.id, type: "text", synthetic: true,
-                         text: `My original request, repeated word for word from the start of this conversation:\n\n${task}\n\n` };
+                         text: `My original request, repeated word for word from the start of this conversation:\n\n${task}\n\n${more}` };
+          if (later.length) added.later = later.length;
           msgs[i] = { ...u, parts: [part, ...u.parts] };
           added.task_chars = task.length;
         }

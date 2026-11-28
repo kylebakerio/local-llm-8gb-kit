@@ -69,9 +69,9 @@
       "ask": "Use the lighter setup, without the task driver? With this model the task driver did better in our tests, but can take much longer",
       "plugins": [
         {
-          "name": "compaction-anchor (checklist + reinsert: after a summary, a task checklist and the original request word for word)",
+          "name": "compaction-anchor v1.1 (checklist + reinsert: after a summary, a task checklist, and the original request and what was typed after it, word for word)",
           "file": "plugins/compaction-anchor.js",
-          "sha256": "07cf81670923db1ce5a258924556b0b77bdfeb49a7ee7ca395004e3c1baa856a",
+          "sha256": "0791207460abc1846d61d8f63dc293200d2424bca34de2fa99a779ca86161c50",
           "options": {"parts": ["checklist", "reinsert"]}
         },
         {

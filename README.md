@@ -31,6 +31,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   - When opencode summarizes a long session, the model is now told "Continue with the task." Before, it was told to continue or to stop and ask.
 - **After a summary, the request comes back.** The original request returns word for word, along with a checklist of which of its items are done. That is the setup the new models are being tested with.
 - **131,072 tokens is now the default ceiling for the models on PolyStrata.** Inkling 2 Mini, Ornith, Gemma 4 and Qwen 3.6 start at 131,072. A larger context, up to 262,144 where the lab saw it hold, is a choice the launcher offers; it was not shown to help yet. `llm-tune` checks 131,072 on this laptop by default.
+- **The compaction plugin is now v1.1.** After a summary it repeats, word for word, not only your first request but also what you typed after it, such as answers to the model's questions; the task checklist covers those too. A session where you typed nothing after the first request gets exactly what v1.0 gave. The lab's tests so far ran v1.0; they switch only when we choose to.
 - **The setup now follows the model.** Inkling 2 Mini runs with the task driver v4.2.1 and the v1.2 prompt. Every other model runs with the v1.2 prompt and the compaction plugin (the lighter setup), without the driver. That is how the lab now runs them: with the driver, the other models often split a single bug into several tasks (for the EXL3 model 3 of 3 single-bug runs, for Bonsai 2.5 27B 4 of 13, two of which ran out of time), and Inkling 2 Mini did not. At each start the launcher offers the other setup, and remembers your answer for that model.
 - **The task driver is now at version v4.2.1, with the v1.2 prompt.** When a request holds several separate tasks (bugs to fix, features to build, questions to research), it has the model file them as a task list first, then work through them one at a time. It is much more reliable on complex tasks, but can take much longer. v4.2.1 is the version the lab's current tests run (its file is `plugins/opencode-task-driver-0.4.2-2.js`).
   - What is new since 0.4.1: a request with one task gets no task list at all. Once the model has started a list, it files the tasks before any other tool runs. If it cannot (three refused calls, or three filings that fail), the list is dropped and it works the request in one piece.
@@ -479,11 +480,11 @@ Where a model's file carries its makers' sampling, the launcher uses those value
   - the same v1.2 system prompt;
   - **"Continue with the task."** in place of opencode's automatic "continue, or stop and ask" turn after it summarizes a long session;
   - **two parts of the compaction-anchor plugin** (`plugins/compaction-anchor.js`), which act only after a summary:
-    - the original request again, word for word;
+    - the original request again, word for word, and (since v1.1) what you typed after it, such as answers to the model's questions, word for word too;
     - a task checklist that marks each item of the request as done, in progress, or not started. The model is asked to make its todo list match it.
   - Each time a session is summarized, the plugin also saves the whole conversation so far to a text file in `~/.local/share/opencode/history/`.
   - the same interaction-mode plugin, and no cap on the length of one answer.
-  - In plan first and interactive (untested), what you type is part of the conversation as usual, never a new task. After a summary, though, only your first request is repeated word for word: an answer you typed later is kept only as the summary words it.
+  - In plan first and interactive (untested), what you type is part of the conversation as usual, never a new task. After a summary, the plugin repeats your first request and everything you typed after it, word for word (v1.1).
 - **`~/.config/llm-launch/`:** your choices (the RAM budget among them), downloaded plugins, and `llm-tune`'s measurements.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
 - **`~/polystrata/`:** PolyStrata, if you installed it, with each model's tokenizer, made once from the model file.

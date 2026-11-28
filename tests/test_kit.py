@@ -1600,6 +1600,97 @@ class TestTunePolyStrata(unittest.TestCase):
         self.assertIn("CURRENT[0] = p", inspect.getsource(T.poly_start))
 
 
+ANCHOR_RUNNER = r"""
+import fs from "node:fs"; import path from "node:path"; import { pathToFileURL } from "node:url";
+const spec = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const dst = path.join(spec.tmp, "anchor-" + path.basename(spec.file).replace(/\.js$/, ".mjs"));
+fs.copyFileSync(spec.file, dst);
+const client = { session: { messages: async ({ path: p }) => ({ data: spec.store[p.id] }), todo: async () => ({ data: [] }) } };
+const mod = await import(pathToFileURL(dst).href);
+const hooks = await Object.values(mod)[0]({ client, directory: spec.tmp }, { dir: spec.tmp, parts: spec.parts });
+const out = [];
+for (const [op, ...a] of spec.ops) {
+  if (op === "compacting") { const o = { context: [] }; await hooks["experimental.session.compacting"]({ sessionID: a[0] }, o); out.push(o.context); }
+  else if (op === "view") { const o = { messages: a[0] }; await hooks["experimental.chat.messages.transform"]({}, o); out.push(o.messages); }
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class TestCompactionAnchor11(unittest.TestCase):
+    """compaction-anchor v1.1 (Kyle 11-28, approved): after a summary it repeats, word for word, the original request AND
+    what the user typed after it (an answer, a correction), as v1.0 does for the original request only. A session with
+    nothing typed after the first request gets exactly what v1.0 gives (the lab's rows ran v1.0)."""
+    V10 = os.path.join(KIT, "tests", "fixtures", "compaction-anchor-1.0.js")
+    V11 = os.path.join(KIT, "plugins", "compaction-anchor.js")
+    REQUEST = "Fix the two checkout bugs: totals and the coupon field"
+    ANSWER = "Use the store currency for totals, not the browser's"
+
+    @staticmethod
+    def msg(i, role, text=None, compaction=False, summary=False, synthetic=False):
+        parts = [{"id": f"p{i}", "type": "compaction"}] if compaction else [{"id": f"p{i}", "type": "text", "text": text, **({"synthetic": True} if synthetic else {})}]
+        return {"info": {"id": f"m{i}", "sessionID": "s1", "role": role, **({"summary": True} if summary else {})}, "parts": parts}
+
+    def run_plugin(self, file, store, view):
+        with tempfile.TemporaryDirectory() as t:
+            spec = os.path.join(t, "spec.json")
+            with open(spec, "w") as f:
+                json.dump({"tmp": t, "file": file, "parts": ["checklist", "reinsert"], "store": {"s1": store},
+                           "ops": [["compacting", "s1"], ["view", view]]}, f)
+            r = subprocess.run([shutil.which("node"), "--no-warnings", "--input-type=module", "-e", ANCHOR_RUNNER, spec], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def first_text(self, view):
+        return view[0]["parts"][0]["text"]
+
+    def test_the_kit_pins_v11_and_the_fixture_is_v10(self):
+        import hashlib
+        self.assertEqual(hashlib.sha256(open(self.V10, "rb").read()).hexdigest(), "07cf81670923db1ce5a258924556b0b77bdfeb49a7ee7ca395004e3c1baa856a")
+        body = open(self.V11, "rb").read()
+        e = next(p for s in kit_json()["setups"] for p in s["plugins"] if p["file"] == "plugins/compaction-anchor.js")
+        self.assertEqual(hashlib.sha256(body).hexdigest(), e["sha256"])
+        self.assertIn(b'const VERSION = "1.1";', body)
+        self.assertIn("v1.1", e["name"])
+
+    def test_an_answer_typed_after_a_summary_comes_back_word_for_word(self):
+        m = self.msg
+        store = [m(1, "user", self.REQUEST), m(2, "assistant", "Which currency should totals use?"),
+                 m(3, "user", compaction=True), m(4, "assistant", "## Objective\nfix two bugs", summary=True),
+                 m(5, "user", "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.", synthetic=True),
+                 m(6, "user", self.ANSWER), m(7, "assistant", "ok"),
+                 m(8, "user", compaction=True), m(9, "assistant", "## Task checklist\n- [in progress] totals", summary=True)]
+        view = [m(8, "user", compaction=True), m(9, "assistant", "## Task checklist\n- [in progress] totals", summary=True),
+                m(10, "user", "Continue with the task.", synthetic=True)]
+        ctx, out = self.run_plugin(self.V11, store, view)
+        text = self.first_text(out)
+        self.assertTrue(text.startswith("My original request, repeated word for word from the start of this conversation:\n\n" + self.REQUEST), text)
+        self.assertIn(self.ANSWER, text)                                        # word for word
+        self.assertNotIn("Continue if you have next steps", text)               # opencode's own turns are not the user's
+        self.assertIn(self.ANSWER, ctx[0])                                       # the summarizer's checklist covers it too
+        # v1.0: the answer is gone after the second summary
+        ctx0, out0 = self.run_plugin(self.V10, store, view)
+        self.assertNotIn(self.ANSWER, self.first_text(out0))
+
+    def test_nothing_typed_after_the_request_is_exactly_v10(self):
+        m = self.msg
+        store = [m(1, "user", self.REQUEST), m(2, "assistant", "working"), m(3, "user", compaction=True),
+                 m(4, "assistant", "## Task checklist\n- [done] totals", summary=True)]
+        view = [m(3, "user", compaction=True), m(4, "assistant", "## Task checklist\n- [done] totals", summary=True),
+                m(5, "user", "Continue with the task.", synthetic=True)]
+        self.assertEqual(self.run_plugin(self.V11, store, view), self.run_plugin(self.V10, store, view))
+
+    def test_an_answer_still_in_view_is_not_repeated(self):
+        """A message typed after the latest summary is still in the conversation as it is: not added twice."""
+        m = self.msg
+        store = [m(1, "user", self.REQUEST), m(2, "assistant", "q"), m(3, "user", compaction=True),
+                 m(4, "assistant", "## Objective\nx", summary=True), m(5, "user", self.ANSWER)]
+        view = [m(3, "user", compaction=True), m(4, "assistant", "## Objective\nx", summary=True), m(5, "user", self.ANSWER)]
+        ctx, out = self.run_plugin(self.V11, store, view)
+        self.assertNotIn(self.ANSWER, self.first_text(out))
+
+
 class TestOutputCap(unittest.TestCase):
     def test_no_per_response_output_cap(self):
         """opencode caps a response at 32,000 tokens unless OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX lifts it (the lab's
