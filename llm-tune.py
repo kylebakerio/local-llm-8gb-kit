@@ -504,26 +504,71 @@ def poly_post(body, timeout=3600):
         raise PolyError(f"an answer that could not be read: {e}")
 
 
-def poly_ask(n_tokens, max_tokens, offset=0, progress=None):
-    """A chat request with about n_tokens of code before the question (PolyStrata has no tokenize endpoint: the text is
-    sized by the calibrated characters per token); the server's own timings."""
-    src = source_text(); o = offset % max(1, len(src) - 1); want = int(n_tokens * _CPT[0])
+QUESTION = "\n\nExplain what the code above does, part by part."
+COUNT = [None]              # the server counts a prompt's tokens (/v1/messages/count_tokens): True / False once known
+FILL_AT = {True: 0.97, False: 0.95}   # the long prompt's share of the context: counted exactly, or estimated (more room)
+
+
+def _code(n_chars, offset):
+    src = source_text(); o = offset % max(1, len(src) - 1)
     t = src[o:] + src
-    while len(t) < want: t += src
-    body = {"messages": [{"role": "user", "content": t[:want] + "\n\nExplain what the code above does, part by part."}],
-            "max_tokens": max_tokens, "stream": False}
+    while len(t) < n_chars: t += src
+    return t[:n_chars]
+
+
+def poly_count(content):
+    """The token count of a prompt with this user message, by PolyStrata's own tokenizer and template (its Anthropic
+    /v1/messages/count_tokens: the model does not run); None where the server has no such endpoint."""
+    if COUNT[0] is False: return None
+    try:
+        n = post("/v1/messages/count_tokens", {"messages": [{"role": "user", "content": content}], "max_tokens": 1}, timeout=900).get("input_tokens")
+    except Exception: n = None
+    COUNT[0] = isinstance(n, int)
+    return n if COUNT[0] else None
+
+
+def poly_prompt(n_tokens, offset):
+    """(the user message, its counted tokens or None): about n_tokens of code and the question. Where the server counts
+    tokens, sized to its count (within 0.5% and never above n_tokens); else by the calibrated characters per token."""
+    chars = int(n_tokens * _CPT[0])
+    content = _code(chars, offset) + QUESTION
+    c = poly_count(content)
+    if c is None: return content, None
+    for _ in range(8):
+        if n_tokens * 0.995 <= c <= n_tokens or chars <= 1: break
+        chars = max(1, int(chars * n_tokens / c * (0.998 if c > n_tokens else 1.0)))
+        content = _code(chars, offset) + QUESTION
+        c = poly_count(content)
+        if c is None: return content, None
+    while c > n_tokens and chars > 1:                 # never more than asked for
+        chars = int(chars * 0.99); content = _code(chars, offset) + QUESTION; c = poly_count(content)
+        if c is None: return content, None
+    _CPT[0] = max(2.0, min(6.0, chars / max(1, c)))
+    return content, c
+
+
+def poly_ask(n_tokens, max_tokens, offset=0, progress=None):
+    """A chat request with about n_tokens of code before the question (sized by poly_prompt); the server's own timings."""
+    content, counted = poly_prompt(n_tokens, offset)
+    body = {"messages": [{"role": "user", "content": content}], "max_tokens": max_tokens, "stream": False}
     t0 = time.time()
     with (Progress(progress, n_tokens) if progress else contextlib.nullcontext()):
         r = poly_post(body)
     tm = r.get("timings") or {}; u = r.get("usage") or {}
     return {"prompt_n": tm.get("prompt_n") or u.get("prompt_tokens"), "pp": round(tm.get("prompt_per_second") or 0, 1),
-            "tg": round(tm.get("predicted_per_second") or 0, 2), "wall_s": round(time.time() - t0, 1)}
+            "tg": round(tm.get("predicted_per_second") or 0, 2), "wall_s": round(time.time() - t0, 1), "counted": counted}
 
 
 def poly_calibrate():
-    """Characters per token of the prompt text for the model being measured, from one 4,000-token request."""
-    r = poly_ask(4000, 4, offset=12345)
-    if r.get("prompt_n"): _CPT[0] = max(2.0, min(6.0, _CPT[0] * 4000 / r["prompt_n"]))
+    """Characters per token of the prompt text for the model being measured. Where the server counts tokens: a
+    16,000-token sample of the long prompt's own text, counted (nothing runs). Else one request with that sample."""
+    content = _code(int(16000 * _CPT[0]), FILL_OFFSET) + QUESTION
+    c = poly_count(content)
+    if c is None:
+        r = poly_ask(16000, 4, offset=FILL_OFFSET); c = r.get("prompt_n")
+        if not c: return
+        _CPT[0] = max(2.0, min(6.0, _CPT[0] * 16000 / c))
+    else: _CPT[0] = max(2.0, min(6.0, (len(content) - len(QUESTION)) / max(1, c)))
 
 
 def poly_start(model, c, ctx, logdir):
@@ -549,6 +594,7 @@ def poly_speed():
 
 
 FILL_MIN = 0.94            # the long prompt must reach this share of the context, as the server counts it (the lab's: 0.956)
+FILL_OFFSET = 7919          # where in the code the long prompt starts (the calibration reads the same text)
 
 
 def poly_fill(ctx, n):
@@ -557,10 +603,10 @@ def poly_fill(ctx, n):
     PolyError "short" / "overflow" when the second try is still off: then the context is not measured."""
     for attempt in (0, 1):
         try:
-            r = poly_ask(n, 32, offset=7919 + attempt * 104729, progress="reading the prompt")
+            r = poly_ask(n, 32, offset=FILL_OFFSET, progress="reading the prompt")
         except PolyError as e:
             if e.kind != "overflow" or attempt or not e.prompt: raise
-            _CPT[0] *= e.prompt / n; continue          # it had more tokens than asked for: fewer characters per token
+            _CPT[0] *= n / e.prompt * 0.99; continue    # more tokens than asked for: fewer characters per token (and 1% room)
         got = r.get("prompt_n")
         if got and got >= FILL_MIN * ctx: return r
         if attempt or not got: raise PolyError(f"the long prompt came out at {got or 'an unknown number of'} tokens, short of "
@@ -578,7 +624,7 @@ def poly_hold(model, c, ctx, logdir, calibrated, after=None):
         p, why = poly_start(model, c, ctx, logdir)
         if why: rec.update(error=why, **({} if why in ("nogpu", "it did not start") else {"unmeasured": True})); return rec
         if not calibrated[0]: poly_calibrate(); calibrated[0] = True
-        n0 = int(ctx * 0.97) - 600
+        n0 = int(ctx * FILL_AT[COUNT[0] is not False]) - 600    # counted exactly: 97%; estimated: 95%
         rec["steps"].append(dict(poly_fill(ctx, n0), n=n0))
         if p.poll() is not None: raise PolyError("the server ended", "ended")
         for i, (n, mt) in enumerate(((2048, 64), (min(32768, ctx // 3), 64))):
@@ -601,7 +647,7 @@ def poly_fit(model, c, logdir, after=None, higher=False):
     native = int(L.gguf_meta(model["path"]).get("context_length") or POLY_LADDER_HIGH[0])
     ladder = [x for x in (POLY_LADDER_HIGH if higher else POLY_LADDER) if x <= native] or [native]
     tried, calibrated = [], [False]
-    _CPT[0] = 3.4
+    _CPT[0], COUNT[0] = 3.4, None                      # this model's tokenizer: calibrated, and its count endpoint probed, again
     for ctx in ladder:
         print(f"   {ctx:,} tokens: starting PolyStrata, then a prompt filling it ...", flush=True)
         rec = poly_hold(model, c, ctx, logdir, calibrated, after)
@@ -645,7 +691,8 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
         if held:
             last = tried[-1]; f = last["steps"][0]
             if last.get("after"):
-                rec["speed"] = dict(last["after"]); rec["speed"][f.get("prompt_n") or f["n"]] = {"reading": round(f["pp"]), "writing": round(f["tg"], 1)}
+                rec["speed"] = {str(k): v for k, v in last["after"].items()}
+                rec["speed"][str(f.get("prompt_n") or f["n"])] = {"reading": round(f["pp"]), "writing": round(f["tg"], 1)}
         else:
             rec["note"] = note
             print(f"{R}   {note}{N}  (logs: {logdir})")
@@ -655,7 +702,7 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
         try:
             if why: print(f"{R}   {rec['suggested']:,}: {why}{N}")
             else:
-                poly_calibrate(); rec["speed"] = dict(rec.get("speed") or {}, **poly_speed())
+                poly_calibrate(); rec["speed"] = {**{str(k): v for k, v in (rec.get("speed") or {}).items()}, **{str(k): v for k, v in poly_speed().items()}}
         except PolyError as e:
             print(f"{R}   the speed test stopped: {e}{N}")
         finally:
@@ -951,6 +998,10 @@ def take_lock():
     return f
 
 
+KIT_GPU_PROGRAMS = ("llama-server", "strata-poly", "strata", "tabbyAPI", "tabbyapi")   # a kit model server on the GPU: wait
+FREE_SLACK_MIB = 1536       # --auto measures only with at least the card's total less this free (the desktop may hold some)
+
+
 def auto_settings(st, model):
     """The one setting llm-launch proposes for a model by default: PolyStrata's default config, or the dense setting with
     the launcher's default MTP (llm-launch's startup check, Kyle 11-28)."""
@@ -968,7 +1019,14 @@ def auto_main(names):
     idx, gname, total = gpu_index()
     used, free = mem(idx)
     IDX[0], BASE_USED[0] = idx, used
-    if used > 300: print(f"{used:,} MiB of the GPU is in use: not measuring now"); return 5
+    users = L.gpu_users()
+    kit = [u for u in users if u[1] in KIT_GPU_PROGRAMS]
+    if kit: print("a model server is on the GPU (" + ", ".join(f"{n}, pid {p}" for p, n, m in kit) + "): not measuring now"); return 5
+    if free < total - FREE_SLACK_MIB:
+        others = ", ".join(f"{n} ({m:,} MiB)" for p, n, m in users) or "the desktop, if it runs on the NVIDIA card"
+        print(f"only {free:,} of {total:,} MiB of the GPU is free ({others}): not measuring now"); return 5
+    if used > 300: print(f"   note: {used:,} MiB of the GPU is in use" + (f" ({', '.join(n for p, n, m in users)})" if users else "")
+                         + ": the result is for the card in that state")
     if ac_power() is False: print("on battery: not measuring now"); return 5
     if not L.port_free(PORT): print(f"port {PORT} is in use (another llm-tune?)"); return 5
     h0 = heat_now(idx); IDLE_C[0] = h0 and h0["temp"]

@@ -1805,6 +1805,7 @@ def get_download(d, st=None, ask_first=True):
                   f"and {gb(DISK_MARGIN)} should stay free. Delete models you no longer use, then choose d again.")
             return False
         if ask_first and not yes(f"   Download {name} ({gb(size)}; {gb(free)} free, {gb(free - left)} after)?", default=True):
+            if name == d["files"][0][0]: return False     # the model declined: its companion files are of no use alone
             ok = False; continue
         os.makedirs(dest, exist_ok=True)
         print(f"   downloading {name} from {d['repo']} (revision {d['rev'][:8]}) ...")

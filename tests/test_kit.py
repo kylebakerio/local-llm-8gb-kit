@@ -1576,6 +1576,76 @@ class TestTunePolyStrata(unittest.TestCase):
             with mock.patch.object(T, "HIGHER", [False]): self.assertEqual(T.poly_needs(dict(r, ladder_top=131072), "both"), (False, False))
             self.assertEqual(T.poly_needs(dict(r, ladder_top=131072, max_ctx=131072), "both")[0], True)   # asked for more: the larger rungs now
 
+    def test_speed_on_a_record_the_fit_alone_made(self):
+        """llm-tune --auto fits only; a later llm-tune --speed measures the speeds on that record (string depth keys, as
+        JSON keeps them; until 11-28 this raised "keywords must be strings" after the server had run)."""
+        import contextlib
+        m = self.model()
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(T, "TUNED", os.path.join(t, "tuned.json")), \
+             mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "LOG_DIR", t), \
+             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            with contextlib.ExitStack() as es:
+                for x in self.fake(): es.enter_context(x)
+                with mock.patch("builtins.print"):
+                    c = L.poly_default_config({"ram_budget_mib": 12032}, m)
+                    T.tune_one("srv", m, c, c["key"], 0, "GPU", "fit", False)            # what --auto does
+                    r = json.load(open(os.path.join(t, "tuned.json")))[f"{self.INK}|{c['key']}"]
+                    self.assertEqual((r["suggested"], r["speed"]), (131072, None))
+                    T.tune_one("srv", m, c, c["key"], 0, "GPU", "speed", False)          # llm-tune --speed later
+            r = json.load(open(os.path.join(t, "tuned.json")))[f"{self.INK}|{c['key']}"]
+            self.assertEqual(sorted(r["speed"], key=int), ["256", "24576"])
+            self.assertEqual(r["suggested"], 131072)
+
+    def fill_server(self, ctx, chars_per_token, counts=True):
+        """A stand-in PolyStrata server: it counts a prompt's tokens at its own rate (not the calibration's), answers
+        /v1/messages/count_tokens when `counts`, and refuses a prompt longer than the context with its 400."""
+        import io, urllib.error
+        sent = []
+        def post(path, body, timeout=3600):
+            text = body["messages"][0]["content"]
+            n = int(len(text) / chars_per_token) + 12                               # + the chat template's tokens
+            if path == "/v1/messages/count_tokens":
+                if not counts: raise urllib.error.HTTPError("u", 404, "Not Found", {}, io.BytesIO(b"{}"))
+                return {"input_tokens": n}
+            sent.append(n)
+            if n > ctx:
+                raise urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(
+                    f'{{"error": "request exceeds the context window: prompt ({n} tokens) leaves no room to answer"}}'.encode()))
+            return {"timings": {"prompt_n": n, "prompt_per_second": 330.0, "predicted_per_second": 30.0}}
+        return post, sent
+
+    def run_hold(self, post, ctx, calibrate=False):
+        class P:
+            engine_log = "/x/engine.log"
+            def poll(self): return None
+        with mock.patch.object(T, "post", post), mock.patch.object(T, "poly_start", lambda m, c, x, d: (P(), "")), \
+             mock.patch.object(T, "stop", lambda: None), mock.patch.object(T, "Progress", lambda *a, **k: contextlib.nullcontext()), \
+             mock.patch("builtins.print"):
+            T._CPT[0] = 3.4; T.COUNT[0] = None
+            return T.poly_hold({"name": self.INK}, {}, ctx, self.t, [not calibrate])
+
+    def test_the_fill_is_counted_by_the_server_and_never_overflows(self):
+        """Seen on the laptop (11-28): a 4,000-token calibration came out 5% off, the 131,072 fill overflowed, and the
+        retry was sized the wrong way and overflowed more: nothing ever held. Now the server counts the prompt
+        (/v1/messages/count_tokens) and the fill is sized to it; without that endpoint, an overflow is corrected the
+        right way (fewer characters per token)."""
+        import contextlib
+        globals()["contextlib"] = contextlib
+        for cpt in (3.27, 3.53):                                                # 4% denser, 4% sparser than 3.4
+            post, sent = self.fill_server(131072, cpt)
+            rec = self.run_hold(post, 131072)
+            self.assertTrue(rec["ok"], (cpt, rec.get("error")))
+            self.assertEqual(len([n for n in sent if n > 100000]), 1, sent)      # one long prompt, right the first time
+            self.assertTrue(0.94 * 131072 <= rec["steps"][0]["prompt_n"] <= 131072, rec["steps"][0])
+        post, sent = self.fill_server(131072, 3.27, counts=False)                # no counting: estimated, corrected the right way
+        rec = self.run_hold(post, 131072)
+        self.assertTrue(rec["ok"], rec.get("error"))
+        self.assertTrue(all(n <= 131072 for n in sent[-3:]), sent)
+        self.assertGreaterEqual(rec["steps"][0]["prompt_n"], 0.94 * 131072)
+        post, sent = self.fill_server(131072, 3.53, counts=False)                # sparser: short, sized again
+        rec = self.run_hold(post, 131072)
+        self.assertTrue(rec["ok"], rec.get("error"))
+
     def test_the_fill_shows_progress_and_the_time_is_said_up_front(self):
         self.assertIn("about 7 minutes", T.POLY_TIME_NOTE)
         asked = []
@@ -1979,6 +2049,29 @@ class TestStartupCheck(unittest.TestCase):
             self.assertFalse(L.tune_locked())
         self.assertTrue(L.worker_busy.__doc__)
 
+    def test_auto_waits_for_free_vram_not_a_used_threshold(self):
+        """NVIDIA graphics mode keeps some of the card in use all the time: --auto goes on when enough is free and no kit
+        model server or other llm-tune is on the GPU; otherwise it says what is there and waits (5)."""
+        base = [mock.patch.object(T.L, "session_active", lambda: False), mock.patch.object(T, "take_lock", lambda: object()),
+                mock.patch.object(T, "gpu_index", lambda: ("0", "GPU", 8192)), mock.patch.object(T, "heat_now", lambda idx: None),
+                mock.patch.object(T, "ac_power", lambda: True), mock.patch.object(T.L, "port_free", lambda p: True),
+                mock.patch.object(T.L, "scan_models", lambda st: []), mock.patch.object(T.L, "load_state", lambda: {})]
+        import contextlib
+        def run(used, free, users):
+            out = []
+            with contextlib.ExitStack() as es:
+                for x in base: es.enter_context(x)
+                es.enter_context(mock.patch.object(T, "mem", lambda idx: (used, free)))
+                es.enter_context(mock.patch.object(T.L, "gpu_users", lambda: users))
+                es.enter_context(mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))))
+                return T.auto_main(["x.gguf"]), "\n".join(out)
+        rc, text = run(600, 7400, [(77, "Xorg", 550)])
+        self.assertNotIn("not measuring now", text)                           # the desktop on the card: still measured
+        rc, text = run(4800, 3200, [(91, "llama-server", 4600)])
+        self.assertEqual(rc, 5); self.assertIn("llama-server", text)          # a kit server: wait, saying so
+        rc, text = run(4100, 3900, [(55, "blender", 4000)])
+        self.assertEqual(rc, 5); self.assertIn("blender", text)               # too little free: wait, naming what holds it
+
     def test_auto_says_when_nothing_was_measured(self):
         with mock.patch.object(T.L, "session_active", lambda: False), mock.patch.object(T, "take_lock", lambda: object()), \
              mock.patch.object(T, "gpu_index", lambda: ("0", "GPU", 8192)), mock.patch.object(T, "mem", lambda idx: (100, 8000)), \
@@ -2030,6 +2123,20 @@ class TestStartupCheck(unittest.TestCase):
             L.queue_finished_once()
         self.assertTrue(any("failed" in l for l in out))
         self.assertFalse(os.path.exists(L.QUEUE)); self.assertTrue(os.path.exists(os.path.join(self.t, "queue-done.json")))
+
+    def test_a_declined_model_is_not_followed_by_its_companions(self):
+        d = next(d for d in L.DOWNLOADS if d["files"][0][0] == "Qwen3.8-27B-UD-IQ1_S.gguf")
+        asked = []
+        with mock.patch.object(L, "missing_files", lambda d, st=None: list(d["files"])), mock.patch.object(L, "target_dir", lambda d, st=None: self.t), \
+             mock.patch.object(L, "disk_free", lambda p=None: 10**12), mock.patch.object(L, "yes", lambda q, default=True: asked.append(q) or False), \
+             mock.patch.object(L, "fetch_file", lambda *a: self.fail("downloaded")), mock.patch("builtins.print"):
+            self.assertFalse(L.get_download(d, {}))
+        self.assertEqual(len(asked), 1)                                       # the model only, not its MTP head file
+
+    def test_the_readme_says_where_a_larger_context_was_measured(self):
+        r = open(os.path.join(KIT, "README.md")).read()
+        self.assertNotIn("only where it held here", r)
+        self.assertIn("where it held, measured on this laptop or by the lab, and says which", r)
 
     def test_check_models_asks_again_after_never(self):
         st = {"startup_check": {"never": True, "downloads_declined": ["x"]}}
