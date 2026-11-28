@@ -1653,7 +1653,7 @@ class TestCompactionAnchor11(unittest.TestCase):
         body = open(self.V11, "rb").read()
         e = next(p for s in kit_json()["setups"] for p in s["plugins"] if p["file"] == "plugins/compaction-anchor.js")
         self.assertEqual(hashlib.sha256(body).hexdigest(), e["sha256"])
-        self.assertIn(b'const VERSION = "1.1";', body)
+        self.assertIn(b'const VERSION = "1.1.1";', body)
         self.assertIn("v1.1", e["name"])
 
     def test_an_answer_typed_after_a_summary_comes_back_word_for_word(self):
@@ -1682,6 +1682,18 @@ class TestCompactionAnchor11(unittest.TestCase):
         view = [m(3, "user", compaction=True), m(4, "assistant", "## Task checklist\n- [done] totals", summary=True),
                 m(5, "user", "Continue with the task.", synthetic=True)]
         self.assertEqual(self.run_plugin(self.V11, store, view), self.run_plugin(self.V10, store, view))
+
+    def test_the_request_sent_again_is_not_a_later_message(self):
+        """1.1.1: the request typed again word for word (a re-send after an early stop) is the request, already repeated
+        at the top: not added a second time as something written after it."""
+        m = self.msg
+        store = [m(1, "user", self.REQUEST), m(2, "assistant", "done?"), m(3, "user", self.REQUEST + "  "), m(4, "user", self.ANSWER),
+                 m(5, "user", compaction=True), m(6, "assistant", "## Objective\nx", summary=True)]
+        view = [m(5, "user", compaction=True), m(6, "assistant", "## Objective\nx", summary=True), m(7, "user", "Continue with the task.", synthetic=True)]
+        ctx, out = self.run_plugin(self.V11, store, view)
+        text = self.first_text(out)
+        self.assertEqual(text.count(self.REQUEST), 1, text)
+        self.assertIn(self.ANSWER, text)
 
     def test_an_answer_still_in_view_is_not_repeated(self):
         """A message typed after the latest summary is still in the conversation as it is: not added twice."""

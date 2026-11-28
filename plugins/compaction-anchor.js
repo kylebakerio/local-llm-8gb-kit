@@ -31,7 +31,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const VERSION = "1.1";       // 1.1: the user's later typed messages are carried through a summary as the request is
+const VERSION = "1.1.1";     // 1.1: the user's later typed messages are carried through a summary as the request is;
+                             // 1.1.1: the request typed again word for word (a re-send) is not one of them
 
 const TASK_MAX = 32000;      // characters of the original request repeated after a summary
 const PARTS = ["checklist", "reinsert", "pointer", "no-stop-and-ask", "slim"];
@@ -121,7 +122,8 @@ export const SessionHistory = async ({ client, directory }, options = {}) => {
     let end = msgs.length;
     for (let k = msgs.length - 1; k >= 0; k--) if (msgs[k].info.role === "user" && msgs[k].parts.some((p) => p.type === "compaction")) { end = k; break; }
     const typed = msgs.slice(0, end).map(typedOf).filter(Boolean);
-    return typed.slice(1);
+    const first = typed.length ? norm(typed[0]) : null;
+    return typed.slice(1).filter((t) => norm(t) !== first);   // 1.1.1: a re-sent request is the request, repeated at the top already
   }
   const laterText = (later) => {
     const t = later.join("\n\n");
