@@ -9,7 +9,7 @@ This sets up local coding models the way they were tested for this machine:
   3. It starts the model server.
   4. It opens opencode on that model.
 
-Every number below was measured on a GPU of the same generation (Ampere) as the 3070 Laptop. That GPU was held to exactly the memory an 8 GB card offers, with a 200 MB safety margin.
+Every number below was measured on a GPU of the same generation (Ampere) as the 3070 Laptop. That GPU was held to the memory the laptop's 8 GB card has free. Since 11-27 that limit is calibrated to the laptop itself: its display runs on the Intel GPU, and `llm-tune` on the laptop measured the same fit as the lab's limit.
 
 ## What changed in this update
 
@@ -17,9 +17,9 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
   | Model | Download | Notes |
   |---|---|---|
-  | Bonsai 2.5 27B Uncensored (with the MTP head) | 6.2 GB | A community edit of Bonsai 2.5 27B with refusals removed. It has the same size and layout, so it gets the same contexts. |
-  | Qwen3.8-27B (UD-IQ1_S) | 6.2 GB, plus 1.4 GB for its MTP head | Qwen3.8-27B packed into 1 bit, the same size as Bonsai 2.5 27B, to compare the two. Its MTP head is a separate file; the launcher offers MTP only when that file is there. |
-  | Qwen3.8-27B (UD-IQ1_M) | 6.7 GB, plus the same MTP head | The same model in a slightly bigger 1-bit packing. Both files use one MTP head file, downloaded once. |
+  | Bonsai 2.5 27B Uncensored (with the MTP head) | 6.2 GB | A community edit of Bonsai 2.5 27B with refusals removed. It has the same size and layout, and was measured in the calibrated limit: 97,280 tokens with MTP off, 50,176 with it on. |
+  | Qwen3.8-27B (UD-IQ1_S) | 6.2 GB, plus 1.4 GB for its MTP head | Qwen3.8-27B packed into 1 bit, the same size as Bonsai 2.5 27B, to compare the two. Measured: 84,992 tokens with MTP off. Its MTP head is a separate file; the launcher offers MTP only when that file is there, and off by default: on 8 GB the head leaves too little room for context. |
+  | Qwen3.8-27B (UD-IQ1_M) | 6.7 GB, plus the same MTP head | The same model in a slightly bigger 1-bit packing. Measured: 57,344 tokens with MTP off. Both files use one MTP head file, downloaded once. |
   | Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini | 12.6 to 14.4 GB each | Mixture-of-experts models, now on **PolyStrata**, a second engine (experimental). See *Models on PolyStrata*. |
 
   The four mixture-of-experts files PolyStrata recommends for this laptop need about 54 GB of disk between them, with their draft models. The launcher checks free space before each download.
@@ -36,18 +36,21 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   - In plan first and interactive (both untested), the driver keeps 0.4.2's handling of your typed answers; everything else works as in 0.4.1. See *How the agent works*.
   - At each start the launcher offers the lighter setup instead: the v1.2 prompt with the compaction plugin, without the driver. The driver is the default even if you said no to it before the last update.
 - **`llm-tune` runs the fit test and the speed test separately.** For any model you can run either one. The fit test now also checks system RAM. It measures every model with MTP off, and with MTP on when it has an MTP head, including a head that comes as a separate file (the Qwen3.8-27B files). When MTP on does not fit, it measures MTP off right after.
-- **A newer llama.cpp build, PrismML prism-b12232** (released 2026-11-26). After this update the launcher offers to run `setup.sh`, which installs it. The numbers under *What was measured* come from the build before, prism-b12178; `llm-tune --fit` measures what fits with the new one.
+- **A newer llama.cpp build, PrismML prism-b12232** (released 2026-11-26). After this update the launcher offers to run `setup.sh`, which installs it. The contexts measured on 11-27 under *What was measured* come from this build; the older numbers there, and the speed tables, from the build before, prism-b12178. `llm-tune --fit` measures what fits on the laptop itself.
 - **A second engine, EXL3 (experimental).** It runs Qwen3.8-27B squeezed to 1.75 bits per weight. It is optional, and our tests of it are still running. See *EXL3 models (experimental)*.
 - **Every session now has the compaction plugin or the task driver.** In a test without either, after many summaries a model no longer had the bugs it was asked to fix, and asked for them again. If the plugin your setup needs is missing, the launcher uses the other setup, or stops and says what to do.
 - **No cap on the length of one answer.** opencode normally cuts an answer off at 32,000 tokens. The launcher lifts that, as in our tests, so an answer ends only when the model stops or the context is full.
 - **The mixture-of-experts models now run on PolyStrata.** Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini run on PolyStrata, a second engine built for these models (experimental), and no longer on llama.cpp. They use the files PolyStrata's own installer picks for an 8 GB card and 16 GB of RAM. The files the kit offered for llama.cpp before are not run any more: the launcher points to the file to get instead. See *Models on PolyStrata*.
 - **You choose how much RAM those models may use.** The first time you pick one, the launcher asks how much of the RAM it may use. More RAM makes it faster, but leaves less for your other programs. It suggests a number that leaves 3.5 GB for the desktop, opencode and a browser: about 11.8 GB on a 16 GB laptop. It remembers your answer; `llm-launch --ram` asks again.
 - **The highest quality that fits is the default.** For a model offered in several sizes, the download menu recommends the biggest whose experts fit the RAM you allowed; a smaller size says *smaller and faster, a little less accurate*. PolyStrata's small-card settings, which make writing faster but change the answers a little, are offered as *faster, lower quality, not recommended*, and are off by default.
-- **Drafting is on by default.** MTP and the draft models make writing faster. The launcher now turns them on by default, with the context that fits beside them. Off, with room for more context, is the other choice; your answer is remembered.
+- **Drafting is on by default where it is not slower.** MTP and the draft models make writing faster. The launcher now turns them on by default, with the context that fits beside them. Off, with room for more context, is the other choice, and your answer is remembered. Each question says what was measured: *measured faster*, or *not measured yet*.
+  - Off by default: Inkling 2 Mini, whose draft model measured about 8% slower, and the Qwen3.8-27B 1-bit files, whose separate MTP head leaves too little room for context on 8 GB.
+  - Drafting on with a smaller context is a default under test. It goes if it costs answer quality or total time.
+- **New contexts, measured in the calibrated limit.** Bonsai 2.5 27B now gets 97,280 tokens with MTP off (the laptop itself held 100,352). With MTP on it gets 50,176, estimated from the Uncensored edit, which was measured there. The Qwen3.8-27B 1-bit files get 84,992 (UD-IQ1_S) and 57,344 (UD-IQ1_M). The EXL3 model gets 43,008 with MTP off and an estimated 25,600 with it on.
 - **The model list says a line about each model:** what it is good at and what to expect, from our tests so far.
 - **The K/V cache is q8_0 wherever it holds the model's context.** The K/V cache is where the model keeps the conversation. q8_0 is the higher quality; q4_0 holds about twice the context in the same memory. The launcher now uses q8_0 for every model wherever it holds the context the kit gives that model, and q4_0 only where it does not. It never uses the full-size f16 cache.
-  - Bonsai 2.5 27B (88,064 tokens) and Ornith 1.5 9B stay on q4_0: q8_0 holds only about half their context on 8 GB. If you type a smaller context, they get q8_0 where it holds.
-  - The Qwen3.8-27B files have no measured context yet, so they start with q8_0 at the context you type. Once `llm-tune` has measured them, the same rule applies.
+  - Bonsai 2.5 27B (97,280 tokens) and Ornith 1.5 9B stay on q4_0: q8_0 holds only about half their context on 8 GB. If you type a smaller context, they get q8_0 where it holds.
+  - The Qwen3.8-27B 1-bit files stay on q4_0 at their measured context too; q8_0 holds about half of it.
   - Bonsai 2 9B is expected to hold its full 262,144 tokens with q8_0, and gets it.
   - The models on PolyStrata use an 8-bit K/V cache too: q8_0, or for Gemma 4 the same rule in PolyStrata's own layout.
   - `llm-tune` checks q8_0 at each model's context: one check per setting. Where q8_0 holds, the launcher uses it from then on.
@@ -154,7 +157,8 @@ It asks, in order:
 2. **MTP:** a draft head that makes writing faster but leaves less room for context.
    - It is asked only for model files that contain one: Bonsai 2.5's `-mtp` files (the Uncensored edit's too), Bonsai 2 9B's `PQ2_0-MTP` file, Ornith 1.5 9B, and the EXL3 models. The Qwen3.8-27B files keep their head in a separate file, `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`: it is asked when that file is there (the download menu gets it with the model).
    - For any other file it says there is none and runs without it.
-   - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. MTP is on by default, with the context that fits beside it; MTP off, with more context, is the other choice. If `llm-tune` measured that MTP on does not fit, or it just failed to start with MTP on, the launcher suggests it off.
+   - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. The Qwen3.8-27B head file takes 1.3 GB, which leaves too little room for context.
+   - MTP is on by default, with the context that fits beside it; MTP off, with more context, is the other choice. The question says whether MTP was measured faster for that model, or not measured yet. It is off by default for the Qwen3.8-27B files, and when `llm-tune` measured that MTP on does not fit, or it just failed to start with MTP on.
 3. **Images:** asked only if the model has an image file next to it. On the CPU (recommended) they cost no GPU memory. On the GPU, images are read faster, but there is less context.
    - A model on PolyStrata asks its own questions instead of these: see *Models on PolyStrata*.
 4. **Context:**
@@ -223,7 +227,11 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 
 **Settings, at full quality by default:**
 - **K/V cache:** 8 bits: q8_0, or for Gemma 4 the same rule in PolyStrata's own layout. Never the full-size fp16 cache. PolyStrata offers no smaller one for these models, and at these contexts none is needed.
-- **Drafting:** on by default, as for every model with a draft head; off is the other choice. Qwen 3.6 and Ornith carry their draft block in the model file; Gemma 4 and Inkling 2 Mini come with a draft model, downloaded with them. On the lab's 8 GB laptop, Qwen 3.6 wrote 130 tokens/s with it against 90 without. Inkling 2 Mini's draft model made it about 8% slower there, and its question says so: off may be faster for it. Ornith's and Gemma's are not measured yet.
+- **Drafting:** Qwen 3.6 and Ornith carry their draft block in the model file; Gemma 4 and Inkling 2 Mini come with a draft model, downloaded with them.
+  - On by default for Qwen 3.6, which wrote 130 tokens/s with it against 90 without on the lab's 8 GB laptop.
+  - On by default for Ornith and Gemma 4, whose questions say *not measured yet*.
+  - Off by default for Inkling 2 Mini: its draft model made it about 8% slower there. On is the other choice, and its question says so.
+  - If PolyStrata does not start with drafting on, the launcher suggests it off for the next try.
 - **Small-card settings:** for an 8 GB card, PolyStrata's own setup turns on settings that make writing faster but change the answers a little. For Qwen 3.6 it leaves out some of a word's experts; for Inkling 2 Mini it also stores some numbers more coarsely. The launcher asks, marks them *faster, lower quality, not recommended*, and the default is no.
 - **Sampling:** the makers' values, written into PolyStrata's settings (the table under *Coding tests*). Inkling 2 Mini's top-k of 0 means no limit; PolyStrata's engine applies its own limit of 64.
 - PolyStrata's `answer_room` setting is off, as in the lab's runs.
@@ -232,7 +240,7 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 
 ### EXL3 models (experimental)
 
-EXL3 is a different way of packing a model into fewer bits, run by a different engine: TabbyAPI with exllamav3, instead of llama.cpp. At 1.75 bits per weight it puts the main weights of Qwen3.8-27B, a dense 27B model, on the card: about 5.4 GB. The download is bigger, since it also holds parts that stay off the card, such as the image part. **It is experimental: our tests of it are still running, and none of its numbers below were measured on an 8 GB card yet.**
+EXL3 is a different way of packing a model into fewer bits, run by a different engine: TabbyAPI with exllamav3, instead of llama.cpp. At 1.75 bits per weight it puts the main weights of Qwen3.8-27B, a dense 27B model, on the card: about 5.4 GB. The download is bigger, since it also holds parts that stay off the card, such as the image part. **It is experimental: our tests of it are still running.** Its MTP-off context below was measured in the lab's 8 GB limit calibrated to this laptop; the MTP-on one is estimated.
 
 - **Install the engine** (about 5 GB to download, 9 GB on disk, into `~/exl3`): `bash install-exl3.sh`, or say yes when `setup.sh` asks.
   - It gets Python 3.12 through uv, so nothing on the system changes.
@@ -240,18 +248,18 @@ EXL3 is a different way of packing a model into fewer bits, run by a different e
   - It needs git and NVIDIA driver 570 or newer.
 - **Get a model** from the launcher's download menu (`d`). Each one is a folder of files, every file checked:
 
-  | Model | Download | Context that fits 8 GB (measured by the lab on another laptop GPU) |
+  | Model | Download | Context that fits 8 GB |
   |---|---|---|
-  | Qwen3.8-27B EXL3, 1.75 bits per weight | 9.0 GB | about 57,000 tokens with MTP off; about 35,000 with MTP on |
+  | Qwen3.8-27B EXL3, 1.75 bits per weight | 9.0 GB | 43,008 tokens with MTP off (measured); about 25,600 with MTP on (estimated) |
 
-  - The MTP-on number is the measured MTP-off fit, minus the 390 MiB the MTP head took.
+  - The MTP-on number is the measured MTP-off fit, minus the 290 MiB the MTP head took.
   - The 2.00 bits-per-weight version fits 8 GB only at about 6,000 tokens, too little for coding, so the kit doesn't offer it.
-  - With MTP on, the model wrote about 22 tokens/s at short context; with it off, 17. That was on a faster laptop GPU.
+  - With MTP on, the model wrote about 32 tokens/s; with it off, 21 to 24.
 
 - **The launcher** finds EXL3 model folders like the other models, and marks them *EXL3, experimental*. `llm-tune` cannot measure EXL3 models yet, so this launch is the test of what fits.
   - It asks about MTP (a draft of 2 tokens) and the context, starts TabbyAPI, and opens opencode on it, with the same plugins as the other models.
-  - MTP is on by default, at the context that leaves room for its head. If the engine does not start with MTP on, the launcher suggests MTP off and the larger context for the next try.
-  - The K/V cache is 8-bit where it holds the context: estimated up to about 30,000 tokens with MTP off and 18,000 with it on, since only the 4-bit cache has been measured. Above that it is 4-bit.
+  - MTP is on by default (measured faster), at the context that leaves room for its head. If the engine does not start with MTP on, the launcher suggests MTP off and the larger context for the next try.
+  - The K/V cache is 8-bit where it holds the context: estimated up to about 22,500 tokens with MTP off and 13,300 with it on, since only the 4-bit cache has been measured. Above that it is 4-bit.
   - Sampling is set in TabbyAPI's model settings: temperature 1.0, top-p 0.95, top-k 20, min-p 0, presence penalty 0.
   - If the context does not fit, the launcher shows TabbyAPI's error. Try a smaller one.
 - **Not covered yet:** `llm-tune` measures llama.cpp models only, LL-Dash has no profiles for EXL3, and `llm-launch --attach` does not work with it.
@@ -338,23 +346,28 @@ The installer:
 | Command | What it does |
 |---|---|
 | `lldash` | Start the dashboard, then open http://127.0.0.1:3000 and launch a model from the left panel |
-| `lldash-cli start bonsai2.5-27b-88k` | Start a profile by its name, or the start of it if that is unique, and wait until it is ready |
+| `lldash-cli start bonsai2.5-27b-97k` | Start a profile by its name, or the start of it if that is unique, and wait until it is ready |
 | `lldash-cli stop` | Stop it |
-| `lldash-cli profile list` | List the launch profiles: `<model>[-mtp]-<context>k`, for example `bonsai2.5-27b-88k`, `bonsai2.5-27b-mtp-41k`, `ornith1.5-9b-249k` |
+| `lldash-cli profile list` | List the launch profiles: `<model>[-mtp]-<context>k`, for example `bonsai2.5-27b-97k`, `bonsai2.5-27b-mtp-50k`, `ornith1.5-9b-249k` |
 | `llm-launch --attach` | Open opencode on the model the dashboard is serving, with the same opencode setup as the launcher. The K/V cache and sampling are whatever the profile set. |
 
 After downloading another tested model, run `python3 ~/local-llm-8gb-kit/make-profiles.py` to add its profile.
 
-## What was measured (8 GB, q4_0 K/V cache, PrismML prism-b12178)
+## What was measured (8 GB, q4_0 K/V cache, PrismML llama.cpp)
 
-The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was held to what an 8 GB card offers, minus a 200 MB safety margin.
+The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was held to what the laptop's 8 GB card has free. Since 11-27 that limit is calibrated to the laptop: 7,790 MiB on the 3060, where `llm-tune` reproduces what the laptop itself measured for Bonsai 2.5 27B (held 100,352, suggested 97,280, MTP off). Bonsai 2.5 27B, its Uncensored edit and the Qwen3.8-27B 1-bit files were measured in that limit, with prism-b12232. Ornith 1.5 9B and Bonsai 2 9B were measured earlier, under a tighter limit (an 8 GB card less a 200 MB safety margin, prism-b12178), so their numbers are on the low side.
 
 **Context** is how much text the model keeps in view, in tokens. "Suggested" leaves a little room for memory that llama.cpp takes later in a session. A model filled to the last megabyte crashed that way in testing.
 
 | Model file | MTP | Max context that held | Suggested by the launcher |
 |---|---|---|---|
-| Ternary-Bonsai-2.5-27B-PTQ1_0 (or the -mtp file with MTP off) | off | 90,112 | 88,064 |
-| Ternary-Bonsai-2.5-27B-PTQ1_0-mtp | on | 44,032 | 41,984 |
+| Ternary-Bonsai-2.5-27B-PTQ1_0 (or the -mtp file with MTP off) | off | 100,352 | 97,280 |
+| Ternary-Bonsai-2.5-27B-PTQ1_0-mtp | on | not measured in this limit yet | 50,176 (estimated from the Uncensored edit, the same size and layout) |
+| Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | off | 100,352 | 97,280 |
+| Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | on | 53,248 | 50,176 |
+| Qwen3.8-27B-UD-IQ1_S | off | 87,040 | 84,992 |
+| Qwen3.8-27B-UD-IQ1_M | off | 59,392 | 57,344 |
+| Qwen3.8-27B (either 1-bit file), separate MTP head | on | the head took 1,334 MiB more: about 72,000 tokens' worth | off by default (estimated: little or no room) |
 | Ornith-1.5-9B-Q4_K_M | off | 254,976 | 249,856 |
 | Ornith-1.5-9B-Q4_K_M | on | 185,344 | 180,224 |
 | Ternary-Bonsai-2-9B (PTQ1_0, or PQ2_0-MTP) | off / on | 262,144 (its maximum; only 4.6 / 5.9 GB used) | 262,144 |
@@ -417,7 +430,7 @@ The test conditions:
   - Bonsai 2 9B usually finished within minutes with a fix that didn't work.
   - Ornith often repeated itself without changing anything until it was stopped.
 - **Speed:** each model ran half its bugs on the RTX 3060 and half on an RTX 4090 Laptop, also held to 8 GB. Her laptop measured slower than both (see *On her laptop*), so her runs will take longer.
-- **Plugins:** the tests used an earlier version of the compaction plugin in place of the task driver, and ran the 27B models at 90,112 tokens of context; the launcher suggests 88,064. A later test of the launcher's own setup was stopped partway, in favour of a new system prompt. On the 8 bugs it finished, every setup fixed 7 or 8, so the plugins made no clear difference there.
+- **Plugins:** the tests used an earlier version of the compaction plugin in place of the task driver, and ran the 27B models at 90,112 tokens of context; the launcher now suggests 97,280. A later test of the launcher's own setup was stopped partway, in favour of a new system prompt. On the 8 bugs it finished, every setup fixed 7 or 8, so the plugins made no clear difference there.
 - **The new system prompt (v1):** on two tests that each hold several bugs, Bonsai 2.5 27B fixed 7 of 9 and 4 of 6 with it, against 4 of 9 and 2 of 6 with opencode's own prompt: 11 of 15 against 6 of 15. On single bugs the two were about level so far. This kit now uses v1.2 (see *What changed*). The new models are being tested with v1 and the checklist-and-request parts of the compaction plugin.
 
 Every model runs with its makers' recommended sampling settings, which the launcher sets itself, all five of them each time:

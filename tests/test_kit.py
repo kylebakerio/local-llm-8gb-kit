@@ -365,8 +365,11 @@ class TestEXL3(unittest.TestCase):
             self.assertEqual(len(ms), 1)
             m = ms[0]
             self.assertTrue(m["exl3"]["mtp"])
-            # the lab's measured 8 GB fit: 57,344 with MTP off, minus the head's 390 MiB at 18.06 KiB/token with it on
-            self.assertEqual(L.EXL3_RECOMMENDED[m["exl3"]["sig"]]["ctx"], {"mtp_off": 57344, "mtp_on": 34816})
+            # the lab's fit inside the 11-27 calibrated 8 GB cap: 43,008 with MTP off (measured); with it on, the head's
+            # measured 290 MiB less at the measured 17.4 KiB per token (estimated until measured in the cap)
+            r = L.EXL3_RECOMMENDED[m["exl3"]["sig"]]
+            self.assertEqual((r["ctx"], r["ctx8"], r["estimated"]), ({"mtp_off": 43008, "mtp_on": 25600}, {"mtp_off": 22528, "mtp_on": 13312}, ["mtp_on"]))
+            self.assertIn("measured faster", r["draft_note"])
             self.assertNotIn("model-00001-of-00002.safetensors:8570690830", L.EXL3_RECOMMENDED)      # 2.00 bpw: dropped
 
     def test_tabby_config_is_the_lab_layout(self):
@@ -389,9 +392,9 @@ class TestEXL3(unittest.TestCase):
         asked = []
         with mock.patch.object(L, "yes", lambda q, default=True: asked.append(default) or default), mock.patch.object(L, "ask", lambda q, default=None: default):
             c = L.choose_exl3({}, m)
-            self.assertEqual((asked, c["mtp"], c["ctx"]), ([True], True, 34816))
+            self.assertEqual((asked, c["mtp"], c["ctx"]), ([True], True, 25600))
             c = L.choose_exl3({"_mtp_failed": {"y": True}}, m)
-            self.assertEqual((asked[-1], c["mtp"], c["ctx"]), (False, False, 57344))
+            self.assertEqual((asked[-1], c["mtp"], c["ctx"]), (False, False, 43008))
 
     def test_health_accepts_tabbys_answer(self):
         import http.server, threading
@@ -510,7 +513,7 @@ class TestSeparateMtpHead(unittest.TestCase):
         self.assertEqual((c["mtp"], [q for q, _ in asked if "MTP" in q]), (False, []))   # no head file: not asked
         self.head(self.t)
         c, asked = self.run_choose(m)
-        self.assertEqual([d for q, d in asked if "MTP" in q], [True])                    # asked; on by default (Kyle 11-27)
+        self.assertEqual([d for q, d in asked if "MTP" in q], [False])                   # asked; its 1.3 GB head leaves too little room
         k_on = L.setting_key(m["name"], True, False)
         c, asked = self.run_choose(m, {f"{m['name']}|{k_on}": {"max_ctx": 20480, "suggested": 18432}})
         self.assertEqual([d for q, d in asked if "MTP" in q], [True])                    # llm-tune found MTP on fits
@@ -533,7 +536,7 @@ class TestSeparateMtpHead(unittest.TestCase):
         self.assertEqual([s["mtp"] for s, k in T.settings_for(m)], [False])
         self.head(self.t)
         got = T.settings_for(m)
-        self.assertEqual([(s["mtp"], k) for s, k in got], [(False, "mtp=off,images=cpu"), (True, "mtp=on,images=cpu")])
+        self.assertEqual([(s["mtp"], k) for s, k in got], [(False, "mtp=off,images=cpu,kv=q8_0"), (True, "mtp=on,images=cpu")])   # q8_0 checked at the tested context
 
     def test_the_inventory_lists_them_as_being_tested(self):
         home = os.path.join(self.t, "home"); d = os.path.join(home, "models", "q")
@@ -547,7 +550,7 @@ class TestSeparateMtpHead(unittest.TestCase):
             L.inventory({})
         text = "\n".join(out)
         self.assertIn("Qwen3.8-27B-UD-IQ1_S.gguf", text); self.assertIn("Qwen3.8-27B-UD-IQ1_M.gguf", text)
-        self.assertIn("being tested for 8 GB", text); self.assertIn("its MTP head file is there", text)
+        self.assertIn("tested on 8 GB: up to 84,992 tokens", text); self.assertIn("its MTP head file is there", text)
         self.assertNotIn("mtp-Qwen3.8-27B-Q4_0.gguf  ", text)
 
 
@@ -577,7 +580,9 @@ class TestBuildPin(unittest.TestCase):
         self.assertIn(f"releases/download/{self.TAG}/{t}", r)
         self.assertIn(f"sha256sum {t}   # {self.SHA['12.8']}", r)
         self.assertIn("PrismML build prism-b12232", r)
-        self.assertIn("## What was measured (8 GB, q4_0 K/V cache, PrismML prism-b12178)", r)   # the measurements keep their build
+        self.assertIn("## What was measured (8 GB, q4_0 K/V cache, PrismML llama.cpp)", r)
+        m = r[r.index("## What was measured"):]
+        self.assertIn("with prism-b12232", m[:1500]); self.assertIn("prism-b12178", m[:1500])        # each measurement keeps its build
 
 
 class TestRamSignals(unittest.TestCase):
@@ -709,10 +714,10 @@ class TestKvRule(unittest.TestCase):
     B27, B9, B9M = "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Ternary-Bonsai-2-9B-PTQ1_0.gguf", "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf"
 
     def test_the_type_follows_the_context(self):
-        self.assertEqual(L.kv_for_context(self.B27, False, 88064, 88064), "q4_0")      # q8_0 cannot hold the tested 88k
-        lim, src = L.q8_limit(self.B27, False, 88064)
-        self.assertEqual(src, "estimated"); self.assertTrue(40000 <= lim < 88064, lim)
-        self.assertEqual(L.kv_for_context(self.B27, False, 40960, 88064), "q8_0")      # a smaller context typed in: q8_0
+        self.assertEqual(L.kv_for_context(self.B27, False, 97280, 97280), "q4_0")      # q8_0 cannot hold the tested 97k
+        lim, src = L.q8_limit(self.B27, False, 97280)
+        self.assertEqual(src, "estimated"); self.assertTrue(40000 <= lim < 97280, lim)
+        self.assertEqual(L.kv_for_context(self.B27, False, 40960, 97280), "q8_0")      # a smaller context typed in: q8_0
         self.assertEqual(L.kv_for_context(self.B9, False, 262144, 262144), "q8_0")     # 4.6 GB used at 262k: room for q8_0
         self.assertEqual(L.kv_for_context(self.B9M, True, 262144, 262144), "q4_0")     # 5.9 GB used: no room
         self.assertEqual(L.kv_for_context("someone-else-7B.gguf", False, 32768), "q8_0")   # nothing known: q8_0
@@ -732,7 +737,7 @@ class TestKvRule(unittest.TestCase):
 
     def test_the_launcher_picks_it_from_the_context(self):
         c, text = self.choose(self.B27)
-        self.assertEqual((c["ctx"], c["kv"], c["key"]), (88064, "q4_0", "mtp=off,images=cpu"))      # the tested key, as before
+        self.assertEqual((c["ctx"], c["kv"], c["key"]), (97280, "q4_0", "mtp=off,images=cpu"))      # the tested key, as before
         self.assertIn("q8_0 (the higher quality) holds up to about", text)
         c, _ = self.choose(self.B27, answer="32k")
         self.assertEqual((c["kv"], c["key"], c["ctx_key"]), ("q8_0", "mtp=off,images=cpu,kv=q8_0", "mtp=off,images=cpu"))
@@ -749,7 +754,7 @@ class TestKvRule(unittest.TestCase):
             tuned = os.path.join(t, "tuned.json")
             with mock.patch.object(T, "TUNED", tuned), mock.patch.object(L, "load_tuned", lambda: T.load_tuned()):
                 got = T.settings_for(m)
-                self.assertEqual([(s["kv"], s["check_at"], k) for s, k in got], [("q8_0", 88064, "mtp=off,images=cpu,kv=q8_0")])
+                self.assertEqual([(s["kv"], s["check_at"], k) for s, k in got], [("q8_0", 97280, "mtp=off,images=cpu,kv=q8_0")])
                 calls = []
                 def fake_tune(server, mm, ss, k, idx, gname, what, redo):
                     calls.append((k, ss.get("check_at")))
@@ -757,7 +762,7 @@ class TestKvRule(unittest.TestCase):
                     T.save(f"{mm['name']}|{k}", rec); return rec
                 with mock.patch.object(T, "tune_one", fake_tune), mock.patch("builtins.print"):
                     T.run_todo("srv", [(m, *got[0])], "0", "gpu", "fit", False)
-                self.assertEqual(calls, [("mtp=off,images=cpu,kv=q8_0", 88064), ("mtp=off,images=cpu", None)])
+                self.assertEqual(calls, [("mtp=off,images=cpu,kv=q8_0", 97280), ("mtp=off,images=cpu", None)])
                 calls.clear()                                                  # both measured: nothing more next time
                 with mock.patch.object(T, "tune_one", fake_tune), mock.patch("builtins.print"):
                     T.run_todo("srv", [(m, *T.settings_for(m)[0])], "0", "gpu", "fit", False)
@@ -815,7 +820,7 @@ class TestNoF16(unittest.TestCase):
             self.assertEqual((c["model"]["cache_mode"], c["draft_model"]["draft_cache_mode"]), (mode, mode))
         asked = []
         with mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch("builtins.print"):
-            for ctx, want in (("16k", "8,8"), ("20k", "4,4"), ("", "4,4")):   # MTP on: 8,8 holds about 18k (estimated)
+            for ctx, want in (("12k", "8,8"), ("16k", "4,4"), ("", "4,4")):   # MTP on: 8,8 holds about 13k (estimated)
                 with mock.patch.object(L, "ask", lambda q, default=None, ctx=ctx: ctx or default):
                     self.assertEqual(L.choose_exl3({}, {"name": "y", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013", "bits": 1.75,
                                                                                "mtp": True, "native": 262144}})["cache_mode"], want, ctx)
@@ -830,9 +835,9 @@ class TestNoF16(unittest.TestCase):
                 for name in os.listdir(t):
                     profs.update(P.profiles_for({"path": os.path.join(t, name), "name": name, "dir": t}))
         self.assertEqual({k: (v["cacheK"], v["cacheV"]) for k, v in profs.items()},
-                         {"bonsai2.5-27b-mtp-41k": ("q4_0", "q4_0"), "bonsai2.5-27b-88k": ("q4_0", "q4_0"), "bonsai2-9b-262k": ("q8_0", "q8_0")})
-        self.assertIn("-ctkd q4_0 -ctvd q4_0", profs["bonsai2.5-27b-mtp-41k"]["argString"])
-        self.assertEqual({k: (v["temp"], v["topP"], v["topK"], v["minP"], v["presencePenalty"]) for k, v in profs.items()}["bonsai2.5-27b-88k"], (1.0, 0.95, 20, 0.05, 0))
+                         {"bonsai2.5-27b-mtp-50k": ("q4_0", "q4_0"), "bonsai2.5-27b-97k": ("q4_0", "q4_0"), "bonsai2-9b-262k": ("q8_0", "q8_0")})
+        self.assertIn("-ctkd q4_0 -ctvd q4_0", profs["bonsai2.5-27b-mtp-50k"]["argString"])
+        self.assertEqual({k: (v["temp"], v["topP"], v["topK"], v["minP"], v["presencePenalty"]) for k, v in profs.items()}["bonsai2.5-27b-97k"], (1.0, 0.95, 20, 0.05, 0))
 
 
 class TestExplicitSampling(unittest.TestCase):
@@ -1013,7 +1018,11 @@ class TestPolyStrata(unittest.TestCase):
                 small = L.poly_config(m, dict(c, small_card=True), 8090, "/p/pack", "/p/engine.log")
                 self.assertEqual(small["args"][-len(info["small_card"]):], info["small_card"])
                 self.assertNotIn("env", small)
-        self.assertIn("8% slower", L.POLY["Inkling-2-Mini-UD-Q3_K_XL.gguf"]["draft_note"])   # measured; the default is on all the same
+        self.assertIn("8% slower", L.POLY["Inkling-2-Mini-UD-Q3_K_XL.gguf"]["draft_note"])   # measured slower: off by default
+        for name, info in L.POLY.items():
+            self.assertEqual(info["draft_default"], not name.startswith("Inkling"), name)
+            if name.startswith(("Ornith", "gemma")): self.assertIn("not measured yet", info["draft_note"], name)
+            if name.startswith("Qwen3.6"): self.assertIn("measured faster", info["draft_note"], name)
         self.assertEqual(L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["sampling"]["temperature"], 0.6)   # Kyle: until the lab's test
 
     def test_the_questions(self):
@@ -1026,8 +1035,13 @@ class TestPolyStrata(unittest.TestCase):
             c = L.choose_poly({"ram_budget_mib": self.budget}, m)
         self.assertEqual(asked[0], ("Use them? (faster, lower quality, not recommended)", False))
         self.assertTrue(asked[1][0].startswith("Use drafting?") and "8% slower" in asked[1][0], asked)
-        self.assertIs(asked[1][1], True)                                       # on by default (Kyle 11-27), the cost said in the option
+        self.assertIs(asked[1][1], False)                                      # Kyle 11-27: never on by default where it measured slower
         self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", None, "polystrata"))   # its experts fit: PolyStrata's own choice
+        self.assertEqual((c["mtp"], c["draft_path"]), (False, None))
+        with mock.patch.object(L, "yes", lambda q, default=True: True), mock.patch.object(L, "ask", lambda q, default=None: default), \
+             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
+             mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch("builtins.print"):
+            c = L.choose_poly({"ram_budget_mib": self.budget}, m)              # turned on: the draft model next to it
         self.assertEqual((c["mtp"], c["draft_path"]), (True, os.path.join(self.t, "dspark-Inkling-2-Mini-Q8_0.gguf")))
         # it just failed to start with drafting on: off is suggested, and the failure text offers it
         asked.clear()
@@ -1160,7 +1174,7 @@ class TestKyleFeedback1127(unittest.TestCase):
 
     def test_drafting_is_on_by_default_with_the_context_beside_it(self):
         with tempfile.TemporaryDirectory() as t:
-            for name, on, off in (("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", 41984, 88064), ("Ornith-1.5-9B-Q4_K_M.gguf", 180224, 249856)):
+            for name, on, off in (("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", 50176, 97280), ("Ornith-1.5-9B-Q4_K_M.gguf", 180224, 249856)):
                 p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35", "qwen35.nextn_predict_layers": 1})
                 m = {"path": p, "name": name, "size": 1, "dir": t, "repo": "x"}
                 asked = []
@@ -1172,6 +1186,7 @@ class TestKyleFeedback1127(unittest.TestCase):
                     c = L.choose({"models": {name: {"draft": False}}}, m)                   # an answer given is kept
                     self.assertEqual((c["mtp"], c["ctx"]), (False, off), name)
                 self.assertTrue(any("off: more context" in q for q, d in asked), asked)
+                self.assertTrue(any(("measured faster" if "Bonsai" in name else "not measured yet") in q for q, d in asked), asked)
 
     def test_a_file_from_another_revision_comes_from_there(self):
         import hashlib, io
@@ -1188,6 +1203,73 @@ class TestKyleFeedback1127(unittest.TestCase):
             self.assertTrue(L.fetch_file(d, "dspark.gguf", 1000, hashlib.sha256(body).hexdigest(), t))
             self.assertTrue(os.path.isfile(os.path.join(t, "dspark.gguf")))
         self.assertEqual(urls, [f"{L.HF}/a/b/resolve/{'2' * 40}/old/dspark.gguf"])
+
+
+class TestCalibratedContexts1127(unittest.TestCase):
+    """Kyle 11-27: the dense models' tested contexts follow the lab's 11-27 fit inside the 8 GB cap calibrated to the
+    laptop's own llm-tune result (Bonsai 2.5 27B: held 100,352, suggested 97,280 with MTP off, on the laptop itself and
+    in the cap); an MTP-on context not measured in that cap is marked estimated; drafting is never on by default where
+    it measured slower, or where its head leaves too little room for context."""
+    B25, B25M, UNC = "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf"
+
+    def test_the_entries(self):
+        R = L.RECOMMENDED
+        self.assertEqual(R[self.B25]["mtp_off"], 97280)
+        self.assertEqual((R[self.B25M]["mtp_off"], R[self.B25M]["mtp_on"], R[self.B25M]["estimated"]), (97280, 50176, ["mtp_on"]))
+        self.assertEqual((R[self.UNC]["mtp_off"], R[self.UNC]["mtp_on"]), (97280, 50176))         # measured in the cap, both
+        self.assertFalse(R[self.UNC].get("inferred") or R[self.UNC].get("estimated"))
+        for name, off in (("Qwen3.8-27B-UD-IQ1_S.gguf", 84992), ("Qwen3.8-27B-UD-IQ1_M.gguf", 57344)):
+            self.assertEqual((R[name]["mtp_off"], R[name]["mtp_on"], R[name]["estimated"]), (off, None, ["mtp_on"]), name)
+            self.assertNotIn(name, L.BEING_TESTED)
+
+    def choose(self, name, nextn=1, head=False):
+        with tempfile.TemporaryDirectory() as t:
+            p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35", "qwen35.nextn_predict_layers": nextn})
+            if head:
+                h = os.path.join(t, "MTP", "mtp-Qwen3.8-27B-Q4_0.gguf"); os.makedirs(os.path.dirname(h))
+                with open(h, "wb") as f: f.truncate(1369590656)
+            m = {"path": p, "name": name, "size": 1, "dir": t, "repo": "x"}
+            asked, printed = [], []
+            with mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
+                 mock.patch.object(L, "ask", lambda q, default=None: default or self.fail(f"no default for {q}")), \
+                 mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+                c = L.choose({}, m)
+            return c, [(q, d) for q, d in asked if "MTP" in q], "\n".join(printed)
+
+    def test_an_estimated_context_says_so(self):
+        c, asked, text = self.choose(self.B25M)
+        self.assertEqual((c["mtp"], c["ctx"]), (True, 50176))
+        self.assertIn("Estimated", text); self.assertNotIn("Tested to fit", text)
+        self.assertIn("79 vs 34", asked[0][0])
+        c, asked, text = self.choose(self.UNC)
+        self.assertEqual((c["mtp"], c["ctx"]), (True, 50176))
+        self.assertIn("Tested to fit", text)
+        self.assertIn("not measured", asked[0][0])                             # its writing speed with MTP was not recorded
+
+    def test_mtp_is_off_where_its_head_leaves_too_little_room(self):
+        for name in ("Qwen3.8-27B-UD-IQ1_S.gguf", "Qwen3.8-27B-UD-IQ1_M.gguf"):
+            c, asked, text = self.choose(name, nextn=0, head=True)
+            self.assertEqual([d for q, d in asked], [False], name)
+            self.assertEqual((c["mtp"], c["ctx"]), (False, L.RECOMMENDED[name]["mtp_off"]), name)
+            self.assertIn("too little room", text)
+
+    def test_the_1_bit_files_get_lldash_profiles(self):
+        P = load("make_profiles", "make-profiles.py")
+        with tempfile.TemporaryDirectory() as t:
+            profs = {}
+            for name in ("Qwen3.8-27B-UD-IQ1_S.gguf", "Qwen3.8-27B-UD-IQ1_M.gguf"):
+                p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35", "qwen35.nextn_predict_layers": 0})
+                with mock.patch.object(P.L, "load_tuned", lambda: {}), mock.patch.object(P.L, "load_state", lambda: {}):
+                    profs.update(P.profiles_for({"path": p, "name": name, "dir": t}))
+        self.assertEqual({k: (v["ctx"], v["cacheK"], "specType" in v) for k, v in profs.items()},
+                         {"qwen3.8-27b-iq1s-84k": (84992, "q4_0", False), "qwen3.8-27b-iq1m-57k": (57344, "q4_0", False)})   # MTP off only
+
+    def test_profiles_follow_the_entries(self):
+        self.assertIn("bonsai2.5-27b-97k", open(os.path.join(KIT, "README.md")).read())
+        for f in ("README.md", "install-lldash.sh", "make-profiles.py"):
+            text = open(os.path.join(KIT, f)).read()
+            for old in ("88,064", "88064", "-88k", "-mtp-41k", "41,984", "57,000 tokens", "34,816", "30,000 tokens", "390 MiB"):
+                self.assertNotIn(old, text, (f, old))
 
 
 class TestOutputCap(unittest.TestCase):

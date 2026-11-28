@@ -70,17 +70,22 @@ KV_DEFAULT = "q8_0"
 VRAM_FIT_MIB = 7800         # GPU memory a model may fill on the 8 GB card, for the q8_0 estimate below (8 GB less the driver's part)
 DEFAULT_PORT = 8080
 
-# Tested on an RTX 3060 held to exactly what an 8 GB RTX 3070 Laptop offers (8192 MiB minus the driver's reservation
-# minus a 200 MiB safety margin, with nothing else on the card), PrismML llama.cpp prism-b12178, q4_0 K/V: the largest
-# context that loaded AND survived a prompt filling it to 97%. Keyed by file name. "mtp_on" is None when MTP does not fit
-# usefully; "mib_per_1k" (VRAM per 1,000 tokens of context) is used to shrink the suggestion when images go on the GPU.
+# Tested on an RTX 3060 held to what the 8 GB RTX 3070 Laptop offers, q4_0 K/V: the largest context that loaded AND held
+# through a prompt filling it, and the context llm-tune suggests from that (3,072 less: llama.cpp takes a little more
+# during a session). Since 11-27 the limit is calibrated to the laptop itself (its display runs on the Intel GPU, so the
+# NVIDIA card is free): 7,790 MiB on the 3060, where llm-tune reproduces what it measured on the laptop for Bonsai 2.5 27B
+# (held 100,352, suggested 97,280, MTP off), PrismML prism-b12232. Bonsai 2.5 27B (both files), its Uncensored edit and
+# the Qwen3.8-27B 1-bit files were measured in that limit; Ornith 1.5 9B and Bonsai 2 9B under the earlier, tighter one
+# (8192 MiB less the driver's part and a 200 MiB margin, prism-b12178), which leaves their numbers on the low side (Bonsai
+# 2 9B's is its own maximum anyway). Keyed by file name. "estimated": the settings whose number is worked out, not run in
+# the calibrated limit. "mtp_on" is None when MTP does not fit usefully; "mib_per_1k" (VRAM per 1,000 tokens of context)
+# shrinks the suggestion when images go on the GPU. The largest contexts that held are in the comments.
 RECOMMENDED = {
-    # suggested = the largest context that left >= 64 MiB spare under the cap (llama.cpp allocates a little more during a
-    # session -- CUDA graphs for new shapes -- and a model filled to the last MiB crashed that way in testing). The absolute
-    # maxima measured are in the comments.
-    "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf":      {"mtp_off": 88064, "mib_per_1k": 18.55},                  # max 90112
-    "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf":  {"mtp_off": 88064, "mtp_on": 41984, "mib_per_1k": 18.55}, # max 90112 / 44032
-    "Ornith-1.5-9B-Q4_K_M.gguf":               {"mtp_off": 249856, "mtp_on": 180224, "mib_per_1k": 9.77}, # max 254976 / 185344
+    "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf":      {"mtp_off": 97280, "mib_per_1k": 18.55},                  # held 100352 (on the laptop itself)
+    # MTP on: estimated from the Uncensored edit, the same size and layout, measured in the calibrated limit (held
+    # 53,248, suggested 50,176; at 97,280 both files peaked at the same 8,668 MiB with MTP on)
+    "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf":  {"mtp_off": 97280, "mtp_on": 50176, "mib_per_1k": 18.55, "estimated": ["mtp_on"]},   # held 100352
+    "Ornith-1.5-9B-Q4_K_M.gguf":               {"mtp_off": 249856, "mtp_on": 180224, "mib_per_1k": 9.77}, # max 254976 / 185344 (earlier limit)
     # used_mib: the GPU memory these used at that context (q4_0), where the model's own maximum, not the card, set the
     # context: the q8_0 estimate adds the bigger cache to it
     "Ternary-Bonsai-2-9B-PTQ1_0.gguf":         {"mtp_off": 262144, "mib_per_1k": 9.77, "used_mib": {"mtp_off": 4710}},   # the model's own max; 4.6 GB used
@@ -91,15 +96,35 @@ RECOMMENDED = {
     "Ternary-Bonsai-2-9B-PQ2_0.gguf":          {"mtp_off": 262144, "mib_per_1k": 9.77, "inferred": True},
     "Ternary-Bonsai-2-9B-Q2_0.gguf":           {"mtp_off": 262144, "mib_per_1k": 9.77, "inferred": True},
     # (Bonsai 2 27B was measured too, and dropped 11-25: Bonsai 2.5 27B does as well and adds images and MTP)
-    # not measured, inferred: the uncensored edit of Bonsai 2.5 27B (kelsey1337's MTP repack), the same size and tensor
-    # layout as the stock -mtp file, so the same numbers
-    "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"mtp_off": 88064, "mtp_on": 41984, "mib_per_1k": 18.55, "inferred": True},
+    # the uncensored edit of Bonsai 2.5 27B (kelsey1337's MTP repack), measured with MTP off and on
+    "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"mtp_off": 97280, "mtp_on": 50176, "mib_per_1k": 18.55},   # held 100352 / 53248
+    # Qwen3.8-27B in 1 bit (unsloth), MTP off measured. Its MTP head is a separate 1.3 GB file: with it the server took
+    # 1,334 MiB more (measured), about 72,000 tokens' worth, so MTP leaves too little room (estimated: about 15,000 tokens
+    # for IQ1_S, none for IQ1_M)
+    "Qwen3.8-27B-UD-IQ1_S.gguf":               {"mtp_off": 84992, "mtp_on": None, "mib_per_1k": 18.55, "estimated": ["mtp_on"]},  # held 87040
+    "Qwen3.8-27B-UD-IQ1_M.gguf":               {"mtp_off": 57344, "mtp_on": None, "mib_per_1k": 18.55, "estimated": ["mtp_on"]},  # held 59392
 }
+# What the lab measured for MTP's writing speed (tokens/s written, MTP on vs off; Kyle 11-27: drafting is never on by
+# default where it measured slower, and the question says "not measured yet" where it was not measured faster). The
+# first matching file name prefix wins. Drafting on with a smaller context is a default under test: it goes if it costs
+# answer quality or total time.
+MTP_SPEED = [
+    ("Ternary-Bonsai-2.5-27B-Uncensored", "not measured on this edit yet; the stock file wrote 79 vs 34 tokens/s with it"),
+    ("Ternary-Bonsai-2.5-27B", "measured faster: 79 vs 34 tokens/s written"),
+    ("Ternary-Bonsai-2-9B", "measured faster: 136 vs 116 tokens/s written"),
+    ("Qwen3.8-27B-UD-IQ1_M", "measured faster: 32 vs 23 tokens/s written"),
+    ("Qwen3.8-27B", "measured faster: 37 vs 24 tokens/s written"),
+]
+
+
+def mtp_speed(name):
+    return next((t for pre, t in MTP_SPEED if name.startswith(pre)), "not measured yet")
 # the files the numbers above were measured with, per model (shown when a different file of that model is found)
 TESTED_FILES = {"Ternary-Bonsai-2.5-27B": "PTQ1_0 (or PTQ1_0-mtp)", "Ternary-Bonsai-2-9B": "PTQ1_0 or PQ2_0-MTP-Q8_0",
                 "Ornith-1.5-9B": "Q4_K_M", "Qwen3.8-27B": "UD-IQ1_S or UD-IQ1_M (unsloth; being tested)"}
-# files being tested for 8 GB that have no numbers yet: you choose their context, llm-tune --fit measures them
-BEING_TESTED = {"Qwen3.8-27B-UD-IQ1_S.gguf", "Qwen3.8-27B-UD-IQ1_M.gguf"}
+# files being tested for 8 GB that have no numbers yet: you choose their context, llm-tune --fit measures them (none
+# now: the Qwen3.8-27B 1-bit files were measured 11-27)
+BEING_TESTED = set()
 # Each model's own recommended sampling (thinking mode; Ornith: its "precise coding" set), from the model cards and the
 # GGUF files' general.sampling keys, as llama-server flags: always all five (temperature, top-p, top-k, min-p, presence
 # penalty) and never greedy (Kyle 11-27). Each GGUF's own general.sampling values win where the file has them (the
@@ -244,25 +269,26 @@ DOWNLOADS = [
 # at 32K; for Gemma 4 and Inkling 2 it includes their draft model's, as setup.py says), rank = higher is higher quality. The defaults are full quality (Kyle 11-27): no --tail-skip, --attn-requant or
 # --loop-bf16 (setup's lossy "small card" settings, offered as faster and lower quality), "answer_room": false, the K/V
 # cache in 8 bits (q8_0; Gemma 4's int8 is the same Q8_0 rule), the maker's sampling in the config's sampling block, and
-# drafting on (Kyle 11-27: drafting on by default, off as the option; draft_kind "own": the block in the model's file,
-# "file": a draft model beside it, draft_file). On an 8 GB card with 11 GB of RAM the lab measured Qwen 3.6 at 130
-# tokens/s written with it against 90 without, and Inkling 2's DSpark draft model about 8% slower (draft_note says so
-# in the question). ctx: the lab's held context there, else setup's default for these models, 65,536.
+# drafting (draft_kind "own": the block in the model's file, "file": a draft model beside it, draft_file). Kyle 11-27:
+# drafting on by default, off as the option, except where it measured slower (draft_default False); draft_note says
+# what was measured. On an 8 GB card with 11 GB of RAM the lab measured Qwen 3.6 at 130 tokens/s written with it
+# against 90 without, and Inkling 2's DSpark draft model about 8% slower: off by default. Ornith's and Gemma's are not
+# measured yet. ctx: the lab's held context there, else setup's default for these models, 65,536.
 POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata")
 POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
 POLY_VRAM_GIB = 7.99           # an 8 GB card, as setup counts it
 POLY_SERVER_MIB = 3072         # RAM the server and the engine's buffers take beside the experts (estimated, not measured)
 _Q36 = {"family": "Qwen 3.6 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": ["--tail-skip", "6"],
-        "draft_note": "measured faster: 130 tokens/s written against 90 without it",
+        "draft_default": True, "draft_note": "measured faster: 130 vs 90 tokens/s written",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
-_ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "draft_note": "not measured here yet",
+_ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "draft_default": True, "draft_note": "not measured yet",
         "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}   # its card's 0.6 (Kyle: until the lab's test)
 _GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft_kind": "file", "draft_file": ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816),
-        "small_card": None, "draft_note": "not measured here yet",
+        "small_card": None, "draft_default": True, "draft_note": "not measured yet",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "presence_penalty": 0.0}}
 _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_file": ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560),
         "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
-        "draft_note": "in the lab's test it made Inkling about 8% slower, so off may be faster",
+        "draft_default": False, "draft_note": "measured about 8% slower with it on",
         "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY = {
     "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=262144, ctx_src="measured"),
@@ -284,20 +310,20 @@ OLD_MOE = {"Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf
 # EXL3 (EXPERIMENTAL, still being tested): EXL3 models run on TabbyAPI + exllamav3, installed by install-exl3.sh into
 # ~/exl3. A folder is an EXL3 model when its config.json says quant_method "exl3"; the tested ones are told apart by their
 # first weights file (name:size). K/V cache 4-bit (cache_mode 4,4), MTP draft 2 tokens, prompt chunks of 2,048 (the lab's
-# settings). Measured by the lab (RTX 4090 Laptop, 11-26, engine VRAM per process): 1.75 bpw at 81,920 tokens peaked at
-# 8,470 MiB with MTP off, K/V 4,4 takes 18.06 KiB per token, and the MTP head (draft 2) 390 MiB more; so it fits 8 GB at
-# about 57,344 tokens with MTP off (the lab's figure, chunk 2048; ~70k with chunk 512) and 34,816 with MTP on (57,344
-# minus the head's 390 MiB). MTP is on by default (writing 21.9 vs 16.8 t/s). 2.00 bpw is not offered: it fits 8 GB only
-# at about 6k tokens. The 8-bit cache (8,8: the default where it holds the context, as q8_0 for llama.cpp) takes 8.5 / 4.5
-# as much per token: ctx8 is the share of those contexts it leaves (estimated; the lab measured 4,4 only). Sampling: the
+# settings). Measured by the lab 11-27 on the RTX 3060 inside the calibrated 8 GB limit (7,790 MiB, as RECOMMENDED):
+# 1.75 bpw held 43,008 tokens with MTP off (44,032 did not load; K/V 4,4 about 17.4 KiB per token), and the MTP head
+# (draft 2) took 290 MiB more; MTP on: 43,008 less the head's 290 MiB, 25,600 (estimated: not run in the limit). MTP
+# wrote faster there (about 32 vs 21-24 tokens/s). 2.00 bpw is not offered: it fits 8 GB only at about 6k tokens. The
+# 8-bit cache (8,8: the default where it holds the context, as q8_0 for llama.cpp) takes 8.5 / 4.5 as much per token:
+# ctx8 is the share of those contexts it leaves (estimated; the lab measured 4,4 only). Sampling: the
 # model's generation_config values, written into TabbyAPI's model sampling section with min-p 0 and presence penalty 0.
 EXL3_HOME = os.environ.get("EXL3_HOME") or os.path.join(HOME, "exl3")
 EXL3_CACHE_HI = "8,8"       # the 8-bit cache, the default where it holds the context (never TabbyAPI's own default, FP16)
 # a model the kit has no entry for: its generation_config.json's values, else llama.cpp's defaults; always min-p and presence
 EXL3_RECOMMENDED = {
-    "model-00001-of-00002.safetensors:8587658013": {"label": "Qwen3.8-27B EXL3 1.75 bpw", "ctx": {"mtp_off": 57344, "mtp_on": 34816},
-                                                    "ctx8": {"mtp_off": 30208, "mtp_on": 18432},
-                                                    "draft_n": 2, "cache_mode": "4,4",
+    "model-00001-of-00002.safetensors:8587658013": {"label": "Qwen3.8-27B EXL3 1.75 bpw", "ctx": {"mtp_off": 43008, "mtp_on": 25600},
+                                                    "ctx8": {"mtp_off": 22528, "mtp_on": 13312}, "estimated": ["mtp_on"],
+                                                    "draft_note": "measured faster: about 32 vs 21-24 tokens/s written", "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
 # (the system prompt is prompts/v1-2.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
@@ -831,18 +857,21 @@ def choose_exl3(st, model):
     if info["mtp"]:
         print(f"\n{B}MTP{N} (a built-in draft head that makes generation faster).")
         on, off = ctxs.get("mtp_on"), ctxs.get("mtp_off")
-        if on and off: print(f"   {D}For an 8 GB card, from the lab's measurements: about {on:,} tokens with MTP on, {off:,} with it off.{N}")
-        default = mem.get("draft", True)                     # Kyle 11-27: on by default; off, with more context, the option
+        if on and off: print(f"   {D}For an 8 GB card, from the lab's measurements: about {on:,} tokens with MTP on"
+                             + (" (estimated)" if "mtp_on" in (rec.get("estimated") or []) else "") + f", {off:,} with it off.{N}")
+        default = mem.get("draft", True)                     # Kyle 11-27: on by default (measured faster); off, with more context, the option
         if st.get("_mtp_failed", {}).get(model["name"]):     # it just failed to start with MTP on: suggest it off
             default = False
             print(f"   {D}It did not start with MTP on just now: MTP off leaves more room.{N}")
-        mtp = yes("Use MTP?", default=default)
+        mtp = yes(f"Use MTP? ({rec.get('draft_note', 'not measured yet')}; off: more context)", default=default)
     key = f"engine=exl3,mtp={'on' if mtp else 'off'}"
     suggested = ctxs.get("mtp_on" if mtp else "mtp_off")
     last = st.get("_tried", {}).get(f"{model['name']}|{key}") or mem.get("ctx", {}).get(key)
     native = info.get("native")
     print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
-    if suggested: print(f"   Worked out from the lab's measurements for an 8 GB card: {suggested:,} (not run on her card yet: if it does not fit, try less)")
+    if suggested and ("mtp_on" if mtp else "mtp_off") in (rec.get("estimated") or []):
+        print(f"   Estimated from the lab's measurements for an 8 GB card: {suggested:,} (not run yet: if it does not fit, try less)")
+    elif suggested: print(f"   Measured by the lab in an 8 GB limit set to match this laptop: {suggested:,}")
     else: print("   No number for this model: enter one (if it does not fit, the server will say so)")
     if last: print(f"   You used {last:,} last time.")
     lim8 = (rec.get("ctx8") or {}).get("mtp_on" if mtp else "mtp_off")
@@ -1010,7 +1039,7 @@ def choose_poly(st, model):
         print(f"   {D}Its draft model file, {info['draft_file'][0]}, is not next to it, so it runs without one (choose d to get it).{N}")
     else:
         print("   On is usually faster; off frees the GPU memory it takes for more of the model, or a longer context.")
-        default = mem.get("draft", True)                  # Kyle 11-27: on by default, off the option
+        default = mem.get("draft", info["draft_default"])  # Kyle 11-27: on by default, off where it measured slower
         if st.get("_mtp_failed", {}).get(model["name"]):  # it just failed to start with drafting on: suggest it off
             default = False
             print(f"   {D}It did not start with drafting on just now: drafting off leaves more room.{N}")
@@ -1750,12 +1779,12 @@ def inventory(st):
         elif big: what = f"a bigger packing ({big}): on 8 GB use the PTQ1_0 file instead"
         elif name in BEING_TESTED:
             what = "being tested for 8 GB, no numbers yet: you choose its context (llm-tune --fit measures it here)"
-            if mtp_head_rel({"name": name}):
-                what += ("; its MTP head file is there" if mtp_head_for({"name": name, "path": path, "dir": os.path.dirname(path)})
-                         else f"; for MTP it needs its separate head file, {mtp_head_rel({'name': name})} (choose d in the launcher)")
         else:
             fam = next(k for k in TESTED_FILES if name.startswith(k))
             what = f"not tested here (the tested file is {TESTED_FILES[fam]}): you choose its context"
+        if mtp_head_rel({"name": name}) and (rec or name in BEING_TESTED):
+            what += ("; its MTP head file is there" if mtp_head_for({"name": name, "path": path, "dir": os.path.dirname(path)})
+                     else f"; for MTP it needs its separate head file, {mtp_head_rel({'name': name})} (choose d in the launcher)")
         print(f"   {name}  {D}{size}{N}\n      {what}{'; image file next to it' if proj else ''}\n      {D}{path.replace(HOME, '~', 1)}{N}")
         d = os.path.dirname(path)
         if not d.startswith(hf_cache()): add_dir(st, d)
@@ -1773,10 +1802,10 @@ def inventory(st):
 BLURBS = [
     (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 3 to 4 of 5 problems in early tests on a laptop like this."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned further for coding; strong at working out what causes a bug. Needs system RAM for its experts."),
-    (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed. It has the same size, speed and context as Bonsai 2.5."),
+    (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size and context as Bonsai 2.5, measured on this kind of card."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
     (("Qwen3.6-35B-A3B", "Qwen_Qwen3.6-35B-A3B"), "A general-purpose base model; in our early tests it was weaker at coding than Ornith, which is built on it."),
-    (("gemma-4-26B-A4B",), "Google's mixture-of-experts model, with a draft model for faster writing. Not tested on a laptop like this one yet."),
+    (("gemma-4-26B-A4B",), "Google's mixture-of-experts model; it comes with a draft model, whose speed-up is not measured yet. Not tested on a laptop like this one yet."),
     (("Qwen3.8-27B",), "The strongest base model here, squeezed very small (1-bit files) to fit the card. Experimental: how well it codes this small is unknown."),
     (("Ternary-Bonsai-2-9B",), "Small and quick, with room for a very long context; in our tests it often finished fast with a fix that did not work."),
     (("Ornith-1.5-9B",), "A small Ornith with a long context; in our tests it fixed 3 of 14 bugs and often repeated itself without changing anything."),
@@ -1981,18 +2010,21 @@ def choose(st, model, ask_ctx=True):
         print(f"\n{B}MTP{N} (a " + ("draft head, in its own file next to the model," if head else "built-in draft head") + " that makes generation faster).")
         if head:
             print(f"   {D}The head file takes about {gib(os.path.getsize(head) / 2**20)} of the GPU's memory besides the model, so with MTP on"
-                  f" there is much less room for context. Not measured on 8 GB yet: llm-tune --fit measures both.{N}")
+                  f" there is much less room for context. llm-tune --fit measures both settings on this machine.{N}")
         on, off = rec.get("mtp_on"), rec.get("mtp_off")
         print("   MTP on writes faster; MTP off leaves room for more context.")
         if on and off:
-            print(f"   {D}Tested on 8 GB: up to {on:,} tokens with MTP on, {off:,} with it off.{N}")
+            print(f"   {D}Tested on 8 GB: up to {on:,} tokens with MTP on" + (" (estimated)" if "mtp_on" in (rec.get("estimated") or []) else "")
+                  + f", {off:,} with it off.{N}")
         elif off and not on:
-            print(f"   {D}On an 8 GB card this model fits much more context with MTP off.{N}")
+            print(f"   {D}On an 8 GB card its MTP head leaves too little room for context, so MTP off is suggested.{N}")
         # Kyle 11-27: on by default, with the context that fits beside it; off, with more context, is the option (the answer
-        # given is kept: "draft")
-        default = mem.get("draft", True)
+        # given is kept: "draft"). Off where MTP leaves too little room for context on 8 GB.
+        tight = bool(rec) and rec.get("mtp_off") and "mtp_on" in rec and not rec["mtp_on"]
+        default = mem.get("draft", not tight)
         # llm-tune's fit test on this machine: MTP on did not fit (the GPU, or system RAM) but MTP off did -> off
         t_on, t_off = (tuned_for(f"{model['name']}|{setting_key(model['name'], m, mem.get('images_gpu', False), proj)}") for m in (True, False))
+        if tight and t_on and t_on.get("suggested"): default = mem.get("draft", True)       # llm-tune found MTP on fits here
         if t_on and not t_on.get("suggested") and t_off and t_off.get("suggested"):
             default = False
             print(f"   {R}Measured on this machine (llm-tune): with MTP on it does not fit{N} ({t_on.get('note') or 'not even at 4,096 tokens'});"
@@ -2000,7 +2032,7 @@ def choose(st, model, ask_ctx=True):
         if st.get("_mtp_failed", {}).get(model["name"]):     # it just failed to start with MTP on: suggest it off
             default = False
             print(f"   {D}It did not start with MTP on just now: MTP off leaves more room.{N}")
-        mtp = yes("Use MTP? (on: faster writing; off: more context)", default=default)
+        mtp = yes(f"Use MTP? ({mtp_speed(model['name'])}; off: more context)", default=default)
     proj_gpu = False
     if proj:
         print(f"\n{B}Images{N} ({os.path.basename(proj)}): processing them on the CPU keeps the GPU's memory for context;")
@@ -2028,6 +2060,8 @@ def choose(st, model, ask_ctx=True):
         print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): held {mine.get('max_ctx', 0):,}, suggested {suggested:,}")
         if mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
     elif suggested and rec.get("inferred"): print(f"   Expected to fit on an 8 GB card (same weights as a tested file, about the same size): {suggested:,}")
+    elif suggested and ("mtp_on" if mtp else "mtp_off") in (rec.get("estimated") or []):
+        print(f"   Estimated to fit on an 8 GB RTX 3070 Laptop with these settings (not measured yet): {suggested:,}")
     elif suggested: print(f"   Tested to fit on an 8 GB RTX 3070 Laptop with these settings: {suggested:,}")
     else: print("   No tested number for this model: enter one (if it does not fit, the server will say so), or measure it: llm-tune")
     # the K/V cache follows the context: q8_0 where it holds, q4_0 above (never f16)

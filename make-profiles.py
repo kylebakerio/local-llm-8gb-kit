@@ -35,12 +35,13 @@ def sampling_fields(model):
     return fields, rest
 
 
-# short, typeable profile names: <model>[-mtp]-<context in thousands>k, e.g. bonsai2.5-27b-88k (lldash-cli start takes a prefix)
+# short, typeable profile names: <model>[-mtp]-<context in thousands>k, e.g. bonsai2.5-27b-97k (lldash-cli start takes a prefix)
 SLUG = {"Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "bonsai2.5-27b", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf": "bonsai2.5-27b",
         "Ornith-1.5-9B-Q4_K_M.gguf": "ornith1.5-9b", "Ternary-Bonsai-2-9B-PTQ1_0.gguf": "bonsai2-9b",
         "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf": "bonsai2-9b", "Ternary-Bonsai-2-9B-PQ2_0.gguf": "bonsai2-9b",
         "Ternary-Bonsai-2-9B-Q2_0.gguf": "bonsai2-9b",
-        "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": "bonsai2.5-27b-uncensored"}
+        "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": "bonsai2.5-27b-uncensored",
+        "Qwen3.8-27B-UD-IQ1_S.gguf": "qwen3.8-27b-iq1s", "Qwen3.8-27B-UD-IQ1_M.gguf": "qwen3.8-27b-iq1m"}
 
 
 def nice(name):
