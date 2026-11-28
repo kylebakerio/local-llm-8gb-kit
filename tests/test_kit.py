@@ -516,8 +516,14 @@ class TestSeparateMtpHead(unittest.TestCase):
         self.assertEqual([d for q, d in asked if "MTP" in q], [False])                   # asked; its 1.3 GB head leaves too little room
         k_on = L.setting_key(m["name"], True, False)
         c, asked = self.run_choose(m, {f"{m['name']}|{k_on}": {"max_ctx": 20480, "suggested": 18432}})
-        self.assertEqual([d for q, d in asked if "MTP" in q], [True])                    # llm-tune found MTP on fits
+        self.assertEqual([d for q, d in asked if "MTP" in q], [True])                    # llm-tune found MTP on fits here: on, as before
         self.assertTrue(c["mtp"])
+        m = self.model(self.t, "Qwen3.8-27B-UD-IQ1_M.gguf")                              # its head does not fit beside it: not offered
+        c, asked = self.run_choose(m)
+        self.assertEqual(([q for q, _ in asked if "MTP" in q], c["mtp"]), ([], False))
+        k_on = L.setting_key(m["name"], True, False)                                     # unless llm-tune found it fits on this machine
+        c, asked = self.run_choose(m, {f"{m['name']}|{k_on}": {"max_ctx": 9216, "suggested": 8192}})
+        self.assertEqual([d for q, d in asked if "MTP" in q], [True])
 
     def test_the_server_loads_the_head_as_the_draft_model(self):
         m = self.model(self.t); head = self.head(self.t)
@@ -536,7 +542,7 @@ class TestSeparateMtpHead(unittest.TestCase):
         self.assertEqual([s["mtp"] for s, k in T.settings_for(m)], [False])
         self.head(self.t)
         got = T.settings_for(m)
-        self.assertEqual([(s["mtp"], k) for s, k in got], [(False, "mtp=off,images=cpu,kv=q8_0"), (True, "mtp=on,images=cpu")])   # q8_0 checked at the tested context
+        self.assertEqual([(s["mtp"], k) for s, k in got], [(False, "mtp=off,images=cpu,kv=q8_0"), (True, "mtp=on,images=cpu,kv=q8_0")])   # q8_0 checked at the tested contexts
 
     def test_the_inventory_lists_them_as_being_tested(self):
         home = os.path.join(self.t, "home"); d = os.path.join(home, "models", "q")
@@ -1219,9 +1225,14 @@ class TestCalibratedContexts1127(unittest.TestCase):
         self.assertFalse(R[self.B25M].get("estimated") or R[self.B25M].get("inferred"))
         self.assertEqual((R[self.UNC]["mtp_off"], R[self.UNC]["mtp_on"]), (97280, 50176))         # measured in the cap, both
         self.assertFalse(R[self.UNC].get("inferred") or R[self.UNC].get("estimated"))
-        for name, off in (("Qwen3.8-27B-UD-IQ1_S.gguf", 84992), ("Qwen3.8-27B-UD-IQ1_M.gguf", 57344)):
-            self.assertEqual((R[name]["mtp_off"], R[name]["mtp_on"], R[name]["estimated"]), (off, None, ["mtp_on"]), name)
-            self.assertNotIn(name, L.BEING_TESTED)
+        # measured in the cap 11-27: IQ1_S holds 16,384 with MTP on (off by default, pending Kyle); IQ1_M none
+        S, M = R["Qwen3.8-27B-UD-IQ1_S.gguf"], R["Qwen3.8-27B-UD-IQ1_M.gguf"]
+        self.assertEqual((S["mtp_off"], S["mtp_on"], S["mtp_default"], S.get("estimated")), (84992, 16384, False, None))
+        self.assertEqual((M["mtp_off"], M["mtp_on"], M["mtp_no_fit"], M.get("estimated")), (57344, None, True, None))
+        self.assertFalse(set(R) & L.BEING_TESTED)
+        # the 8-bit cache, measured on the stock -mtp file: 53,248 with MTP off, 26,624 with it on
+        self.assertEqual([L.q8_limit(self.B25M, m, R[self.B25M]["mtp_on" if m else "mtp_off"]) for m in (False, True)], [(53248, "measured"), (26624, "measured")])
+        self.assertEqual(L.q8_limit(self.B25, False, 97280)[1], "estimated")                 # the plain file was not measured at q8_0
 
     def choose(self, name, nextn=1, head=False):
         with tempfile.TemporaryDirectory() as t:
@@ -1241,7 +1252,7 @@ class TestCalibratedContexts1127(unittest.TestCase):
         c, asked, text = self.choose(self.B25M)
         self.assertEqual((c["mtp"], c["ctx"]), (True, 50176))
         self.assertIn("Tested to fit", text); self.assertNotIn("stimated", text.split("K/V cache")[0])   # measured: no estimate mark
-        self.assertIn("79 vs 34", asked[0][0])
+        self.assertIn("62 vs 34", asked[0][0])
         printed = []                                   # the EXL3 model's MTP-on context is estimated: its lines say so
         m = {"name": "y", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013", "bits": 1.75, "mtp": True, "native": 262144}}
         with mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L, "ask", lambda q, default=None: default), \
@@ -1255,11 +1266,14 @@ class TestCalibratedContexts1127(unittest.TestCase):
         self.assertIn("not measured", asked[0][0])                             # its writing speed with MTP was not recorded
 
     def test_mtp_is_off_where_its_head_leaves_too_little_room(self):
-        for name in ("Qwen3.8-27B-UD-IQ1_S.gguf", "Qwen3.8-27B-UD-IQ1_M.gguf"):
-            c, asked, text = self.choose(name, nextn=0, head=True)
-            self.assertEqual([d for q, d in asked], [False], name)
-            self.assertEqual((c["mtp"], c["ctx"]), (False, L.RECOMMENDED[name]["mtp_off"]), name)
-            self.assertIn("too little room", text)
+        c, asked, text = self.choose("Qwen3.8-27B-UD-IQ1_S.gguf", nextn=0, head=True)
+        self.assertEqual([d for q, d in asked], [False])
+        self.assertIn("36 vs 27", asked[0][0])
+        self.assertEqual((c["mtp"], c["ctx"]), (False, 84992))
+        self.assertIn("16,384 tokens with MTP on", text)
+        c, asked, text = self.choose("Qwen3.8-27B-UD-IQ1_M.gguf", nextn=0, head=True)
+        self.assertEqual((asked, c["mtp"], c["ctx"]), ([], False, 57344))                # not offered: it does not fit
+        self.assertIn("does not fit", text)
 
     def test_the_1_bit_files_get_lldash_profiles(self):
         P = load("make_profiles", "make-profiles.py")
@@ -1273,7 +1287,11 @@ class TestCalibratedContexts1127(unittest.TestCase):
                          {"qwen3.8-27b-iq1s-84k": (84992, "q4_0", False), "qwen3.8-27b-iq1m-57k": (57344, "q4_0", False)})   # MTP off only
 
     def test_profiles_follow_the_entries(self):
-        self.assertIn("bonsai2.5-27b-97k", open(os.path.join(KIT, "README.md")).read())
+        r = open(os.path.join(KIT, "README.md")).read()
+        self.assertIn("bonsai2.5-27b-97k", r)
+        for row in ("| Qwen3.8-27B-UD-IQ1_S, separate MTP head | on | 18,432 | 16,384", "| Qwen3.8-27B-UD-IQ1_M, separate MTP head | on | none: it does not fit",
+                    "| Ternary-Bonsai-2.5-27B-PTQ1_0-mtp, q8_0 K/V cache | off / on | 53,248 / 27,648 | 53,248 / 26,624 |", "| Bonsai 2.5 27B | 62.3 (at 50,176) | 34.0 (at 97,280) |"):
+            self.assertIn(row, r)
         for f in ("README.md", "install-lldash.sh", "make-profiles.py"):
             text = open(os.path.join(KIT, f)).read()
             for old in ("88,064", "88064", "-88k", "-mtp-41k", "41,984", "57,000 tokens", "34,816", "30,000 tokens", "390 MiB",

@@ -18,8 +18,8 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   | Model | Download | Notes |
   |---|---|---|
   | Bonsai 2.5 27B Uncensored (with the MTP head) | 6.2 GB | A community edit of Bonsai 2.5 27B with refusals removed. It has the same size and layout, and was measured in the calibrated limit: 97,280 tokens with MTP off, 50,176 with it on. |
-  | Qwen3.8-27B (UD-IQ1_S) | 6.2 GB, plus 1.4 GB for its MTP head | Qwen3.8-27B packed into 1 bit, the same size as Bonsai 2.5 27B, to compare the two. Measured: 84,992 tokens with MTP off. Its MTP head is a separate file; the launcher offers MTP only when that file is there, and off by default: on 8 GB the head leaves too little room for context. |
-  | Qwen3.8-27B (UD-IQ1_M) | 6.7 GB, plus the same MTP head | The same model in a slightly bigger 1-bit packing. Measured: 57,344 tokens with MTP off. Both files use one MTP head file, downloaded once. |
+  | Qwen3.8-27B (UD-IQ1_S) | 6.2 GB, plus 1.4 GB for its MTP head | Qwen3.8-27B packed into 1 bit, the same size as Bonsai 2.5 27B, to compare the two. Measured: 84,992 tokens with MTP off. Its MTP head is a separate file; the launcher offers MTP only when that file is there, and off by default: with it, 8 GB holds only 16,384 tokens (measured). |
+  | Qwen3.8-27B (UD-IQ1_M) | 6.7 GB, plus the same MTP head | The same model in a slightly bigger 1-bit packing. Measured: 57,344 tokens with MTP off. Its MTP head does not fit beside it on 8 GB (measured), so MTP is not offered. Both files use one MTP head file, downloaded once. |
   | Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini | 12.6 to 14.4 GB each | Mixture-of-experts models, now on **PolyStrata**, a second engine (experimental). See *Models on PolyStrata*. |
 
   The four mixture-of-experts files PolyStrata recommends for this laptop need about 54 GB of disk between them, with their draft models. The launcher checks free space before each download.
@@ -44,12 +44,12 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 - **You choose how much RAM those models may use.** The first time you pick one, the launcher asks how much of the RAM it may use. More RAM makes it faster, but leaves less for your other programs. It suggests a number that leaves 3.5 GB for the desktop, opencode and a browser: about 11.8 GB on a 16 GB laptop. It remembers your answer; `llm-launch --ram` asks again.
 - **The highest quality that fits is the default.** For a model offered in several sizes, the download menu recommends the biggest whose experts fit the RAM you allowed; a smaller size says *smaller and faster, a little less accurate*. PolyStrata's small-card settings, which make writing faster but change the answers a little, are offered as *faster, lower quality, not recommended*, and are off by default.
 - **Drafting is on by default where it is not slower.** MTP and the draft models make writing faster. The launcher now turns them on by default, with the context that fits beside them. Off, with room for more context, is the other choice, and your answer is remembered. Each question says what was measured: *measured faster*, or *not measured yet*.
-  - Off by default: Inkling 2 Mini, whose draft model measured about 8% slower, and the Qwen3.8-27B 1-bit files, whose separate MTP head leaves too little room for context on 8 GB.
+  - Off by default: Inkling 2 Mini, whose draft model measured about 8% slower, and Qwen3.8-27B UD-IQ1_S, whose separate MTP head leaves 16,384 tokens of context on 8 GB. UD-IQ1_M's head does not fit at all, so MTP is not offered for it.
   - Drafting on with a smaller context is a default under test. It goes if it costs answer quality or total time.
 - **New contexts, measured in the calibrated limit.** Bonsai 2.5 27B now gets 97,280 tokens with MTP off (the laptop itself held 100,352). With MTP on it gets 50,176, also measured there. The Qwen3.8-27B 1-bit files get 84,992 (UD-IQ1_S) and 57,344 (UD-IQ1_M). The EXL3 model gets 43,008 with MTP off and an estimated 25,600 with it on.
 - **The model list says a line about each model:** what it is good at and what to expect, from our tests so far.
 - **The K/V cache is q8_0 wherever it holds the model's context.** The K/V cache is where the model keeps the conversation. q8_0 is the higher quality; q4_0 holds about twice the context in the same memory. The launcher now uses q8_0 for every model wherever it holds the context the kit gives that model, and q4_0 only where it does not. It never uses the full-size f16 cache.
-  - Bonsai 2.5 27B (97,280 tokens) and Ornith 1.5 9B stay on q4_0: q8_0 holds only about half their context on 8 GB. If you type a smaller context, they get q8_0 where it holds.
+  - Bonsai 2.5 27B (97,280 tokens) and Ornith 1.5 9B stay on q4_0: q8_0 holds only about half their context on 8 GB. For Bonsai 2.5 that is measured: q8_0 holds 53,248 tokens with MTP off and 26,624 with it on. If you type a smaller context, they get q8_0 where it holds.
   - The Qwen3.8-27B 1-bit files stay on q4_0 at their measured context too; q8_0 holds about half of it.
   - Bonsai 2 9B is expected to hold its full 262,144 tokens with q8_0, and gets it.
   - The models on PolyStrata use an 8-bit K/V cache too: q8_0, or for Gemma 4 the same rule in PolyStrata's own layout.
@@ -157,8 +157,8 @@ It asks, in order:
 2. **MTP:** a draft head that makes writing faster but leaves less room for context.
    - It is asked only for model files that contain one: Bonsai 2.5's `-mtp` files (the Uncensored edit's too), Bonsai 2 9B's `PQ2_0-MTP` file, Ornith 1.5 9B, and the EXL3 models. The Qwen3.8-27B files keep their head in a separate file, `MTP/mtp-Qwen3.8-27B-Q4_0.gguf`: it is asked when that file is there (the download menu gets it with the model).
    - For any other file it says there is none and runs without it.
-   - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. The Qwen3.8-27B head file takes 1.3 GB, which leaves too little room for context.
-   - MTP is on by default, with the context that fits beside it; MTP off, with more context, is the other choice. The question says whether MTP was measured faster for that model, or not measured yet. It is off by default for the Qwen3.8-27B files, and when `llm-tune` measured that MTP on does not fit, or it just failed to start with MTP on.
+   - On 8 GB, MTP halves Bonsai 2.5's context, costs Ornith 1.5 9B about a quarter of its context, and costs Bonsai 2 9B nothing. The Qwen3.8-27B head file takes 1.3 GB: with it, UD-IQ1_S holds 16,384 tokens and UD-IQ1_M none.
+   - MTP is on by default, with the context that fits beside it; MTP off, with more context, is the other choice. The question says whether MTP was measured faster for that model, or not measured yet. It is off by default for Qwen3.8-27B UD-IQ1_S, and when `llm-tune` measured that MTP on does not fit, or it just failed to start with MTP on. For UD-IQ1_M it is not offered, unless `llm-tune` measured that it fits on this laptop.
 3. **Images:** asked only if the model has an image file next to it. On the CPU (recommended) they cost no GPU memory. On the GPU, images are read faster, but there is less context.
    - A model on PolyStrata asks its own questions instead of these: see *Models on PolyStrata*.
 4. **Context:**
@@ -366,9 +366,11 @@ The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was he
 | Ternary-Bonsai-2.5-27B-PTQ1_0-mtp | on | 52,224 | 50,176 |
 | Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | off | 100,352 | 97,280 |
 | Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | on | 53,248 | 50,176 |
+| Ternary-Bonsai-2.5-27B-PTQ1_0-mtp, q8_0 K/V cache | off / on | 53,248 / 27,648 | 53,248 / 26,624 |
 | Qwen3.8-27B-UD-IQ1_S | off | 87,040 | 84,992 |
 | Qwen3.8-27B-UD-IQ1_M | off | 59,392 | 57,344 |
-| Qwen3.8-27B (either 1-bit file), separate MTP head | on | the head took 1,334 MiB more: about 72,000 tokens' worth | off by default (estimated: little or no room) |
+| Qwen3.8-27B-UD-IQ1_S, separate MTP head | on | 18,432 | 16,384 (MTP off by default) |
+| Qwen3.8-27B-UD-IQ1_M, separate MTP head | on | none: it does not fit | not offered |
 | Ornith-1.5-9B-Q4_K_M | off | 254,976 | 249,856 |
 | Ornith-1.5-9B-Q4_K_M | on | 185,344 | 180,224 |
 | Ternary-Bonsai-2-9B (PTQ1_0, or PQ2_0-MTP) | off / on | 262,144 (its maximum; only 4.6 / 5.9 GB used) | 262,144 |
@@ -384,6 +386,14 @@ The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was he
 | Bonsai 2 9B | on | 1,403 / 1,366 / 865 (131k) | 136 / 108 / 78* |
 
 \* **MTP's writing speed here is a best case.** It was measured continuing source code, where the draft head guesses right about 80% of the time. In normal agent work, expect roughly 1.5 to 1.9 times the MTP-off speed (PrismML's figure for Bonsai 2.5).
+
+**Writing speed in the calibrated limit** (11-27, q4_0, tokens per second, writing 3,072 tokens after a 9,000 to 20,000-token prompt):
+
+| Model | MTP on | MTP off |
+|---|---|---|
+| Bonsai 2.5 27B | 62.3 (at 50,176) | 34.0 (at 97,280) |
+| Qwen3.8-27B UD-IQ1_S | 36.3 (at 16,384) | 26.8 (at 84,992) |
+| Qwen3.8-27B UD-IQ1_M | does not fit | 22.7 (at 57,344) |
 
 **On her laptop** (measured with `llm-tune` on 11-24, MTP off, images on the CPU):
 
