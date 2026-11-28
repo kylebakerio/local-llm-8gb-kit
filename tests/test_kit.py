@@ -949,8 +949,8 @@ class TestPolyStrata(unittest.TestCase):
         return {"path": p, "name": name, "size": 1, "dir": self.t, "repo": "x"}
 
     def test_the_downloads_are_setups_pins_and_only_moe_files_run_there(self):
-        ds = [d for d in L.DOWNLOADS if d.get("needs") == "polystrata"]
-        self.assertEqual(len(ds), 12)
+        ds = [d for d in L.DOWNLOADS if d.get("needs") == "polystrata" and not L.POLY[d["files"][0][0]].get("experimental")]
+        self.assertEqual(len(ds), 12)                                         # setup's pins (the experimental extra: its own test)
         for d in ds:
             name, size, sha = d["files"][0]
             self.assertEqual(d["rev"], self.REVS[d["repo"]], name)
@@ -963,7 +963,7 @@ class TestPolyStrata(unittest.TestCase):
                 self.assertEqual(d["files"][1][1:], (461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"))
             self.assertIn(name, L.POLY)
             if name in self.SHA: self.assertEqual(sha, self.SHA[name])
-        self.assertEqual(sorted(L.POLY), sorted(d["files"][0][0] for d in ds))
+        self.assertEqual(sorted(n for n in L.POLY if not L.POLY[n].get("experimental")), sorted(d["files"][0][0] for d in ds))
         for old, new in L.OLD_MOE.items():
             self.assertNotIn(old, [d["files"][0][0] for d in L.DOWNLOADS]); self.assertIn(new, L.POLY)
         self.assertEqual(L.engine_of({"name": "Inkling-2-Mini-UD-Q3_K_XL.gguf"}), "polystrata")
@@ -1049,7 +1049,8 @@ class TestPolyStrata(unittest.TestCase):
         for name, info in L.POLY.items():
             if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf") or name.startswith("Qwen3.6"):
                 self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max"), info.get("ctx_max_draft")), (131072, "measured", 262144, None), name)
-            elif not name.startswith("Inkling-2-Mini-UD-Q3"): self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max")), (65536, "default", None), name)
+            elif not name.startswith("Inkling-2-Mini-UD-Q3") and not info.get("experimental"):
+                self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max")), (65536, "default", None), name)
             self.assertLessEqual(info["ctx"], L.POLY_CEILING, name)
         r = open(os.path.join(KIT, "README.md")).read()
         self.assertIn("| Ornith 1.5 35B-A3B | APEX-I-MINI | 14.4 GB | 131,072 (262,144 held) |", r)
@@ -1188,7 +1189,8 @@ class TestPolyStrata(unittest.TestCase):
     GGUF = {**{f"Qwen3.6-35B-A3B-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("UD-Q2_K_XL", "UD-Q3_K_M", "UD-Q4_K_M")},
             **{f"Ornith-1.5-35B-A3B-APEX-MTP-I-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("Mini", "Compact", "Quality")},
             **{f"gemma-4-26B-A4B-it-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 64} for q in ("UD-Q2_K_XL", "UD-Q3_K_M", "UD-Q4_K_M")},
-            **{f"Inkling-2-Mini-{q}.gguf": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL")}}
+            **{f"Inkling-2-Mini-{q}.gguf": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL")},
+            "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf": {"temperature": 1.0}}    # AtomicChat's file: temp only (11-28); the rest as stock Inkling
 
     def test_the_sampling_is_the_files_own(self):
         self.assertEqual(sorted(self.GGUF), sorted(L.POLY))
@@ -1689,6 +1691,55 @@ class TestCompactionAnchor11(unittest.TestCase):
         view = [m(3, "user", compaction=True), m(4, "assistant", "## Objective\nx", summary=True), m(5, "user", self.ANSWER)]
         ctx, out = self.run_plugin(self.V11, store, view)
         self.assertNotIn(self.ANSWER, self.first_text(out))
+
+
+class TestAtomicChatInkling(unittest.TestCase):
+    """Kyle 11-28: AtomicChat's uncensored edit of Inkling 2 Mini, downloadable and selectable as an experimental option
+    (never a default or a recommended pick): the same engine and settings as stock Inkling 2 Mini (PolyStrata, full
+    quality, K/V q8_0, drafting off, the 131,072 ceiling, its sampling), and the task driver as for stock Inkling."""
+    NAME = "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf"
+    STOCK = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+
+    def test_the_download_is_pinned_and_checked(self):
+        d = next(d for d in L.DOWNLOADS if d["files"][0][0] == self.NAME)
+        self.assertEqual((d["repo"], d["rev"], d["needs"]), ("AtomicChat/Inkling-2-Mini-Uncensored-GGUF", "c5667da36fe35da026fbee394d00547a921e98ab", "polystrata"))
+        self.assertEqual(d["files"], [(self.NAME, 13340510176, "23a8e6792481b6f1d0ebad51399e9ee2a2c2be8525b09ed1ae6737811159f892")])
+        self.assertIn("experimental", d["label"].lower())
+        self.assertNotIn("new", d)                                            # not offered at start: only in the download menu (d)
+        self.assertTrue(L.download_advice(d, {"ram_budget_mib": 12032}).startswith("experimental"))   # never "recommended"
+
+    def test_it_runs_like_stock_inkling(self):
+        a, b = L.POLY[self.NAME], L.POLY[self.STOCK]
+        for k in ("kv", "draft_kind", "draft_file", "draft_default", "small_card", "sampling"):
+            self.assertEqual(a[k], b[k], k)
+        self.assertEqual((a["ctx"], a["ctx_src"], a.get("ctx_max"), a["experimental"]), (131072, "expected", None, True))
+        self.assertNotEqual(a["family"], b["family"])                         # never compared with stock's sizes, never its pick
+        self.assertAlmostEqual(a["arena_gb"], 11.59, places=2)                # its routed experts, from the file's header
+        self.assertEqual(L.engine_of({"name": self.NAME}), "polystrata")
+        self.assertEqual(L.default_setup_for(self.NAME), "task-driver")        # the per-model setup, as for stock Inkling
+        self.assertNotEqual(L.poly_pack.__code__, None)
+        st = {"ram_budget_mib": 12032}
+        with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            c = L.poly_default_config(st, {"name": self.NAME, "path": "/m/" + self.NAME, "dir": "/m"})
+        self.assertEqual((c["mtp"], c["kv"], c["small_card"], c["key"]), (False, "q8_0", False, "engine=polystrata,draft=off"))
+
+    def test_it_is_labelled_experimental(self):
+        b = L.blurb({"name": self.NAME})
+        self.assertTrue(b.startswith("Experimental") and "AtomicChat" in b and "refuses" in b, b)
+        r = open(os.path.join(KIT, "README.md")).read()
+        self.assertIn("Experimental: an uncensored edit of Inkling 2 Mini by AtomicChat", r)
+        self.assertIn("Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf", r)
+        with tempfile.TemporaryDirectory() as t:
+            p = write_gguf(os.path.join(t, self.NAME), {"token_embd.weight": MIB}, {"general.architecture": "inkling2_loop", "inkling2_loop.context_length": 1048576})
+            m = {"path": p, "name": self.NAME, "size": 1, "dir": t, "repo": "x"}
+            printed = []
+            with mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L, "ask", lambda q, default=None: default), \
+                 mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), mock.patch.object(L, "scan_models", lambda st: [m]), \
+                 mock.patch.object(L, "load_tuned", lambda: {}), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+                c = L.choose_poly({"ram_budget_mib": 12032}, m)
+        self.assertEqual((c["ctx"], c["mtp"]), (131072, False))
+        self.assertIn("expected from stock Inkling 2 Mini", "\n".join(printed))
+        self.assertNotIn("Use up to", "\n".join(printed))
 
 
 class TestOutputCap(unittest.TestCase):

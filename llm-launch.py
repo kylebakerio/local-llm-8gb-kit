@@ -213,6 +213,12 @@ DOWNLOADS = [
      "files": [("Inkling-2-Mini-UD-Q3_K_XL.gguf", 13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
     {"label": "Inkling 2 Mini UD-Q4_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata", "remote": {"dspark-Inkling-2-Mini-Q8_0.gguf": ("ea0c79b2ecd73669e774c8519b79bfabfddbc027", "dspark-Inkling-2-Mini-Q8_0.gguf")},
      "files": [("Inkling-2-Mini-UD-Q4_K_XL.gguf", 17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
+    # Kyle 11-28: AtomicChat's uncensored edit of Inkling 2 Mini (Apache-2.0; a rank-1 edit of thinkingmachines/Inkling-2-
+    # Mini; KLD to the original BF16 0.0235 against 0.0205 for the unedited AD-IQ3_S, per its card), as an experimental
+    # option only: no "new" (never offered at start), never a recommended pick. No draft model (drafting is off for it).
+    {"label": "Inkling 2 Mini Uncensored AD-IQ3_S (AtomicChat; PolyStrata; experimental)", "repo": "AtomicChat/Inkling-2-Mini-Uncensored-GGUF",
+     "rev": "c5667da36fe35da026fbee394d00547a921e98ab", "needs": "polystrata",
+     "files": [("Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf", 13340510176, "23a8e6792481b6f1d0ebad51399e9ee2a2c2be8525b09ed1ae6737811159f892")]},
     {"label": "Qwen3.8-27B EXL3 1.75 bits per weight (turboderp; EXL3 engine, experimental)", "kind": "dir",
      "repo": "turboderp/Qwen3.8-27B-exl3", "rev": "2c1a38c2de43eab08cc8fba99656dc488e698cfb", "subdir": "turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw", "needs": "exl3",
      "new": "2026-11-26",
@@ -317,6 +323,14 @@ POLY = {
     "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=POLY_CEILING, ctx_src="measured",
                                            ctx_max=262144, ctx_max_draft=131072),
     "Inkling-2-Mini-UD-Q4_K_XL.gguf": dict(_INK, size="UD-Q4_K_XL", rank=4, arena_gb=15.797846016, beside_gb=3.7, ctx=65536, ctx_src="default"),
+    # Kyle 11-28, experimental: AtomicChat's uncensored edit, run exactly as stock Inkling 2 Mini (its own family, so it is
+    # never compared with stock's sizes or recommended). arena_gb: its routed-expert tensors from the file's header (the
+    # same reading gives setup.py's 12.1987 for UD-Q3_K_XL); beside_gb: estimated (its other weights are 0.3 GB more than
+    # UD-Q3_K_XL's). ctx: expected from stock UD-Q3_K_XL, which held 131,072 even beside its 0.4 GB draft model; not
+    # measured with this file yet (llm-tune measures it).
+    "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf": dict(_INK, family="Inkling 2 Mini Uncensored", size="AD-IQ3_S", rank=3, arena_gb=11.593580544,
+                                                    beside_gb=3.9, ctx=POLY_CEILING, ctx_src="expected", experimental=True,
+                                                    expected_from="stock Inkling 2 Mini UD-Q3_K_XL"),
 }
 # the llama.cpp files the kit offered for these models before 11-27: not run any more; the PolyStrata file to get instead
 OLD_MOE = {"Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-IQ3_XXS.gguf": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
@@ -1106,6 +1120,8 @@ def choose_poly(st, model):
         if mine: print(f"   {R}Measured on this machine (llm-tune, {mine.get('measured', '')}): {mine.get('note') or 'no context held'}{N}")
         print(f"   {suggested:,} tokens: " + ("the kit's default ceiling, measured by the lab on a card and RAM like this laptop's"
                                              + (" (with drafting on)" if draft_max else "") if info["ctx_src"] == "measured"
+                                             else f"the kit's default ceiling, expected from {info.get('expected_from')}, which held it (not measured with this file yet)"
+                                             if info["ctx_src"] == "expected"
                                              else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
         print(f"   {D}llm-tune measures what holds on this laptop (131,072 tokens: about 7 minutes).{N}")
     limit = suggested
@@ -1798,6 +1814,7 @@ def download_advice(d, st):
     size to get."""
     name = d["files"][0][0]
     if name not in POLY: return ""
+    if POLY[name].get("experimental"): return "experimental: not tested in our coding runs yet"
     budget = menu_budget(st)
     a = poly_advice(name, budget, [x["files"][0][0] for x in DOWNLOADS])
     return a or (f"recommended: the highest quality whose experts fit {gib(budget)} of RAM" if budget else "")
@@ -1909,6 +1926,7 @@ def inventory(st):
 # A line or two on each model for the selector (Kyle 11-27): what is known so far, hedged where it is early. The first
 # matching file name prefix wins (the Uncensored edit before Bonsai 2.5 itself).
 BLURBS = [
+    (("Inkling-2-Mini-Uncensored",), "Experimental: AtomicChat's uncensored edit of Inkling 2 Mini, which answers requests the original refuses. Not yet tested in our coding runs."),
     (("Inkling-2-Mini",), "The newest model here, and fast: in our tests it solved 11 of 16 problems at its full context, 8 at 131K; more tests running."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned for coding, good at finding a bug's cause; it solved 4 of 16 test problems at a hotter setting than the kit's."),
     (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size, and about the same context, measured on this kind of card."),
