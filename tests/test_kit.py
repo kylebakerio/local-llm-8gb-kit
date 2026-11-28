@@ -1025,6 +1025,10 @@ class TestPolyStrata(unittest.TestCase):
                 self.assertEqual(small["args"][-len(info["small_card"]):], info["small_card"])
                 self.assertNotIn("env", small)
         self.assertIn("8% slower", L.POLY["Inkling-2-Mini-UD-Q3_K_XL.gguf"]["draft_note"])   # measured slower: off by default
+        ink = L.POLY["Inkling-2-Mini-UD-Q3_K_XL.gguf"]
+        self.assertEqual((ink["ctx"], ink["ctx_src"], ink["ctx_draft"], ink["kv"], ink["small_card"] is not None), (262144, "measured", 131072, "q8_0", True))
+        self.assertIn("| Inkling 2 Mini | UD-Q3_K_XL | 13.6 GB, plus 0.4 GB for its draft model | 262,144 with drafting off (measured by the lab) |",
+                      open(os.path.join(KIT, "README.md")).read())
         for name, info in L.POLY.items():
             self.assertEqual(info["draft_default"], not name.startswith("Inkling"), name)
             if name.startswith(("Ornith", "gemma")): self.assertIn("not measured yet", info["draft_note"], name)
@@ -1041,14 +1045,19 @@ class TestPolyStrata(unittest.TestCase):
             c = L.choose_poly({"ram_budget_mib": self.budget}, m)
         self.assertEqual(asked[0], ("Use them? (faster, lower quality, not recommended)", False))
         self.assertTrue(asked[1][0].startswith("Use drafting?") and "8% slower" in asked[1][0], asked)
+        self.assertIn("at 262,144 tokens it does not fit", asked[1][0])        # Kyle 11-28: on only with a lower context
         self.assertIs(asked[1][1], False)                                      # Kyle 11-27: never on by default where it measured slower
-        self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", None, "polystrata"))   # its experts fit: PolyStrata's own choice
+        # Kyle 11-28 (Inkling 2 Mini in the kit): 262,144 tokens, drafting off, full quality, K/V q8_0 (measured)
+        self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (262144, False, "q8_0", None, "polystrata"))   # its experts fit: PolyStrata's own choice
         self.assertEqual((c["mtp"], c["draft_path"]), (False, None))
+        on_printed = []
         with mock.patch.object(L, "yes", lambda q, default=True: True), mock.patch.object(L, "ask", lambda q, default=None: default), \
              mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
-             mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch("builtins.print"):
-            c = L.choose_poly({"ram_budget_mib": self.budget}, m)              # turned on: the draft model next to it
-        self.assertEqual((c["mtp"], c["draft_path"]), (True, os.path.join(self.t, "dspark-Inkling-2-Mini-Q8_0.gguf")))
+             mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch("builtins.print", lambda *a, **k: on_printed.append(" ".join(map(str, a)))):
+            c2 = L.choose_poly({"ram_budget_mib": self.budget, "models": {m["name"]: {"ctx": {c["key"]: 262144}}}}, m)   # turned on: the draft model next to it
+        self.assertEqual((c2["mtp"], c2["draft_path"], c2["ctx"]), (True, os.path.join(self.t, "dspark-Inkling-2-Mini-Q8_0.gguf"), 131072))   # the context it holds with it
+        self.assertNotEqual(c2["key"], c["key"])                               # the 262K used with drafting off is not offered with it on
+        self.assertIn("131,072 tokens with drafting on", "\n".join(on_printed))
         # it just failed to start with drafting on: off is suggested, and the failure text offers it
         asked.clear()
         with mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \

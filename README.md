@@ -44,7 +44,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 - **You choose how much RAM those models may use.** The first time you pick one, the launcher asks how much of the RAM it may use. More RAM makes it faster, but leaves less for your other programs. It suggests a number that leaves 3.5 GB for the desktop, opencode and a browser: about 11.8 GB on a 16 GB laptop. It remembers your answer; `llm-launch --ram` asks again.
 - **The highest quality that fits is the default.** For a model offered in several sizes, the download menu recommends the biggest whose experts fit the RAM you allowed; a smaller size says *smaller and faster, a little less accurate*. PolyStrata's small-card settings, which make writing faster but change the answers a little, are offered as *faster, lower quality, not recommended*, and are off by default.
 - **Drafting is on by default where it is not slower.** MTP and the draft models make writing faster. The launcher now turns them on by default, with the context that fits beside them. Off, with room for more context, is the other choice, and your answer is remembered. Each question says what was measured: *measured faster*, or *not measured yet*.
-  - Off by default: Inkling 2 Mini, whose draft model measured about 8% slower, and Qwen3.8-27B UD-IQ1_S, whose separate MTP head leaves 16,384 tokens of context on 8 GB. UD-IQ1_M's head does not fit at all, so MTP is not offered for it.
+  - Off by default: Inkling 2 Mini, whose draft model measured about 8% slower and does not fit beside its full 262,144 tokens, and Qwen3.8-27B UD-IQ1_S, whose separate MTP head leaves 16,384 tokens of context on 8 GB. UD-IQ1_M's head does not fit at all, so MTP is not offered for it.
   - Drafting on with a smaller context is a default under test. It goes if it costs answer quality or total time.
 - **New contexts, measured in the calibrated limit.** Bonsai 2.5 27B now gets 97,280 tokens with MTP off (the laptop itself held 100,352). With MTP on it gets 50,176, also measured there. The Qwen3.8-27B 1-bit files get 84,992 (UD-IQ1_S) and 57,344 (UD-IQ1_M). The EXL3 model gets 43,008 with MTP off and an estimated 25,600 with it on.
 - **The model list says a line about each model:** what it is good at and what to expect, from our tests so far.
@@ -213,7 +213,7 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 | Qwen 3.6 35B-A3B | UD-Q2_K_XL | 12.6 GB | 262,144 (measured by the lab on an 8 GB card with 11 GB of RAM) |
 | Ornith 1.5 35B-A3B | APEX-I-MINI | 14.4 GB | 65,536 (PolyStrata's default; not measured on a laptop like this one yet) |
 | Gemma 4 26B-A4B | UD-Q3_K_M | 12.7 GB, plus 0.5 GB for its draft model | 65,536 (PolyStrata's default; not measured yet) |
-| Inkling 2 Mini | UD-Q3_K_XL | 13.6 GB, plus 0.4 GB for its draft model | 131,072 (measured by the lab) |
+| Inkling 2 Mini | UD-Q3_K_XL | 13.6 GB, plus 0.4 GB for its draft model | 262,144 with drafting off (measured by the lab) |
 
 - **A bigger size** is higher quality. With the suggested RAM its experts do not all fit in RAM, so PolyStrata reads the rest from the SSD when a word needs them. The answers are the same, but it writes more slowly. The menu says so beside it.
 - **A smaller size** says *smaller and faster, a little less accurate*.
@@ -231,7 +231,7 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 - **Drafting:** Qwen 3.6 and Ornith carry their draft block in the model file; Gemma 4 and Inkling 2 Mini come with a draft model, downloaded with them.
   - On by default for Qwen 3.6, which wrote 130 tokens/s with it against 90 without on the lab's 8 GB laptop.
   - On by default for Ornith and Gemma 4, whose questions say *not measured yet*.
-  - Off by default for Inkling 2 Mini: its draft model made it about 8% slower there. On is the other choice, and its question says so.
+  - Off by default for Inkling 2 Mini: its draft model made it about 8% slower there, and with it the full 262,144 tokens do not fit (131,072 do). On is the other choice, with that lower context, and its question says so. In the lab's tests on 16 problems, Inkling 2 Mini solved 11 of 16 at 262,144 tokens with drafting off, against 8 of 16 at 131,072 with drafting on.
   - If PolyStrata does not start with drafting on, the launcher suggests it off for the next try.
 - **Small-card settings:** for an 8 GB card, PolyStrata's own setup turns on settings that make writing faster but change the answers a little. For Qwen 3.6 it leaves out some of a word's experts; for Inkling 2 Mini it also stores some numbers more coarsely. The launcher asks, marks them *faster, lower quality, not recommended*, and the default is no.
 - **Sampling:** the makers' values, written into PolyStrata's settings (the table under *Coding tests*). Inkling 2 Mini's top-k of 0 means no limit; PolyStrata's engine applies its own limit of 64.

@@ -288,7 +288,7 @@ _GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft_kind": "file", "draft_
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "presence_penalty": 0.0}}
 _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_file": ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560),
         "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
-        "draft_default": False, "draft_note": "measured about 8% slower with it on",
+        "draft_default": False, "draft_note": "measured about 8% slower with it on, and at 262,144 tokens it does not fit: on needs a lower context",
         "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY = {
     "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=262144, ctx_src="measured"),
@@ -301,7 +301,11 @@ POLY = {
     "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=65536, ctx_src="default"),
     "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf": dict(_GEM, size="UD-Q4_K_M", rank=4, arena_gb=14.3, beside_gb=5.3, ctx=65536, ctx_src="default"),
     "Inkling-2-Mini-UD-Q2_K_XL.gguf": dict(_INK, size="UD-Q2_K_XL", rank=2, arena_gb=7.888306176, beside_gb=3.5, ctx=65536, ctx_src="default"),
-    "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=131072, ctx_src="measured"),
+    # Kyle 11-28 (Inkling 2 Mini in the kit): 262,144 tokens with drafting off, measured (a 250K prompt held at full quality,
+    # K/V q8_0, on a card and RAM like the laptop's); with its draft model that context missed by 8 MiB, 131,072 held
+    # (ctx_draft). In the lab's tests on 16 problems: 11 solved at 262K drafting off, 8 at 131K drafting on.
+    "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=262144, ctx_src="measured",
+                                           ctx_draft=131072),
     "Inkling-2-Mini-UD-Q4_K_XL.gguf": dict(_INK, size="UD-Q4_K_XL", rank=4, arena_gb=15.797846016, beside_gb=3.7, ctx=65536, ctx_src="default"),
 }
 # the llama.cpp files the kit offered for these models before 11-27: not run any more; the PolyStrata file to get instead
@@ -1055,15 +1059,20 @@ def choose_poly(st, model):
             print(f"   {D}It did not start with drafting on just now: drafting off leaves more room.{N}")
         draft = yes(f"Use drafting? ({info['draft_note']})", default=default)
     print(f"\n   {D}K/V cache: {info['kv']} (8 bits" + (", the q8_0 rule" if info["kv"] != "q8_0" else "") + f").{N}")
-    key = "engine=polystrata" + (",small-card" if small else "")
+    lower = draft and info.get("ctx_draft")             # a model whose drafting needs a lower context (Inkling 2 Mini)
+    key = "engine=polystrata" + (",small-card" if small else "") + (",draft" if lower else "")
     last = st.get("_tried", {}).get(f"{model['name']}|{key}") or mem.get("ctx", {}).get(key)
     native = gguf_meta(model["path"]).get("context_length")
+    suggested = info["ctx_draft"] if lower else info["ctx"]
     print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
-    print(f"   {info['ctx']:,} tokens: " + ("measured by the lab on a card and RAM like this laptop's" if info["ctx_src"] == "measured"
-                                           else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
+    if lower:
+        print(f"   {suggested:,} tokens with drafting on: measured by the lab on a card and RAM like this laptop's ({info['ctx']:,} with it off)")
+    else:
+        print(f"   {info['ctx']:,} tokens: " + ("measured by the lab on a card and RAM like this laptop's" if info["ctx_src"] == "measured"
+                                               else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
     if last: print(f"   You used {last:,} last time.")
     while True:
-        v = ask("Context", default=str(last or info["ctx"]))
+        v = ask("Context", default=str(last or suggested))
         ctx = parse_ctx(v) if v else None
         if ctx and ctx >= 2048:
             if native and ctx > native: ctx = native
@@ -1838,7 +1847,7 @@ def inventory(st):
 # A line or two on each model for the selector (Kyle 11-27): what is known so far, hedged where it is early. The first
 # matching file name prefix wins (the Uncensored edit before Bonsai 2.5 itself).
 BLURBS = [
-    (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 3 to 4 of 5 problems in early tests on a laptop like this."),
+    (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 11 of 16 problems in our tests on a laptop like this."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned further for coding; strong at working out what causes a bug. Needs system RAM for its experts."),
     (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size, and about the same context, measured on this kind of card."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
