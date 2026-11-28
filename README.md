@@ -236,6 +236,7 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 - **Small-card settings:** for an 8 GB card, PolyStrata's own setup turns on settings that make writing faster but change the answers a little. For Qwen 3.6 it leaves out some of a word's experts; for Inkling 2 Mini it also stores some numbers more coarsely. The launcher asks, marks them *faster, lower quality, not recommended*, and the default is no.
 - **Sampling:** the makers' values, written into PolyStrata's settings (the table under *Coding tests*). Inkling 2 Mini's top-k of 0 means no limit; PolyStrata's engine applies its own limit of 64.
 - PolyStrata's `answer_room` setting is off, as in the lab's runs.
+- **A start check:** once the model has loaded, the launcher reads PolyStrata's own line on how many of the model's experts went to the GPU. If none did, or the line is missing, it stops with a message instead of letting the model run very slowly on the CPU.
 
 **Not covered yet:** `llm-tune` does not measure these models, LL-Dash does not start them, `llm-launch --attach` does not work with them, and images are not offered for them.
 

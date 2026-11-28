@@ -1300,6 +1300,61 @@ class TestCalibratedContexts1127(unittest.TestCase):
                 self.assertNotIn(old, text, (f, old))
 
 
+class TestPolyStrataUsesTheGpu(unittest.TestCase):
+    """After PolyStrata's engine has loaded the model, the launcher requires the engine's own line "loaded in X s; N of M
+    routed experts in VRAM (G GiB)" with N > 0 (lab: Inkling 2 Mini 987 of 3072, Qwen 3.6 4529 of 10496). Without it, or
+    with N = 0, it stops with a plain message instead of letting the model run slowly on the CPU."""
+    LINES = ("strata-poly: loaded in 10.5 s; 987 of 3072 routed experts in VRAM (3.8 GiB), 9 CPU threads",
+             "strata-poly: loaded in 11.1 s; 4529 of 10496 routed experts in VRAM (4.3 GiB), 9 CPU threads")
+
+    def check(self, text):
+        out = []
+        with tempfile.TemporaryDirectory() as t:
+            log = os.path.join(t, "engine.log")
+            if text is not None:
+                with open(log, "w") as f: f.write("strata-poly: STRATA_FDEC: decode attention ...\n" + text + "\n")
+            with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+                return L.poly_gpu_ok(log, wait_s=0), "\n".join(out)
+
+    def test_its_load_line_with_experts_on_the_gpu_passes(self):
+        for line, want in zip(self.LINES, ("987 of 3,072", "4,529 of 10,496")):
+            ok, text = self.check(line)
+            self.assertTrue(ok, line); self.assertIn(want, text)
+
+    def test_no_experts_on_the_gpu_or_no_line_stops_it(self):
+        for text in ("strata-poly: loaded in 10.5 s; 0 of 3072 routed experts in VRAM (0.0 GiB), 9 CPU threads", "strata-poly: ready for requests", None):
+            ok, said = self.check(text)
+            self.assertFalse(ok, text)
+            self.assertIn("the model loaded without using the graphics card", said)
+
+    def test_the_start_waits_for_it_before_warming_up(self):
+        class P:
+            def poll(self): return None
+        p = P()
+        with tempfile.TemporaryDirectory() as t:
+            p.engine_log = os.path.join(t, "engine.log")
+            warm = []
+            for text, want in (("strata-poly: loaded in 10.5 s; 0 of 3072 routed experts in VRAM (0.0 GiB)", "no-gpu"), (self.LINES[0], "ok")):
+                with open(p.engine_log, "w") as f: f.write(text + "\n")
+                with mock.patch.object(L, "wait_ready", lambda *a, **k: True), mock.patch.object(L, "wait_loaded", lambda *a, **k: True), \
+                     mock.patch.object(L, "warm_up", lambda *a, **k: warm.append(1) or True), mock.patch.object(L, "POLY_GPU_WAIT_S", 0), \
+                     mock.patch("builtins.print"):
+                    self.assertEqual(L.server_up(p, 8090, {"engine": "polystrata"}, poly=True), want)
+            self.assertEqual(warm, [1])                                       # never warmed up on the CPU
+        with mock.patch.object(L, "wait_ready", lambda *a, **k: True), mock.patch.object(L, "warm_up", lambda *a, **k: True):
+            self.assertEqual(L.server_up(p, 8090, {}), "ok")                  # llama.cpp: no such check
+
+    def test_start_poly_says_where_the_engine_log_is(self):
+        made = []
+        class FakeP:
+            def __init__(self, *a, **k): made.append(self)
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(L, "LOG_DIR", t), mock.patch.object(L, "poly_pack", lambda m: "/p/pack"), \
+             mock.patch.object(L, "poly_config", lambda m, c, port, pack, log: {"log": log}), mock.patch.object(L, "poly_python", lambda: "/py"), \
+             mock.patch.object(L, "poly_terminal", lambda: t), mock.patch.object(L, "poly_lib_dirs", lambda: []), mock.patch.object(L.subprocess, "Popen", FakeP):
+            p, _ = L.start_poly({"name": "x"}, {}, 8090, os.path.join(t, "server.log"))
+            self.assertTrue(p.engine_log.startswith(t) and p.engine_log.endswith("engine.log"))
+
+
 class TestOutputCap(unittest.TestCase):
     def test_no_per_response_output_cap(self):
         """opencode caps a response at 32,000 tokens unless OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX lifts it (the lab's

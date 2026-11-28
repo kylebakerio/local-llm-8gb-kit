@@ -734,6 +734,16 @@ def wait_loaded(p, port, timeout=1800):
     return False
 
 
+def server_up(p, port, c, exl=False, poly=False):
+    """'ok' when the server answers and has warmed up; 'failed' when it did not start (other settings may help); 'no-gpu'
+    when PolyStrata loaded the model without putting any of it on the GPU (checked before the warm-up)."""
+    if not wait_ready(p, port, timeout=1800 if (exl or poly) else 600): return "failed"
+    if poly:
+        if not wait_loaded(p, port): return "failed"
+        if not poly_gpu_ok(getattr(p, "engine_log", None)): return "no-gpu"
+    return "ok" if warm_up(port, c.get("engine")) and p.poll() is None else "failed"
+
+
 def stop_server(p):
     if p is None or p.poll() is not None: return
     try:
@@ -1096,6 +1106,7 @@ def start_poly(model, c, port, log):
     fh.write(f"$ (in {poly_terminal()}) {' '.join(argv)}\n{json.dumps(cfg)}\n\n"); fh.flush()
     p = subprocess.Popen(argv, cwd=poly_terminal(), stdout=fh, stderr=subprocess.STDOUT, start_new_session=True,
                          env=dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID", LD_LIBRARY_PATH=":".join(libs)))
+    p.engine_log = cfg["log"]                  # where the engine says how much of the model it put on the GPU
     return p, argv
 
 
@@ -1104,6 +1115,34 @@ def poly_loaded(port):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as r: return json.loads(r.read()).get("loaded") is True
     except Exception: return False
+
+
+# PolyStrata's engine, once it has loaded the model: "loaded in 10.5 s; 987 of 3072 routed experts in VRAM (3.8 GiB), ..."
+POLY_LOADED_RE = re.compile(r"loaded in [0-9.]+ s; (\d+) of (\d+) routed experts in VRAM \(([0-9.]+) GiB\)")
+POLY_GPU_WAIT_S = 10           # how long to wait for that line once /health says loaded
+
+
+def poly_gpu_ok(engine_log, wait_s=None):
+    """True when PolyStrata's own load line says some of the model's routed experts are on the GPU. Without the line,
+    or with none there, the model loaded without the graphics card and would run very slowly on the CPU: says so, False."""
+    wait_s = POLY_GPU_WAIT_S if wait_s is None else wait_s
+    t0, found = time.time(), []
+    while True:
+        try: found = POLY_LOADED_RE.findall(open(engine_log, errors="replace").read()) if engine_log else []
+        except OSError: found = []
+        if found or time.time() - t0 >= wait_s: break
+        time.sleep(0.5)
+    if found and int(found[-1][0]) > 0:
+        n, m, g = found[-1]
+        rest = "" if int(n) >= int(m) else ", the rest in system RAM"
+        print(f"   {D}PolyStrata: {int(n):,} of {int(m):,} of the model's experts on the GPU ({g} GiB){rest}.{N}")
+        return True
+    print(f"\n{R}{B}Stopped: the model loaded without using the graphics card{N} " + ("(PolyStrata put none of its experts on the GPU)"
+          if found else "(PolyStrata did not say it put any of the model on the GPU)") + ", so it would run very slowly on the CPU.")
+    print("   Check that the NVIDIA driver works (nvidia-smi should list the card, driver 580 or newer), and that nothing else is using the GPU:")
+    for line in gpu_busy_advice("     "): print(line)
+    print(f"   The engine's log: {engine_log}")
+    return False
 
 
 def explain_poly_failure(log, c):
@@ -2197,8 +2236,10 @@ def main():
         else: p, argv = start_server(server, model, c["ctx"], c["mtp"], c["draft_n"], c["proj"], c["proj_gpu"], port, log, kv=c.get("kv"))
         RUNNING[0] = p
         st.setdefault("_tried", {})[f"{model['name']}|{c.get('ctx_key', c['key'])}"] = c["ctx"]      # proposed again on a retry in this run
-        ok = (wait_ready(p, port, timeout=1800 if (exl or poly) else 600) and (not poly or wait_loaded(p, port))
-              and warm_up(port, c.get("engine")) and p.poll() is None)
+        up = server_up(p, port, c, exl, poly)
+        if up == "no-gpu":                       # PolyStrata loaded the model without the GPU: stop, never run it on the CPU
+            stop_server(p); sys.exit(1)
+        ok = up == "ok"
         if not ok:
             stop_server(p)
             if c["mtp"]: st.setdefault("_mtp_failed", {})[model["name"]] = True
