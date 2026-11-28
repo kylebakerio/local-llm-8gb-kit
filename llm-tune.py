@@ -7,6 +7,9 @@
     llm-tune --speed                                 the speed test only (at the context the fit test found)
     llm-tune --redo                                  measure again what was measured before
     llm-tune --one                                   pick one model and its settings (MTP, images on the CPU or the GPU)
+    llm-tune --auto FILE...                          the fit test of these model files' default configs (what llm-launch
+                                                     proposes), with no questions; exits 5 (and measures nothing) while a
+                                                     launcher session is open, the GPU is in use, or the laptop is on battery
     (they combine: llm-tune --fit --one, llm-tune --speed --redo, ...)
 
 Settings measured for a model: MTP off, plus MTP on when it has an MTP head, in its file or as a separate head file
@@ -933,12 +936,65 @@ def ask_what():
         if v in WHAT: return WHAT[v]
 
 
+LOCK = [None]
+
+
+def take_lock():
+    """STATE_DIR/tune.lock, held for the whole run (one llm-tune at a time: they share the GPU and a port); None when
+    another llm-tune holds it."""
+    import fcntl
+    os.makedirs(L.STATE_DIR, exist_ok=True)
+    f = open(os.path.join(L.STATE_DIR, "tune.lock"), "a")
+    try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError: f.close(); return None
+    LOCK[0] = f
+    return f
+
+
+def auto_settings(st, model):
+    """The one setting llm-launch proposes for a model by default: PolyStrata's default config, or the dense setting with
+    the launcher's default MTP (llm-launch's startup check, Kyle 11-28)."""
+    if model["name"] in L.POLY: return poly_settings(st, model)
+    want = L.default_mtp(model)
+    return [(s, k) for s, k in settings_for(model) if s["mtp"] == want][:1]
+
+
+def auto_main(names):
+    """llm-tune --auto FILE...: the fit test of each named model's default config, no questions. 5: not now (a launcher
+    session is open, the GPU is in use, or on battery), so the caller tries again later; 0: done (or nothing to do)."""
+    st = L.load_state()
+    if L.session_active(): print("a model session is open: not measuring now"); return 5
+    if not take_lock(): print("another llm-tune is running: not measuring now"); return 5
+    idx, gname, total = gpu_index()
+    used, free = mem(idx)
+    IDX[0], BASE_USED[0] = idx, used
+    if used > 300: print(f"{used:,} MiB of the GPU is in use: not measuring now"); return 5
+    if ac_power() is False: print("on battery: not measuring now"); return 5
+    if not L.port_free(PORT): print(f"port {PORT} is in use (another llm-tune?)"); return 5
+    h0 = heat_now(idx); IDLE_C[0] = h0 and h0["temp"]
+    models = {m["name"]: m for m in L.scan_models(st)}
+    todo, missing = [], 0
+    for n in names:
+        m = models.get(n)
+        if not m: print(f"{n}: not found among the models llm-launch sees"); missing += 1; continue
+        if m["name"] in L.POLY and not L.poly_installed(): print(f"{n}: PolyStrata is not installed"); missing += 1; continue
+        todo += [(m, s, k) for s, k in auto_settings(st, m)]
+    if todo: run_todo(L.find_server(st), todo, idx, gname, "fit", False)
+    tuned = load_tuned()
+    left = [k for m, s, k in todo if f"{m['name']}|{k}" not in tuned]   # nothing saved for it (an error): not done
+    if left or missing or not todo: print(f"not measured: {missing + len(left)} of {len(names)}"); return 1
+    return 0
+
+
 def main():
     try: sys.stdout.reconfigure(line_buffering=True)
     except Exception: pass
     def bye(*_):
         stop(); print(); sys.exit(130)
     signal.signal(signal.SIGINT, bye); signal.signal(signal.SIGTERM, bye)
+    if "--auto" in sys.argv: return auto_main(sys.argv[sys.argv.index("--auto") + 1:])
+    if not take_lock():
+        print(f"{R}Another llm-tune is running{N} (perhaps one llm-launch started after a download). Wait for it to finish."); return 1
     redo = "--redo" in sys.argv
     st = L.load_state()
     server = L.find_server(st)

@@ -1741,7 +1741,7 @@ def fetch_file(d, name, size, sha, dest):
     os.makedirs(os.path.dirname(out), exist_ok=True)          # a file in a subfolder of the repo (MTP/...)
     rev, remote = (d.get("remote") or {}).get(name) or (d["rev"], name)    # a file from another revision of the repository
     url = f"{HF}/{d['repo']}/resolve/{rev}/{remote}"
-    hf = shutil.which("hf") if d.get("kind") != "dir" and (rev, remote) == (d["rev"], name) else None
+    hf = shutil.which("hf") if d.get("kind") != "dir" and (rev, remote) == (d["rev"], name) and not os.environ.get("LLM_LAUNCH_NO_HF") else None
     try:
         if hf:
             rc = subprocess.call([hf, "download", d["repo"], name, "--revision", d["rev"], "--local-dir", dest])
@@ -1845,8 +1845,12 @@ def download(st):
 def offer_new_downloads(st):
     """Once per model: the models a kit update added to the download menu, each asked separately (with its size and the
     free disk space). A no is remembered; they stay in the menu (d)."""
+    if (st.get("startup_check") or {}).get("never"): return      # "never ask" covers these offers too
     offered = st.setdefault("offered_downloads", [])
     key = lambda d: d.get("subdir") or d["files"][0][0]
+    # the suggested models are the startup check's (queued, or "not now" there): not asked again one by one here
+    handled = {e["key"] for e in load_queue().get("downloads") or []} | set((st.get("startup_check") or {}).get("downloads_declined") or [])
+    offered.extend(k for k in handled if k not in offered)
     new = [d for d in DOWNLOADS if d.get("new") and key(d) not in offered and not (d.get("needs") == "exl3" and not exl3_installed())
            and not (d.get("needs") == "polystrata" and not poly_installed())]
     # a model offered in several sizes: only the recommended size is offered (the others stay in the menu, d)
@@ -1864,6 +1868,349 @@ def offer_new_downloads(st):
     for d in todo:
         print(f"\n   {B}{d['label']}{N}")
         get_download(d, st)
+
+
+# ------------------------------------------------------------------ the startup check (Kyle 11-28)
+# "a startup check that sees if any of the suggested models are not downloaded and offers to queue downloads for all of
+# them. if yes, it should ask if tuning runs should automatically start when they download. and then it should see if
+# any existing model / recommended configs lack tuning run data and offer to tune those." The downloads run in a
+# background worker (llm-launch --queue-worker), one at a time, through get_download (hash-checked); llm-launch
+# --downloads shows them. A tune runs only while no launcher session is open (SESSIONS) and the GPU is free.
+SUGGESTED = [("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", ("Ternary-Bonsai-2.5-27B-PTQ1_0",))]   # the dense pick: (download, files that count)
+QUEUE = os.path.join(STATE_DIR, "queue.json")
+SESSIONS = os.path.join(STATE_DIR, "sessions")
+TUNE_PID = os.path.join(STATE_DIR, "tune.pid")          # the worker's running llm-tune (its own process group)
+TUNE_MIN = {"polystrata": 7, "llama": 10}              # rough minutes for one fit (PolyStrata: 131,072 at the lab's speed)
+ANSWERS = "[y = yes, n = not now, never = never ask]"
+
+
+class DiskFull(Exception):
+    """Not enough free disk for the next download: the queue stops there."""
+
+
+def suggested_missing(st, models=None):
+    """The suggested models not on this machine: the dense pick (Bonsai 2.5 27B) and, when PolyStrata is installed, the
+    recommended size of each of its models (never the experimental ones, the ones being tested, or the 9B models). A
+    model counts as there when any file of it is."""
+    models = scan_models(st) if models is None else models
+    names = [m["name"] for m in models]
+    out = []
+    for first, have in SUGGESTED:
+        if not any(n.startswith(have) for n in names): out += [d for d in DOWNLOADS if d["files"][0][0] == first]
+    if poly_installed():
+        fams = {POLY[n]["family"] for n in names if n in POLY}
+        for d in DOWNLOADS:
+            n = d["files"][0][0]
+            if n in POLY and not POLY[n].get("experimental") and POLY[n]["family"] not in fams and download_advice(d, st).startswith("recommended"):
+                out.append(d)
+    return out
+
+
+def load_queue():
+    try:
+        with open(QUEUE) as f: return json.load(f)
+    except (OSError, ValueError): return {}
+
+
+def save_queue(q):
+    os.makedirs(os.path.dirname(QUEUE), exist_ok=True)
+    with open(QUEUE + ".tmp", "w") as f: json.dump(q, f, indent=1)
+    os.replace(QUEUE + ".tmp", QUEUE)
+
+
+def new_queue(ds, auto_tune=False):
+    return {"downloads": [{"key": d["files"][0][0], "label": d["label"], "bytes": sum(f[1] for f in d["files"]), "status": "queued"} for d in ds],
+            "auto_tune": bool(auto_tune), "tunes": [], "stopped": None, "made": time.strftime("%Y-%m-%d %H:%M")}
+
+
+def _alive(pid, what=None):
+    try:
+        os.kill(int(pid), 0)
+        if what:
+            with open(f"/proc/{int(pid)}/cmdline", "rb") as f: return what.encode() in f.read()
+        return True
+    except (OSError, ValueError, TypeError): return False
+
+
+def worker_alive(q=None):
+    q = load_queue() if q is None else q
+    return bool(q.get("worker_pid")) and _alive(q["worker_pid"], "--queue-worker")
+
+
+def start_worker():
+    """The background worker: llm-launch --queue-worker, in its own session (it outlives this launcher), its output in a log."""
+    os.makedirs(LOG_DIR, exist_ok=True)
+    log = open(os.path.join(LOG_DIR, "queue-" + time.strftime("%Y%m%d-%H%M%S") + ".log"), "w")
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "--queue-worker"], stdin=subprocess.DEVNULL, stdout=log,
+                     stderr=subprocess.STDOUT, start_new_session=True, env=dict(os.environ, LLM_LAUNCH_NO_HF="1"))
+
+
+def _started(pid):
+    """A process's start time (field 22 of /proc/<pid>/stat), or None: with the PID, it names one process for good."""
+    try:
+        with open(f"/proc/{int(pid)}/stat") as f: return f.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, ValueError, IndexError): return None
+
+
+def session_mark():
+    """This launcher is open (a model may be running): no tune starts until it closes."""
+    os.makedirs(SESSIONS, exist_ok=True)
+    with open(os.path.join(SESSIONS, str(os.getpid())), "w") as f: f.write(str(_started(os.getpid())))
+
+
+def session_unmark():
+    try: os.remove(os.path.join(SESSIONS, str(os.getpid())))
+    except OSError: pass
+
+
+def session_active():
+    """True while a launcher session is open (its marker's process is alive); markers left by a crash are removed."""
+    try: pids = os.listdir(SESSIONS)
+    except OSError: return False
+    alive = False
+    for p in pids:
+        try: mark = open(os.path.join(SESSIONS, p)).read().strip()
+        except OSError: mark = None
+        if p.isdigit() and _alive(p) and mark and mark == str(_started(p)): alive = True
+        else:                                           # gone, or its PID now another process's
+            try: os.remove(os.path.join(SESSIONS, p))
+            except OSError: pass
+    return alive
+
+
+def tune_locked():
+    """True while an llm-tune holds STATE_DIR/tune.lock (one tune at a time: they share the GPU and a port)."""
+    import fcntl
+    try: f = open(os.path.join(STATE_DIR, "tune.lock"), "a")
+    except OSError: return False
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); fcntl.flock(f, fcntl.LOCK_UN); return False
+    except OSError: return True
+    finally: f.close()
+
+
+def worker_busy():
+    """The worker waits while this is true: a launcher session is open, or an llm-tune is already running."""
+    return session_active() or tune_locked()
+
+
+def _fetch_queued(d):
+    """One queued download through the kit's hash-checked path; DiskFull when it does not fit."""
+    st = load_state()
+    miss = missing_files(d, st)
+    need = sum(f[1] for f in miss)
+    free = disk_free(target_dir(d, st))
+    if miss and free - need < DISK_MARGIN:
+        raise DiskFull(f"{gb(need)} needed, {gb(free)} free, and {gb(DISK_MARGIN)} should stay free")
+    return get_download(d, st, ask_first=False)
+
+
+def _tune_names(names):
+    """llm-tune --auto for these model files (their default configs, one at a time), in its own process group (its PID in
+    TUNE_PID, so a launcher can stop it); its exit code (5: not now; 130 or a signal: stopped for a session)."""
+    p = subprocess.Popen([sys.executable, os.path.join(KIT, "llm-tune.py"), "--auto", *names], stdin=subprocess.DEVNULL, start_new_session=True)
+    with open(TUNE_PID, "w") as f: f.write(str(p.pid))
+    try: return p.wait()
+    finally:
+        try: os.remove(TUNE_PID)
+        except OSError: pass
+
+
+def stop_running_tune():
+    """At start, when the worker's llm-tune is measuring on the GPU: say so, and (by default) stop it, by the process
+    group it was started in; the worker runs it again after this launcher closes. True when one was stopped."""
+    q = load_queue()
+    t = next((t for t in q.get("tunes") or [] if t["status"] == "tuning"), None)
+    try: pid = int(open(TUNE_PID).read().strip())
+    except (OSError, ValueError): pid = None
+    if not (t and pid and worker_alive(q) and _alive(pid)): return False
+    print(f"\n{B}llm-tune is measuring {t['model']} on the GPU now{N} (started {t.get('started', '?')}).")
+    if not yes("Stop it so you can use the GPU? (it runs again after you quit)", default=True): return False
+    try: os.killpg(pid, signal.SIGTERM)                # llm-tune stops its own model server, then exits
+    except OSError: return False
+    print(f"   {D}stopping it (its model server first) ...{N}")
+    t0 = time.time()
+    while time.time() - t0 < 60:                       # until it is gone and the GPU's memory is back
+        if not _alive(pid) and sum(m for _, _, m in gpu_users()) < 300: break
+        time.sleep(2)
+    return True
+
+
+def run_queue(q, fetch=None, tune=None, active=None, sleep=time.sleep):
+    """The worker's loop: each queued download in turn (failed ones are reported and skipped; a full disk stops the
+    queue with what is left queued), then, with auto-tune, each downloaded model's tune -- only while no launcher
+    session is open, waiting for it to close. Saved after every change, for llm-launch --downloads."""
+    fetch, tune, active = fetch or _fetch_queued, tune or _tune_names, active or worker_busy
+    q["worker_pid"] = os.getpid()
+    for t in q.get("tunes") or []:
+        if t["status"] == "tuning": t["status"] = "queued"     # a worker that died mid-tune (a reboot): again
+    save_queue(q)
+    for e in q["downloads"]:
+        if e["status"] not in ("queued", "downloading"): continue
+        d = next((x for x in DOWNLOADS if x["files"][0][0] == e["key"]), None)
+        if d is None: e.update(status="failed", error="no longer in the kit's download menu"); save_queue(q); continue
+        e["status"] = "downloading"; e["started"] = time.strftime("%H:%M"); save_queue(q)
+        try:
+            ok = fetch(d)
+            e.update(status="done" if ok else "failed", **({} if ok else {"error": "the download failed or its checksum did not match"}))
+        except DiskFull as x:
+            e["status"] = "stopped"; q["stopped"] = f"the disk is full: {x}"
+            for r in q["downloads"]:
+                if r["status"] == "queued": r["status"] = "stopped"
+            save_queue(q); break
+        except Exception as x:
+            e.update(status="failed", error=f"{type(x).__name__}: {x}"[:300])
+        if e["status"] == "done" and q.get("auto_tune"): q["tunes"].append({"model": e["key"], "status": "queued"})
+        save_queue(q)
+    for t in q["tunes"]:
+        if t["status"] != "queued": continue
+        while True:
+            while active(): sleep(30)                   # a model is (or may be) running: wait for the launcher to close
+            t["status"] = "tuning"; t["started"] = time.strftime("%H:%M"); save_queue(q)
+            rc = tune([t["model"]])
+            if rc in (5, 130) or rc < 0:                # the GPU was busy, or it was stopped for a session: again later
+                t["status"] = "queued"; save_queue(q); sleep(60); continue
+            t["status"] = "done" if rc == 0 else "failed"
+            if rc: t["error"] = f"llm-tune exited with {rc}: the lab's numbers stay in use (see {LOG_DIR.replace(HOME, '~', 1)}/tune-*)"
+            save_queue(q); break
+    q["worker_pid"] = None; q["finished"] = time.strftime("%Y-%m-%d %H:%M"); save_queue(q)
+    return q
+
+
+def queue_lines(q=None):
+    """What the download queue is doing, one line per item (llm-launch --downloads, and the launcher's start)."""
+    q = load_queue() if q is None else q
+    if not q.get("downloads"): return ["   no downloads queued"]
+    out = []
+    for e in q["downloads"]:
+        line = f"   {e['status']:<11} {e['label']}  {D}{gb(e.get('bytes') or 0)}{N}"
+        if e["status"] == "downloading":
+            d = next((x for x in DOWNLOADS if x["files"][0][0] == e["key"]), None)
+            if d:
+                done = sum(os.path.getsize(p) for f in d["files"] for p in (os.path.join(target_dir(d), f[0]), os.path.join(target_dir(d), f[0] + ".part"))
+                           if os.path.isfile(p))
+                line += f"  {done * 100 // max(1, e.get('bytes') or 1)}%"
+        if e.get("error"): line += f"  {R}{e['error']}{N}"
+        out.append(line)
+    for t in q.get("tunes") or []:
+        out.append(f"   {('tune ' + t['status']):<11} {t['model']}" + (f"  {R}{t['error']}{N}" if t.get("error") else ""))
+    if q.get("stopped"): out.append(f"   {R}Stopped: {q['stopped']}.{N} Free some disk, then choose d in the launcher.")
+    return out
+
+
+def queue_unfinished(q):
+    return any(e["status"] in ("queued", "downloading") for e in q.get("downloads") or []) or \
+           any(t["status"] in ("queued", "tuning") for t in q.get("tunes") or [])
+
+
+def queue_finished_once():
+    """A queue that is over (nothing left to do, no worker): shown once, then kept as queue-done.json."""
+    q = load_queue()
+    if not q.get("downloads") or queue_unfinished(q) or worker_alive(q): return
+    print(f"\n{B}Downloads and tuning, finished{N}:"); print("\n".join(queue_lines(q)))
+    try: os.replace(QUEUE, os.path.join(os.path.dirname(QUEUE), "queue-done.json"))
+    except OSError: pass
+
+
+def reset_startup_answers(st):
+    """llm-launch --check-models: the startup check asks again (after "not now" or "never")."""
+    st["startup_check"] = {}; save_state(st)
+
+
+def default_mtp(model):
+    """The MTP setting the launcher proposes for a dense model by default (before any answer or measurement here)."""
+    rec = RECOMMENDED.get(model["name"]) or {}
+    has = bool(gguf_meta(model["path"]).get("nextn_predict_layers")) or bool(mtp_head_for(model))
+    if not has or rec.get("mtp_no_fit"): return False
+    tight = bool(rec) and rec.get("mtp_off") and "mtp_on" in rec and not rec["mtp_on"]
+    return bool(rec.get("mtp_default", not tight))
+
+
+def untuned_configs(st, models=None):
+    """[(model, setting key, minutes)]: the downloaded models whose default config (what the launcher proposes) has no
+    measurement on this machine. EXL3 models and the old llama.cpp MoE files are not measured by llm-tune."""
+    models = scan_models(st) if models is None else models
+    tuned = {k: r for k, r in load_tuned().items() if not (r.get("ram") or {}).get("short_mib")}   # short of RAM: not measured
+    out = []
+    for m in models:
+        if m.get("engine") == "exl3" or m["name"] in OLD_MOE: continue
+        if m["name"] in POLY:
+            c = poly_default_config(st, m)
+            if f"{m['name']}|{c['key']}" not in tuned: out.append((m, c["key"], TUNE_MIN["polystrata"]))
+            continue
+        if m["name"] not in RECOMMENDED and m["name"] not in BEING_TESTED and not any(m["name"].startswith(k) for k in TESTED_FILES): continue
+        mtp = default_mtp(m); proj = projector_for(m)
+        k4, k8 = setting_key(m["name"], mtp, False, proj), setting_key(m["name"], mtp, False, proj, KV_DEFAULT)
+        if f"{m['name']}|{k4}" not in tuned and f"{m['name']}|{k8}" not in tuned:
+            target = (RECOMMENDED.get(m["name"]) or {}).get("mtp_on" if mtp else "mtp_off")
+            out.append((m, k8 if target else k4, TUNE_MIN["llama"]))
+    return out
+
+
+def run_tunes_now(names):
+    """llm-tune --auto for these model files, here and now (one at a time; Ctrl-C stops it and its own server). No model
+    runs yet, so this launcher's own session marker is off meanwhile (llm-tune --auto waits for open sessions)."""
+    session_unmark()
+    try: return subprocess.call([sys.executable, os.path.join(KIT, "llm-tune.py"), "--auto", *names])
+    finally: session_mark()
+
+
+def _choice(q):
+    v = (ask(f"{q} {ANSWERS}", default="y") or "y").strip().lower()
+    return "never" if v.startswith("nev") else "y" if v.startswith("y") else "n"
+
+
+def startup_check(st, models=None):
+    """The questions at start (only with a terminal; each answer remembered: 'not now' for this set of models until it
+    changes, 'never' for good). Never blocks for more than the questions, unless the answer is to tune now."""
+    if not sys.stdin.isatty(): return
+    sc = st.setdefault("startup_check", {})
+    if sc.get("never"): return
+    queue_finished_once()
+    q = load_queue()
+    if queue_unfinished(q):
+        print(f"\n{B}Downloads and tuning{N} (llm-launch --downloads):"); print("\n".join(queue_lines(q)))
+        if not worker_alive(q):                          # its worker is gone (a reboot): it goes on, as answered before
+            start_worker(); print(f"   {D}picked up again in the background{N}")
+    models = scan_models(st) if models is None else models
+    busy = bool(q.get("downloads"))                     # a queue is there: its downloads are the answer
+    miss = [] if busy else suggested_missing(st, models)
+    if miss:
+        keys = sorted(d["files"][0][0] for d in miss)
+        total = sum(sum(f[1] for f in missing_files(d, st) or d["files"]) for d in miss)
+        free = disk_free()
+        if sc.get("downloads_declined") == keys: pass
+        elif free - total < DISK_MARGIN:
+            print(f"\n{B}Suggested models not downloaded{N}: {len(miss)} ({gb(total)}), but only {gb(free)} of disk is free"
+                  f" ({gb(DISK_MARGIN)} should stay free). Free some space, or choose d to get them one by one.")
+        else:
+            print(f"\n{B}Suggested models not downloaded yet{N} ({gb(free)} free in {MODELS_DIR.replace(HOME, '~', 1)}):")
+            for d in miss: print(f"   {d['label']}  {D}{gb(sum(f[1] for f in d['files']))}{N}")
+            a = _choice(f"Download all {len(miss)} ({gb(total)})? They download in the background, one at a time; you can use a model meanwhile.")
+            if a == "never": sc["never"] = True; save_state(st); return     # (offer_new_downloads asks nothing then)
+            if a == "n": sc["downloads_declined"] = keys; save_state(st)
+            else:
+                auto = yes(f"Tune each model automatically when its download finishes? (about {TUNE_MIN['polystrata']} minutes for a PolyStrata"
+                           f" model, {TUNE_MIN['llama']} for the others; only while no model is running: otherwise after you quit)", default=True)
+                save_queue(new_queue(miss, auto)); start_worker()
+                print(f"   {D}Queued. llm-launch --downloads shows how far they are.{N}")
+                sc.pop("downloads_declined", None); save_state(st)
+    q = load_queue()                                    # still to download, or a tune still to come: not offered twice
+    pending = {e["key"] for e in q.get("downloads") or [] if e["status"] in ("queued", "downloading")} | \
+              {t["model"] for t in q.get("tunes") or [] if t["status"] in ("queued", "tuning")} | \
+              ({e["key"] for e in q.get("downloads") or [] if e["status"] == "done" and not any(t["model"] == e["key"] for t in q.get("tunes") or [])}
+               if q.get("auto_tune") and queue_unfinished(q) else set())
+    un = [x for x in untuned_configs(st, models) if x[0]["name"] not in pending]
+    if un:
+        keys = sorted(f"{m['name']}|{k}" for m, k, mins in un)
+        if sc.get("tunes_declined") == keys: return
+        print(f"\n{B}Not measured on this laptop yet{N} (the launcher uses the lab's numbers for them meanwhile):")
+        for m, k, mins in un: print(f"   {m['name']}  {D}({setting_label(k)}; about {mins} min){N}")
+        a = _choice(f"Tune these now? (about {sum(x[2] for x in un)} min)")
+        if a == "never": sc["never"] = True; save_state(st); return
+        if a == "n": sc["tunes_declined"] = keys; save_state(st); return
+        rc = run_tunes_now([m["name"] for m, k, mins in un])
+        if rc: print(f"{R}   llm-tune stopped ({rc}){N}: what it did not measure keeps the lab's numbers, and is offered again next time.")
 
 
 # ------------------------------------------------------------------ the session
@@ -2263,6 +2610,9 @@ def attach(port):
     name = os.path.basename(path.rstrip("/")); mid = model_id(name)
     print(f"Model server on port {port}: {name}, {ctx:,} tokens of context")
     st = load_state()
+    if sys.stdin.isatty():
+        import atexit
+        session_mark(); atexit.register(session_unmark)
     sid = choose_setup(st, model=name)
     mode = choose_mode(st)
     sid = usable_setup(sid, mode=mode)
@@ -2291,6 +2641,12 @@ def main():
         kit = load_kit(); got = fetch_plugins(kit)
         for p, path in got: print(f"   {p['name']}: " + (path if path else f"{R}missing{N}"))
         return 0 if all(path for _, path in got) else 1
+    if "--downloads" in sys.argv:
+        print(f"{B}Downloads and tuning{N}" + (" (running)" if worker_alive() else "") + ":"); print("\n".join(queue_lines())); return 0
+    if "--queue-worker" in sys.argv:
+        q = load_queue()
+        if not q.get("downloads") or worker_alive(q): return 0
+        run_queue(q); return 0
     updated = post_update()                        # only right after an update restarted this script
     if "--update" in sys.argv:
         if not updated: update()                   # (restarts this script when it updated)
@@ -2302,6 +2658,8 @@ def main():
     if "--download" in sys.argv:
         st = load_state()
         download(st); return 0
+    if "--check-models" in sys.argv:
+        st = load_state(); reset_startup_answers(st); startup_check(st); return 0
     if "--attach" in sys.argv:
         if not opencode_bin(): print(f"{R}opencode is not installed (bash setup.sh installs it).{N}"); return 1
         port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else DEFAULT_PORT
@@ -2312,7 +2670,12 @@ def main():
     if not opencode_bin():
         print(f"{R}opencode is not installed (bash setup.sh installs it).{N}"); sys.exit(1)
     if not check_opencode_config(): return 1
-    if sys.stdin.isatty(): offer_new_downloads(st)
+    if sys.stdin.isatty():
+        import atexit
+        session_mark(); atexit.register(session_unmark)       # no tune starts while this launcher is open
+        stop_running_tune()
+        startup_check(st)
+        offer_new_downloads(st)
     model = pick_model(st)
     exl = model.get("engine") == "exl3"
     poly = engine_of(model) == "polystrata"

@@ -33,6 +33,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 - **New, experimental: Inkling 2 Mini Uncensored by AtomicChat**, in the download menu. See *Models on PolyStrata*.
 - **131,072 tokens is now the default ceiling for the models on PolyStrata.** Inkling 2 Mini, Ornith, Gemma 4 and Qwen 3.6 start at 131,072. A larger context, up to 262,144 where the lab saw it hold, is a choice the launcher offers; it was not shown to help yet. `llm-tune` checks 131,072 on this laptop by default.
 - **The compaction plugin is now v1.1.1.** After a summary it repeats, word for word, not only your first request but also what you typed after it, such as answers to the model's questions; the task checklist covers those too. Your request typed again word for word is not repeated twice. A session where you typed nothing after the first request gets exactly what v1.0 gave. The lab's tests so far ran v1.0; they switch only when we choose to.
+- **A startup check:** the launcher offers to download the suggested models you do not have yet (in the background), to tune each when it finishes, and to tune the models not measured on this laptop yet. See *Every time*. `llm-launch --downloads` shows the queue.
 - **The setup now follows the model.** Inkling 2 Mini runs with the task driver v4.2.1 and the v1.2 prompt. Every other model runs with the v1.2 prompt and the compaction plugin (the lighter setup), without the driver. That is how the lab now runs them: with the driver, the other models often split a single bug into several tasks (for the EXL3 model 3 of 3 single-bug runs, for Bonsai 2.5 27B 4 of 13, two of which ran out of time), and Inkling 2 Mini did not. At each start the launcher offers the other setup, and remembers your answer for that model.
 - **The task driver is now at version v4.2.1, with the v1.2 prompt.** When a request holds several separate tasks (bugs to fix, features to build, questions to research), it has the model file them as a task list first, then work through them one at a time. It is much more reliable on complex tasks, but can take much longer. v4.2.1 is the version the lab's current tests run (its file is `plugins/opencode-task-driver-0.4.2-2.js`).
   - What is new since 0.4.1: a request with one task gets no task list at all. Once the model has started a list, it files the tasks before any other tool runs. If it cannot (three refused calls, or three filings that fail), the list is dropped and it works the request in one piece.
@@ -156,6 +157,12 @@ llm-launch
 ```
 
 Setup puts that command in `~/.local/bin`; in a terminal opened before setup, use `python3 ~/local-llm-8gb-kit/llm-launch.py`.
+
+**At start, before the model menu** (only in a terminal, never for `--attach`), it checks two things and asks at most a few questions; each answer is remembered (*not now* until the set of models changes, *never* for good):
+- **Suggested models not downloaded yet:** Bonsai 2.5 27B and, once PolyStrata is installed, the recommended size of Qwen 3.6, Ornith, Gemma 4 and Inkling 2 Mini (never the experimental extras). It lists them with their sizes, checks the free disk first, and asks *Download all N?* They download in the background, one at a time, through the same checked downloads as the menu; you can use a model meanwhile. `llm-launch --downloads` shows how far they are. A failed download is listed with the reason, and a full disk stops the queue with a message.
+- **If you said yes:** *Tune each model automatically when its download finishes?* A tune uses the GPU, so it starts only while no launcher is open; if one is running when you start the launcher, it asks whether to stop it (it runs again after you quit). About 7 minutes for a model on PolyStrata (131,072 tokens), 5 to 15 for the others.
+- **Models not measured on this laptop yet:** the downloaded models whose default settings have no `llm-tune` result. *Tune these now?* runs them one at a time. Until a model is measured, or when its tune fails, the launcher uses the lab's numbers.
+- After *never*, `llm-launch --check-models` asks again.
 
 It asks, in order:
 1. **Model:** pick one from the list.

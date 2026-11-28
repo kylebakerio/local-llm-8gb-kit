@@ -1823,6 +1823,263 @@ class TestDraftingOffWhereSlower1128(unittest.TestCase):
         self.assertIn("On by default: Qwen 3.6 (PolyStrata) and Ornith 1.5 9B (not measured yet).", r)
 
 
+class TestStartupCheck(unittest.TestCase):
+    """Kyle 11-28: at start, the launcher offers to download the suggested models that are missing (all at once, in the
+    background, one at a time, through the hash-checked download path), then asks whether to tune each one when its
+    download finishes, then offers to tune the downloaded models whose default config has no tuning data. Answers are
+    remembered; nothing is asked without a terminal; a tune never runs while a model is running."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+        self.p = [mock.patch.object(L, "STATE_DIR", self.t), mock.patch.object(L, "QUEUE", os.path.join(self.t, "queue.json")),
+                  mock.patch.object(L, "TUNE_PID", os.path.join(self.t, "tune.pid")),
+                  mock.patch.object(L, "SESSIONS", os.path.join(self.t, "sessions")), mock.patch.object(L, "save_state", lambda st: None)]
+        for x in self.p: x.start()
+
+    def tearDown(self):
+        for x in self.p: x.stop()
+        self.tmp.cleanup()
+
+    def model(self, name):
+        p = write_gguf(os.path.join(self.t, name), {"token_embd.weight": MIB}, {"general.architecture": "x", "x.context_length": 262144})
+        return {"path": p, "name": name, "size": 1, "dir": self.t, "repo": "x"}
+
+    def names(self, ds): return [d["files"][0][0] for d in ds]
+
+    def test_the_suggested_models_are_the_picks_not_the_experimental_ones(self):
+        with mock.patch.object(L, "poly_installed", lambda: True):
+            got = self.names(L.suggested_missing({"ram_budget_mib": 12032}, []))
+        self.assertEqual(got, ["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
+                               "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf"])
+        self.assertNotIn("Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf", got)
+        with mock.patch.object(L, "poly_installed", lambda: False):
+            self.assertEqual(self.names(L.suggested_missing({}, [])), ["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"])   # PolyStrata missing: its models wait
+        have = [self.model("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"), self.model("Inkling-2-Mini-UD-Q2_K_XL.gguf")]
+        with mock.patch.object(L, "poly_installed", lambda: True):
+            got = self.names(L.suggested_missing({"ram_budget_mib": 12032}, have))
+        self.assertNotIn("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", got); self.assertNotIn("Inkling-2-Mini-UD-Q3_K_XL.gguf", got)   # a file of that model is there
+
+    def check(self, st, answers, models=(), missing=None, untuned=None, free=10**12, tty=True):
+        asked, started, ran = [], [], []
+        class TTY:
+            def isatty(self): return tty
+        def ask(q, default=None):
+            asked.append(q); return answers.pop(0) if answers else default
+        miss = missing if missing is not None else [d for d in L.DOWNLOADS if d["files"][0][0] == "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"]
+        with mock.patch.object(L.sys, "stdin", TTY()), mock.patch.object(L, "ask", ask), mock.patch.object(L, "suggested_missing", lambda st, m=None: miss), \
+             mock.patch.object(L, "untuned_configs", lambda st, m=None: untuned or []), mock.patch.object(L, "disk_free", lambda p=None: free), \
+             mock.patch.object(L, "start_worker", lambda: started.append(1)), mock.patch.object(L, "run_tunes_now", lambda names: ran.append(names) or 0), \
+             mock.patch("builtins.print"):
+            L.startup_check(st, list(models))
+        return asked, started, ran
+
+    def test_the_question_flow(self):
+        st = {}
+        asked, started, ran = self.check(st, ["y", "y"])
+        self.assertEqual(len(asked), 2)
+        self.assertTrue(asked[0].startswith("Download all 1 (") and "never" in asked[0], asked)
+        self.assertTrue(asked[1].startswith("Tune each model automatically when its download finishes?"), asked)
+        q = L.load_queue()
+        self.assertEqual(([d["key"] for d in q["downloads"]], q["auto_tune"], started), (["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"], True, [1]))
+        self.assertTrue(all(d["status"] == "queued" for d in q["downloads"]))
+        # untuned configs: offered, run one at a time through llm-tune
+        un = [({"name": "Inkling-2-Mini-UD-Q3_K_XL.gguf"}, "engine=polystrata,draft=off", 7)]
+        asked, started, ran = self.check({}, ["y"], missing=[], untuned=un)
+        self.assertEqual(asked, ["Tune these now? (about 7 min) [y = yes, n = not now, never = never ask]"])
+        self.assertEqual(ran, [["Inkling-2-Mini-UD-Q3_K_XL.gguf"]])
+
+    def test_answers_are_remembered(self):
+        st = {}
+        asked, started, _ = self.check(st, ["n"])
+        self.assertEqual((len(asked), started), (1, []))
+        asked, _, _ = self.check(st, [])                                     # the same set: not asked again
+        self.assertEqual(asked, [])
+        more = [d for d in L.DOWNLOADS if d["files"][0][0] in ("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf")]
+        asked, _, _ = self.check(st, ["n"], missing=more)                     # something changed: asked again
+        self.assertEqual(len(asked), 1)
+        asked, _, _ = self.check(st, ["never"], missing=more[:1] + more[1:] + [d for d in L.DOWNLOADS if d["files"][0][0] == "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"])
+        asked, _, _ = self.check(st, [], missing=more, untuned=[({"name": "x.gguf"}, "k", 10)])
+        self.assertEqual(asked, [])                                          # never ask: nothing, ever
+
+    def test_no_terminal_no_questions_and_not_enough_disk(self):
+        asked, started, ran = self.check({}, ["y", "y"], tty=False)
+        self.assertEqual((asked, started, ran), ([], [], []))
+        out = []
+        with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+            pass
+        asked, started, _ = self.check({}, ["y"], free=10**9)                 # 1 GB free: not offered, said why
+        self.assertEqual((asked, started), ([], []))
+
+    def test_the_queue_downloads_one_at_a_time_and_stops_on_a_full_disk(self):
+        ds = [d for d in L.DOWNLOADS if d["files"][0][0] in ("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf")]
+        q = L.new_queue(ds, auto_tune=False)
+        got = []
+        def fetch(d):
+            got.append(d["files"][0][0])
+            if d["files"][0][0].startswith("Qwen"): return False
+            if d["files"][0][0].startswith("gemma"): raise L.DiskFull("12.6 GB needed, 3.0 GB free")
+            return True
+        q = L.run_queue(q, fetch=fetch, tune=lambda names: 0, active=lambda: False, sleep=lambda s: None)
+        self.assertEqual([d["status"] for d in q["downloads"]], ["done", "failed", "stopped"])
+        self.assertIn("disk", q["stopped"])
+        text = "\n".join(L.queue_lines(q))
+        self.assertIn("failed", text); self.assertIn("disk", text)
+
+    def test_no_tuning_while_a_model_runs(self):
+        ds = [d for d in L.DOWNLOADS if d["files"][0][0] == "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"]
+        q = L.new_queue(ds, auto_tune=True)
+        busy = iter([True, True, False])
+        tuned, slept = [], []
+        q = L.run_queue(q, fetch=lambda d: True, tune=lambda names: tuned.append(list(names)) or 0, active=lambda: next(busy, False),
+                        sleep=lambda s: slept.append(s))
+        self.assertEqual(tuned, [["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"]])
+        self.assertEqual(len(slept), 2)                                      # waited for the model to stop first
+        self.assertEqual(q["tunes"][0]["status"], "done")
+        q = L.run_queue(L.new_queue(ds, auto_tune=True), fetch=lambda d: True, tune=lambda names: 1, active=lambda: False, sleep=lambda s: None)
+        self.assertEqual(q["tunes"][0]["status"], "failed")                   # the lab's numbers stay; it is untuned still
+        L.session_mark()
+        self.assertTrue(L.session_active())
+        L.session_unmark()
+        self.assertFalse(L.session_active())
+
+    def test_tuning_now_is_not_blocked_by_this_launchers_own_session(self):
+        L.session_mark()
+        seen = []
+        with mock.patch.object(L.subprocess, "call", lambda *a, **k: seen.append(L.session_active()) or 0):
+            self.assertEqual(L.run_tunes_now(["x.gguf"]), 0)
+        self.assertEqual(seen, [False])                                       # its marker is off while it tunes
+        self.assertTrue(L.session_active())                                   # and back on after
+        L.session_unmark()
+
+    def test_a_tune_running_at_start_can_be_stopped_and_runs_again_later(self):
+        ds = [d for d in L.DOWNLOADS if d["files"][0][0] == "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"]
+        rcs = iter([130, 0])                                                  # stopped for a session (Ctrl-C / SIGTERM), then done
+        q = L.run_queue(L.new_queue(ds, auto_tune=True), fetch=lambda d: True, tune=lambda names: next(rcs), active=lambda: False, sleep=lambda s: None)
+        self.assertEqual(q["tunes"][0]["status"], "done")
+        killed = []
+        with open(L.TUNE_PID, "w") as f: f.write("4242")
+        L.save_queue(dict(L.new_queue(ds), worker_pid=4141, tunes=[{"model": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "status": "tuning"}]))
+        alive = iter([True, True, False])                                     # the worker, the tune; then the tune is gone
+        with mock.patch.object(L, "_alive", lambda pid, what=None: next(alive, False)), mock.patch.object(L.os, "killpg", lambda pid, sig: killed.append((pid, sig))), \
+             mock.patch.object(L, "gpu_users", lambda: []), mock.patch.object(L.time, "sleep", lambda s: None), \
+             mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch("builtins.print"):
+            self.assertTrue(L.stop_running_tune())
+        self.assertEqual(killed, [(4242, L.signal.SIGTERM)])                  # its own process group, by the PID it recorded
+
+    def test_one_tune_at_a_time(self):
+        """Every llm-tune holds STATE_DIR/tune.lock: a second one measures nothing (--auto exits 5), and the worker counts a
+        held lock as busy, like an open launcher."""
+        with mock.patch.object(T.L, "STATE_DIR", self.t):
+            a = T.take_lock(); self.assertIsNotNone(a)
+            self.assertIsNone(T.take_lock())                                    # held: no second one
+            self.assertTrue(L.tune_locked())
+            with mock.patch.object(T.L, "session_active", lambda: False), mock.patch.object(T.sys, "argv", ["llm-tune", "--auto", "x.gguf"]), \
+                 mock.patch("builtins.print"):
+                self.assertEqual(T.main(), 5)
+            a.close()
+            self.assertFalse(L.tune_locked())
+        self.assertTrue(L.worker_busy.__doc__)
+
+    def test_auto_says_when_nothing_was_measured(self):
+        with mock.patch.object(T.L, "session_active", lambda: False), mock.patch.object(T, "take_lock", lambda: object()), \
+             mock.patch.object(T, "gpu_index", lambda: ("0", "GPU", 8192)), mock.patch.object(T, "mem", lambda idx: (100, 8000)), \
+             mock.patch.object(T, "heat_now", lambda idx: None), mock.patch.object(T, "ac_power", lambda: True), mock.patch.object(T.L, "port_free", lambda p: True), \
+             mock.patch.object(T.L, "scan_models", lambda st: []), mock.patch.object(T.L, "load_state", lambda: {}), mock.patch("builtins.print"):
+            self.assertNotEqual(T.auto_main(["nowhere.gguf"]), 0)               # not found: not "done"
+
+    def test_never_means_no_download_offers_at_all(self):
+        st = {"startup_check": {"never": True}}
+        with mock.patch.object(L, "get_download", lambda *a, **k: self.fail("offered")), mock.patch.object(L, "poly_installed", lambda: True), \
+             mock.patch.object(L, "missing_files", lambda d, st=None: d["files"]), mock.patch("builtins.print"):
+            L.offer_new_downloads(st)
+
+    def test_a_failed_auto_tune_is_offered_again(self):
+        ink = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf")
+        ds = [d for d in L.DOWNLOADS if d["files"][0][0] == ink["name"]]
+        L.save_queue(dict(L.new_queue(ds, auto_tune=True), tunes=[{"model": ink["name"], "status": "failed", "error": "x"}]))
+        L.load_queue()["downloads"][0]["status"] = "done"
+        q = L.load_queue(); q["downloads"][0]["status"] = "done"; L.save_queue(q)
+        asked, started, ran = self.check({}, ["n"], models=[ink], missing=[], untuned=[(ink, "engine=polystrata,draft=off", 7)])
+        self.assertEqual(len(asked), 1)                                       # offered: its tune failed (the queue, over, was shown once)
+        q = dict(L.new_queue(ds, auto_tune=True), tunes=[{"model": ink["name"], "status": "queued"}]); q["downloads"][0]["status"] = "done"; L.save_queue(q)
+        with mock.patch.object(L, "worker_alive", lambda q=None: True):
+            asked, started, ran = self.check({}, [], models=[ink], missing=[], untuned=[(ink, "engine=polystrata,draft=off", 7)])
+        self.assertEqual(asked, [])                                           # its tune is still queued: not offered twice
+
+    def test_stopping_a_tune_waits_until_the_gpu_is_free(self):
+        ds = [d for d in L.DOWNLOADS if d["files"][0][0] == "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"]
+        with open(L.TUNE_PID, "w") as f: f.write("4242")
+        L.save_queue(dict(L.new_queue(ds), worker_pid=4141, tunes=[{"model": "x.gguf", "status": "tuning"}]))
+        alive = iter([True, True, True, False])                              # the tune's PID: there, then gone
+        users = iter([[(1, "strata-poly", 5000)], []])
+        waited = []
+        with mock.patch.object(L, "worker_alive", lambda q=None: True), mock.patch.object(L, "_alive", lambda pid, what=None: next(alive, False)), \
+             mock.patch.object(L.os, "killpg", lambda pid, sig: None), mock.patch.object(L, "gpu_users", lambda: next(users, [])), \
+             mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L.time, "sleep", lambda s: waited.append(s)), \
+             mock.patch("builtins.print"):
+            self.assertTrue(L.stop_running_tune())
+        self.assertGreaterEqual(len(waited), 2)
+
+    def test_after_a_reboot_the_queue_goes_on_and_a_finished_one_is_shown_once(self):
+        ds = [d for d in L.DOWNLOADS if d["files"][0][0] == "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"]
+        q = L.new_queue(ds, auto_tune=True); q["downloads"][0]["status"] = "downloading"; L.save_queue(q)   # its worker died
+        asked, started, _ = self.check({}, [], missing=ds)
+        self.assertEqual((asked, started), ([], [1]))                         # picked up again, not asked again
+        q = L.load_queue(); q["downloads"][0].update(status="failed", error="checksum"); L.save_queue(q)
+        out = []
+        with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+            L.queue_finished_once()
+        self.assertTrue(any("failed" in l for l in out))
+        self.assertFalse(os.path.exists(L.QUEUE)); self.assertTrue(os.path.exists(os.path.join(self.t, "queue-done.json")))
+
+    def test_check_models_asks_again_after_never(self):
+        st = {"startup_check": {"never": True, "downloads_declined": ["x"]}}
+        L.reset_startup_answers(st)
+        self.assertEqual(st["startup_check"], {})
+        self.assertIn("llm-launch --check-models", open(os.path.join(KIT, "README.md")).read())
+
+    def test_session_markers_are_tied_to_the_process(self):
+        L.session_mark()
+        f = os.path.join(L.SESSIONS, str(os.getpid()))
+        with open(f, "w") as fh: fh.write("1")                               # a PID reused by another process: not this session
+        self.assertFalse(L.session_active())
+        L.session_mark(); self.assertTrue(L.session_active()); L.session_unmark()
+
+    def test_a_tune_short_of_ram_counts_as_not_measured(self):
+        ink = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf")
+        tuned = {f"{ink['name']}|engine=polystrata,draft=off": {"max_ctx": 0, "suggested": 0, "ram": {"short_mib": 900}}}
+        with mock.patch.object(L, "load_tuned", lambda: tuned):
+            self.assertEqual(len(L.untuned_configs({}, [ink])), 1)
+
+    def test_untuned_configs_are_the_launchers_defaults(self):
+        ink, b25 = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"), self.model("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf")
+        exl = {"name": "turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw", "engine": "exl3", "path": self.t}
+        with mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "gguf_meta", lambda p, *a: {"nextn_predict_layers": 1}):
+            got = L.untuned_configs({}, [ink, b25, exl])
+        self.assertEqual([(m["name"], k) for m, k, mins in got],
+                         [("Inkling-2-Mini-UD-Q3_K_XL.gguf", "engine=polystrata,draft=off"), ("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", "mtp=off,images=cpu,kv=q8_0")])
+        tuned = {"Inkling-2-Mini-UD-Q3_K_XL.gguf|engine=polystrata,draft=off": {"max_ctx": 131072, "suggested": 131072}}
+        with mock.patch.object(L, "load_tuned", lambda: tuned), mock.patch.object(L, "gguf_meta", lambda p, *a: {"nextn_predict_layers": 1}):
+            self.assertEqual([m["name"] for m, k, mins in L.untuned_configs({}, [ink, b25])], ["Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"])
+
+    def test_llm_tune_auto_measures_the_named_defaults_without_questions(self):
+        m = self.model("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf")
+        got = []
+        with mock.patch.object(T.L, "scan_models", lambda st: [m]), mock.patch.object(T.L, "load_state", lambda: {}), \
+             mock.patch.object(T, "gpu_index", lambda: ("0", "GPU", 8192)), mock.patch.object(T, "mem", lambda idx: (100, 8000)), \
+             mock.patch.object(T, "heat_now", lambda idx: None), mock.patch.object(T, "ac_power", lambda: True), \
+             mock.patch.object(T.L, "find_server", lambda st: "srv"), mock.patch.object(T.L, "session_active", lambda: False), \
+             mock.patch.object(T, "run_todo", lambda server, todo, idx, gname, what, redo: got.append((todo, what)) or [T.save(f"{m['name']}|{k}", {"max_ctx": 1, "suggested": 1}) for _, _, k in todo] and []), \
+             mock.patch.object(T, "TUNED", os.path.join(self.t, "tuned.json")), mock.patch.object(T, "take_lock", lambda: object()), \
+             mock.patch.object(T.L, "port_free", lambda p: True), mock.patch.object(T.L, "gguf_meta", lambda p, *a: {"nextn_predict_layers": 1}), \
+             mock.patch.object(T.L, "yes", lambda *a, **k: self.fail("asked")), mock.patch.object(T.L, "ask", lambda *a, **k: self.fail("asked")), \
+             mock.patch.object(T.sys, "argv", ["llm-tune", "--auto", m["name"]]), mock.patch("builtins.print"):
+            self.assertEqual(T.main(), 0)
+            (todo, what), = got
+            self.assertEqual(([k for _, _, k in todo], what), (["mtp=off,images=cpu,kv=q8_0"], "fit"))
+            with mock.patch.object(T.L, "session_active", lambda: True):
+                self.assertEqual(T.main(), 5)                                    # a model is running: not now
+
+
 class TestOutputCap(unittest.TestCase):
     def test_no_per_response_output_cap(self):
         """opencode caps a response at 32,000 tokens unless OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX lifts it (the lab's
