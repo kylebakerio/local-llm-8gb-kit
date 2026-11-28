@@ -1137,11 +1137,14 @@ class TestPolyStrata(unittest.TestCase):
             self.assertEqual(L.pick_model({})["name"], "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf")
         self.assertTrue(L.poly_installed())
 
-    def test_llm_tune_leaves_them_out(self):
-        models = [self.model("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"), self.model("gemma-4-26B-A4B-it-UD-IQ4_XS.gguf")]
+    def test_llm_tune_measures_the_polystrata_ones_and_leaves_the_old_files_out(self):
+        """Since 11-28 llm-tune measures the PolyStrata models (TestTunePolyStrata); the old llama.cpp MoE files stay out."""
         src = open(os.path.join(KIT, "llm-tune.py")).read()
-        self.assertIn('moe = [m for m in models if m["name"] in L.POLY or m["name"] in L.OLD_MOE]', src)
-        self.assertTrue(all(m["name"] in L.POLY or m["name"] in L.OLD_MOE for m in models))
+        self.assertIn('old = [m for m in models if m["name"] in L.OLD_MOE]', src)
+        m = self.model("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf")
+        with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            [(c, k)] = T.poly_settings({"ram_budget_mib": self.budget}, m)
+        self.assertEqual((c["engine"], k), ("polystrata", "engine=polystrata,draft=on"))
 
     def test_the_installer_pins_and_checks_the_driver(self):
         sh = open(os.path.join(KIT, "install-polystrata.sh")).read()
@@ -1389,6 +1392,183 @@ class TestPolyStrataUsesTheGpu(unittest.TestCase):
              mock.patch.object(L, "poly_terminal", lambda: t), mock.patch.object(L, "poly_lib_dirs", lambda: []), mock.patch.object(L.subprocess, "Popen", FakeP):
             p, _ = L.start_poly({"name": "x"}, {}, 8090, os.path.join(t, "server.log"))
             self.assertTrue(p.engine_log.startswith(t) and p.engine_log.endswith("engine.log"))
+
+
+class TestTunePolyStrata(unittest.TestCase):
+    """llm-tune measures the PolyStrata models too (until 11-28 it skipped them): the kit's exact launch config, the lab's
+    hold (a prompt filling int(ctx * 0.97) - 600 tokens, then 2,048, then min(32,768, ctx / 3), each writing a few tokens;
+    it holds only if all three answer and the server stays up) down the ladder 262,144 -> 196,608 -> 131,072 -> 65,536,
+    stopping at the first that holds. A context that does not fit only fails when a request grows (HTTP 400, no VRAM for
+    the attention cache): starting is not enough. Saved where the launcher reads it."""
+    INK = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def model(self, name=INK, native=262144):
+        p = write_gguf(os.path.join(self.t, name), {"token_embd.weight": MIB}, {"general.architecture": "x", "x.context_length": native})
+        return {"path": p, "name": name, "size": 1, "dir": self.t, "repo": "x"}
+
+    def test_the_launch_config_is_the_launchers_default(self):
+        st = {"ram_budget_mib": 12032}
+        with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            c = L.poly_default_config(st, self.model())
+            q = L.poly_default_config(st, self.model("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"))
+        self.assertEqual((c["engine"], c["mtp"], c["draft_path"], c["small_card"], c["kv"]), ("polystrata", False, None, False, "q8_0"))
+        self.assertEqual(c["experts_mib"], L.poly_ram_flag(self.INK, 12032, 14000))
+        self.assertEqual((c["key"], q["key"], q["mtp"]), ("engine=polystrata,draft=off", "engine=polystrata,draft=on", True))
+        self.assertEqual(L.setting_label("engine=polystrata,draft=off"), "PolyStrata, drafting off")
+        self.assertEqual(L.setting_label("engine=polystrata,draft=on,small=on"), "PolyStrata, drafting on, small-card settings")
+
+    def fake(self, fails=(), ends=(), gpu=True, short=(), overflow=()):
+        """start / requests stand-ins: a context in `fails` answers the fill with HTTP 400 (the attention cache), one in
+        `ends` has its server end after the fill; `short` / `overflow`: {ctx: how many fill attempts come out at 80% of
+        the tokens asked for / are refused as longer than the context}. Records every start and request."""
+        short, overflow = dict(short), dict(overflow)
+        self.starts, self.asks, self.stopped = [], [], []
+        test = self
+        class P:
+            def __init__(self, ctx): self.ctx, self.engine_log, self.ended = ctx, "/x/engine.log", False
+            def poll(self): return 1 if self.ended else None
+        def start_poly(model, c, port, log):
+            p = P(c["ctx"]); test.starts.append((c["ctx"], c["mtp"], c.get("experts_mib"), c["kv"])); return p, ["argv"]
+        def ask(n, max_tokens, offset=0, progress=None):
+            p = T.CURRENT[0]; test.asks.append((p.ctx, n, max_tokens))
+            if p.ctx in fails and n > 30000:
+                raise T.PolyError("HTTP 400: invalid request: no VRAM for the attention cache (8 MiB more)", kind="vram")
+            if p.ctx in ends and n > 30000: p.ended = True
+            if n > 0.9 * p.ctx and overflow.get(p.ctx):
+                overflow[p.ctx] -= 1; raise T.PolyError("HTTP 400: request exceeds the context window", kind="overflow", prompt=p.ctx + 10)
+            if n > 0.9 * p.ctx and short.get(p.ctx):
+                short[p.ctx] -= 1; return {"prompt_n": int(n * 0.8), "pp": 330.0, "tg": 30.0, "wall_s": 1.0}
+            return {"prompt_n": n, "pp": 330.0, "tg": 30.0 if n > 20000 else 40.0, "wall_s": 1.0}
+        return [mock.patch.object(L, "start_poly", start_poly), mock.patch.object(L, "wait_ready", lambda *a, **k: True),
+                mock.patch.object(L, "wait_loaded", lambda *a, **k: True), mock.patch.object(L, "poly_gpu_ok", lambda log, wait_s=None: gpu),
+                mock.patch.object(L, "stop_server", lambda p: test.stopped.append(p)), mock.patch.object(T, "poly_ask", ask),
+                mock.patch.object(T, "poly_calibrate", lambda: None), mock.patch.object(T.time, "sleep", lambda s: None)]
+
+    def run_fit(self, **kw):
+        m = self.model()
+        c = {"engine": "polystrata", "mtp": False, "draft_path": None, "small_card": False, "kv": "q8_0", "experts_mib": None, "key": "engine=polystrata,draft=off"}
+        import contextlib
+        with contextlib.ExitStack() as es:
+            for x in self.fake(**kw): es.enter_context(x)
+            with mock.patch("builtins.print"): return T.poly_fit(m, c, self.t)
+
+    def test_the_ladder_stops_at_the_first_context_that_holds(self):
+        held, tried, note = self.run_fit(fails=(262144,))
+        self.assertEqual(held, 196608)
+        self.assertEqual([t["ctx"] for t in tried], [262144, 196608])                    # 131,072 is never tried
+        self.assertIn("attention cache", tried[0]["error"])
+        self.assertEqual([a for a in self.asks if a[0] == 196608],
+                         [(196608, int(196608 * 0.97) - 600, 32), (196608, 2048, 64), (196608, min(32768, 196608 // 3), 64)])
+        self.assertEqual(len(self.stopped), 2)                                            # its own engine, each time
+        self.assertEqual(self.starts[0], (262144, False, None, "q8_0"))                   # the kit's launch config
+
+    def test_a_server_that_ends_does_not_hold_and_no_context_at_all_is_said(self):
+        held, tried, note = self.run_fit(ends=(262144,))
+        self.assertEqual(held, 196608)
+        held, tried, note = self.run_fit(fails=(262144, 196608, 131072, 65536))
+        self.assertEqual((held, [t["ctx"] for t in tried]), (None, [262144, 196608, 131072, 65536]))
+        self.assertIn("65,536", note)
+
+    def test_a_fill_that_comes_out_short_is_sent_again_and_never_counted_as_holding(self):
+        """The prompt is sized from a calibration on another part of the text: if the server counts it well short of the
+        context (under 94%), the top of the cache was never tested. It is sized again from that count and sent once
+        more; still short, the context is not measured at all (neither held nor failed)."""
+        held, tried, note = self.run_fit(short={262144: 1})
+        self.assertEqual(held, 262144)
+        self.assertEqual(len([a for a in self.asks if a[1] > 200000]), 2)                 # sent again, then right
+        held, tried, note = self.run_fit(short={262144: 2})
+        self.assertEqual((held, len(tried)), (None, 1)); self.assertTrue(tried[0]["unmeasured"])
+        self.assertIn("not measured", note)
+
+    def test_a_prompt_longer_than_the_context_is_a_sizing_error_not_a_miss(self):
+        held, tried, note = self.run_fit(overflow={262144: 1})
+        self.assertEqual(held, 262144)                                                    # sized again from the server's count
+        held, tried, note = self.run_fit(overflow={262144: 2})
+        self.assertEqual((held, len(tried)), (None, 1)); self.assertTrue(tried[0]["unmeasured"])
+
+    def test_the_server_says_which_kind_of_refusal(self):
+        import io, urllib.error
+        def http(body):
+            return urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(body.encode()))
+        for body, kind, prompt in (('{"error": "invalid request: no VRAM for the attention cache (8 MiB more)"}', "vram", None),
+                                   ('{"error": "request exceeds the context window: prompt (263000 tokens) leaves no room"}', "overflow", 263000),
+                                   ('{"error": "malformed"}', "error", None)):
+            def raise_it(*a, body=body, **k): raise http(body)
+            with mock.patch.object(T, "post", raise_it):
+                with self.assertRaises(T.PolyError) as cm: T.poly_post({})
+            self.assertEqual((cm.exception.kind, cm.exception.prompt), (kind, prompt), body)
+        def gone(*a, **k): raise ConnectionResetError("reset")
+        with mock.patch.object(T, "post", gone):
+            with self.assertRaises(T.PolyError) as cm: T.poly_post({})
+        self.assertEqual(cm.exception.kind, "ended")                                      # the server went away mid-request
+
+    def test_each_start_waits_for_the_last_engines_gpu_memory(self):
+        """PolyStrata sizes its expert cache to the VRAM free when it starts: an engine still ending would shrink it."""
+        seen = iter([3000, 2500, 400, 400])
+        with mock.patch.object(T, "mem", lambda idx: (next(seen), 0)), mock.patch.object(T, "BASE_USED", [300]), \
+             mock.patch.object(T.time, "sleep", lambda s: None), mock.patch("builtins.print"):
+            self.assertTrue(T.wait_gpu_free("0", timeout=60))
+        with mock.patch.object(T, "mem", lambda idx: (3000, 0)), mock.patch.object(T, "BASE_USED", [300]), \
+             mock.patch.object(T.time, "time", iter(range(0, 10000, 30)).__next__), mock.patch.object(T.time, "sleep", lambda s: None), \
+             mock.patch("builtins.print"):
+            self.assertFalse(T.wait_gpu_free("0", timeout=60))
+
+    def test_it_stops_when_the_model_loaded_without_the_gpu(self):
+        held, tried, note = self.run_fit(gpu=False)
+        self.assertEqual((held, len(tried)), (None, 1))
+        self.assertIn("without using the graphics card", note)
+
+    def test_the_result_is_saved_where_the_launcher_reads_it(self):
+        m = self.model()
+        import contextlib
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(T, "TUNED", os.path.join(t, "tuned.json")), \
+             mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "LOG_DIR", t), \
+             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            with contextlib.ExitStack() as es:
+                for x in self.fake(fails=(262144,)): es.enter_context(x)
+                with mock.patch("builtins.print"):
+                    c = L.poly_default_config({"ram_budget_mib": 12032}, m)
+                    rec = T.tune_one("srv", m, c, c["key"], 0, "GPU", "both", False)
+            saved = json.load(open(os.path.join(t, "tuned.json")))
+            r = saved[f"{self.INK}|engine=polystrata,draft=off"]
+            self.assertEqual((r["max_ctx"], r["suggested"], r["engine"]), (196608, 196608, "polystrata"))
+            self.assertEqual(sorted(int(d) for d in r["speed"]), [256, 24576, int(196608 * 0.97) - 600])   # writing short and after ~24K, reading
+            self.assertEqual([x["ctx"] for x in r["tried"]], [262144, 196608])
+            # the launcher proposes it, and says where it came from
+            printed = []
+            with mock.patch.object(L, "load_tuned", lambda: saved), mock.patch.object(L, "yes", lambda q, default=True: default), \
+                 mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch.object(L, "scan_models", lambda st: [m]), \
+                 mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
+                 mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+                c2 = L.choose_poly({"ram_budget_mib": 12032}, m)
+            self.assertEqual(c2["ctx"], 196608)
+            self.assertIn("Measured on this machine (llm-tune", "\n".join(printed))
+
+    def test_the_fill_shows_progress_and_the_time_is_said_up_front(self):
+        self.assertIn("about 15 minutes", T.POLY_TIME_NOTE)
+        import time as _time
+        out = []
+        with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
+            with T.Progress("reading the prompt", 250000, every=0.05):
+                _time.sleep(0.2)
+        self.assertTrue(any("reading the prompt" in l and "so far" in l for l in out), out)
+
+    def test_ctrl_c_stops_its_own_engine_by_pid(self):
+        stopped = []
+        class P: pass
+        p = P()
+        T.CURRENT[0] = p
+        with mock.patch.object(L, "stop_server", lambda x: stopped.append(x)), mock.patch.object(T.time, "sleep", lambda s: None):
+            T.stop()
+        self.assertEqual((stopped, T.CURRENT[0]), ([p], None))
+        import inspect
+        self.assertIn("os.killpg(p.pid", inspect.getsource(L.stop_server))               # its own process group, by the PID it started
+        self.assertIn("CURRENT[0] = p", inspect.getsource(T.poly_start))
 
 
 class TestOutputCap(unittest.TestCase):

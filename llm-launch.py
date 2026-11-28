@@ -1024,6 +1024,24 @@ def poly_pack(model):
     return pack
 
 
+def poly_tune_key(draft, small=False):
+    """The key a PolyStrata setting's measurement is saved under in tuned.json (after the file name)."""
+    return f"engine=polystrata,draft={'on' if draft else 'off'}" + (",small=on" if small else "")
+
+
+def poly_default_config(st, model):
+    """The launch config llm-launch gives a PolyStrata model by default, without questions (llm-tune measures this):
+    full quality (no small-card settings), the model's drafting default (its draft model when that is next to it), the
+    RAM budget as choose_poly passes it, the 8-bit K/V cache. ctx is set by the caller."""
+    info = POLY[model["name"]]
+    draft_path = poly_draft_file(model)
+    draft = bool(info["draft_default"]) and (info["draft_kind"] != "file" or bool(draft_path))
+    budget = ram_budget(st) or menu_budget(st)
+    flag = poly_ram_flag(model["name"], budget, meminfo().get("MemAvailable"))
+    return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False,
+            "ctx": None, "key": poly_tune_key(draft), "kv": info["kv"], "small_card": False, "experts_mib": flag, "draft_n": 0}
+
+
 def choose_poly(st, model):
     """The RAM budget (asked once), the small-card settings (where PolyStrata has them: faster, lower quality, not the
     default) and the context, for a model that runs on PolyStrata."""
@@ -1071,11 +1089,21 @@ def choose_poly(st, model):
     native = gguf_meta(model["path"]).get("context_length")
     suggested = info["ctx_draft"] if lower else info["ctx"]
     print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
-    if lower:
-        print(f"   {suggested:,} tokens with drafting on: measured by the lab on a card and RAM like this laptop's ({info['ctx']:,} with it off)")
+    mine = tuned_for(f"{model['name']}|{poly_tune_key(draft, small)}")      # llm-tune on this machine, these settings
+    if mine and mine.get("suggested"):
+        suggested = mine["suggested"]
+        print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): {suggested:,} tokens held through a full prompt")
+        if mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
+        if last and last > suggested:                    # more than holds here: it would fail once a request grows that long
+            print(f"   {D}You used {last:,} last time, more than holds here: {suggested:,} is proposed.{N}"); last = None
     else:
-        print(f"   {info['ctx']:,} tokens: " + ("measured by the lab on a card and RAM like this laptop's" if info["ctx_src"] == "measured"
-                                               else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
+        if mine: print(f"   {R}Measured on this machine (llm-tune, {mine.get('measured', '')}): {mine.get('note') or 'no context held'}{N}")
+        if lower:
+            print(f"   {suggested:,} tokens with drafting on: measured by the lab on a card and RAM like this laptop's ({info['ctx']:,} with it off)")
+        else:
+            print(f"   {info['ctx']:,} tokens: " + ("measured by the lab on a card and RAM like this laptop's" if info["ctx_src"] == "measured"
+                                                   else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
+        print(f"   {D}llm-tune measures what holds on this laptop (a 262,144-token check takes about 15 minutes).{N}")
     if last: print(f"   You used {last:,} last time.")
     while True:
         v = ask("Context", default=str(last or suggested))
@@ -1110,8 +1138,9 @@ def start_poly(model, c, port, log):
     """PolyStrata's server with this model, its run config kept in its own folder under ~/.cache/llm-launch/."""
     pack = poly_pack(model)
     if not pack: return None, None
-    run = os.path.join(LOG_DIR, "polystrata-" + time.strftime("%Y%m%d-%H%M%S"))
-    os.makedirs(run, exist_ok=True)
+    os.makedirs(LOG_DIR, exist_ok=True)
+    import tempfile
+    run = tempfile.mkdtemp(prefix="polystrata-" + time.strftime("%Y%m%d-%H%M%S") + "-", dir=LOG_DIR)   # its own: a fresh engine log
     cfg = poly_config(model, c, port, pack, os.path.join(run, "engine.log"))
     cfgp = os.path.join(run, "config.json")
     with open(cfgp, "w") as f: json.dump(cfg, f, indent=1)
@@ -1964,8 +1993,10 @@ def tuned_for(key):
 
 
 def setting_label(key):
-    """'mtp=off,images=cpu' -> 'MTP off, images CPU'"""
+    """'mtp=off,images=cpu' -> 'MTP off, images CPU'; 'engine=polystrata,draft=off' -> 'PolyStrata, drafting off'"""
     kv = dict(x.split("=") for x in key.split(","))
+    if kv.get("engine") == "polystrata":
+        return f"PolyStrata, drafting {kv.get('draft', 'off')}" + (", small-card settings" if kv.get("small") == "on" else "")
     return (f"MTP {kv.get('mtp', 'off')}, images {kv.get('images', 'cpu').upper()}" + (f", K/V {kv['kv']}" if kv.get("kv") else "")
             + (f", experts of {kv['ram_layers']} layers in RAM" if kv.get("ram_layers") else ""))
 

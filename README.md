@@ -239,7 +239,9 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 - PolyStrata's `answer_room` setting is off, as in the lab's runs.
 - **A start check:** once the model has loaded, the launcher reads PolyStrata's own line on how many of the model's experts went to the GPU. If none did, or the line is missing, it stops with a message instead of letting the model run very slowly on the CPU.
 
-**Not covered yet:** `llm-tune` does not measure these models, LL-Dash does not start them, `llm-launch --attach` does not work with them, and images are not offered for them.
+**Measuring them on this laptop:** `llm-tune` checks each PolyStrata model with the settings the launcher gives it. PolyStrata starts at any context and only fails when a request grows past what fits, so the check fills the context with one long prompt, then sends two shorter requests, and the context holds only if all three are answered. It tries 262,144 tokens first, then 196,608, 131,072 and 65,536, and stops at the first that holds. At 262,144 the long prompt takes about 15 minutes (the lab's card read about 330 tokens a second; this laptop may be slower), and it shows how long it has run. It also measures writing speed for a short prompt and after about 24,000 tokens. The launcher then proposes the context that held.
+
+**Not covered yet:** LL-Dash does not start these models, `llm-launch --attach` does not work with them, and images are not offered for them.
 
 ### EXL3 models (experimental)
 
@@ -299,7 +301,7 @@ It lists what it will measure and roughly how long that takes, asks once, then r
 
 Most of the time goes into reading long prompts. Rough times per model and setting:
 - Bonsai and the 9B models: fit 5 to 15 minutes, speed 10 to 15.
-- The models on PolyStrata are not measured by `llm-tune`.
+- The models on PolyStrata: about 15 minutes for each context tried (up to four), plus a few minutes for speed. They are measured with the launcher's settings for them (see *Models on PolyStrata*).
 
 Measuring everything can take several hours. Keep the laptop plugged in. `Ctrl-C` stops it, and the model server with it; finished measurements stay saved.
 

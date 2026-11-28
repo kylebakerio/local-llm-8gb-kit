@@ -36,10 +36,18 @@ For each model and setting:
 Close other programs that use the GPU first (nvidia-smi shows them), and the ones that use a lot of RAM (a web browser)
 before measuring a model that runs partly from RAM; keep the desktop on the Intel graphics (Pop's Compute or Hybrid
 graphics mode). Roughly, per model and setting: fit 5-15 minutes, speed 10-15; most of it is reading long prompts.
-Ctrl-C stops it and the server. The mixture-of-experts models run on PolyStrata, which this does not measure.
+Ctrl-C stops it and the server.
+
+The mixture-of-experts models run on PolyStrata (when it is installed): each is measured with the launch config
+llm-launch gives it by default (full quality, its drafting default, the 8-bit K/V cache, the RAM budget). PolyStrata
+starts at any context and fails only when a request grows past what fits (no VRAM for the attention cache), so the
+check is a prompt filling 97% of the context, then requests at 2,048 and min(32,768, a third of it) tokens, on the
+server it started; it holds only if all three answer and the server stays up. Contexts tried: 262,144, then 196,608,
+131,072 and 65,536, stopping at the first that holds. At 262,144 the long prompt takes about 15 minutes (the lab's
+card read about 330 tokens/s). Then writing speed short and after about 24,000 tokens, and reading speed.
 Python 3.8+, standard library only; uses llm-launch.py from the same folder.
 """
-import glob, importlib.util, json, os, re, signal, subprocess, sys, threading, time, urllib.request
+import contextlib, glob, importlib.util, json, os, re, signal, subprocess, sys, threading, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("llm_launch", os.path.join(HERE, "llm-launch.py"))
@@ -285,12 +293,11 @@ def post(path, body, timeout=3600):
     with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read())
 
 
-_TEXT = None
-def text_tokens(n, offset=0):
-    """n tokens of real source code (Python's own standard library), tokenized by the running server; `offset` starts
-    further into it (a prompt that shares nothing with earlier ones, so none of it comes from the server's cache)."""
-    global _TEXT
-    if _TEXT is None:
+_SRC = None
+def source_text():
+    """About 4 MB of real source code: Python's own standard library."""
+    global _SRC
+    if _SRC is None:
         lib = os.path.dirname(os.__file__); parts, size = [], 0
         for name in sorted(os.listdir(lib)):
             if name.endswith(".py"):
@@ -298,7 +305,17 @@ def text_tokens(n, offset=0):
                 except OSError: continue
                 parts.append(t); size += len(t)
                 if size > 4_000_000: break
-        _TEXT = post("/tokenize", {"content": "".join(parts)})["tokens"]
+        _SRC = "".join(parts)
+    return _SRC
+
+
+_TEXT = None
+def text_tokens(n, offset=0):
+    """n tokens of real source code (Python's own standard library), tokenized by the running server; `offset` starts
+    further into it (a prompt that shares nothing with earlier ones, so none of it comes from the server's cache)."""
+    global _TEXT
+    if _TEXT is None:
+        _TEXT = post("/tokenize", {"content": source_text()})["tokens"]
     t = _TEXT[offset % len(_TEXT):] + _TEXT
     while len(t) < n: t = t + _TEXT
     return t[:n]
@@ -394,6 +411,235 @@ def fit(server, model, s, idx, native, logdir, info=None):
     note = f"{low} MiB of the GPU stayed free at the fullest" if low is not None else ""
     if info.get("min_avail_mib") is not None: note += f"; {L.gib(info['min_avail_mib'])} of RAM stayed free"
     return ctx, sug, note
+
+
+# ------------------------------------------------------------------ PolyStrata
+POLY_LADDER = (262144, 196608, 131072, 65536)       # the contexts tried, largest first; the first that holds is kept
+POLY_TIME_NOTE = ("A PolyStrata model is checked with one prompt that fills its whole context: at 262,144 tokens that takes about "
+                  "15 minutes (the lab's card read about 330 tokens/s; this laptop may be slower). A smaller context is tried only "
+                  "when that one does not hold.")
+_CPT = [3.4]                                        # characters per token of the prompt text for this model (calibrated)
+
+
+class PolyError(Exception):
+    """A request PolyStrata refused or did not answer. kind: "vram" (HTTP 400 "no VRAM for the attention cache": the
+    context does not fit), "ended" (the server went away mid-request: it does not hold either), "overflow" (the prompt
+    was longer than the context: a sizing error, prompt = the server's count), "short" (the long prompt came out well
+    short of the context: not a test of it), "error" (anything else: not measured)."""
+    def __init__(self, msg, kind="error", prompt=None):
+        super().__init__(msg); self.kind, self.prompt = kind, prompt
+
+
+BASE_USED = [None]          # MiB of the GPU in use when llm-tune started (the level a stopped engine gives back)
+IDX = [None]                # the GPU being measured (nvidia-smi's index)
+
+
+def wait_gpu_free(idx, timeout=90):
+    """Until the GPU's memory is back near where it was when llm-tune started (a PolyStrata engine that is still ending
+    holds it, and the next one would size its expert cache to less). False when it is not back within timeout."""
+    if idx is None or BASE_USED[0] is None: return True
+    t0 = time.time()
+    while True:
+        try: used = mem(idx)[0]
+        except Exception: return True
+        if used <= BASE_USED[0] + 256: return True
+        if time.time() - t0 >= timeout:
+            print(f"{R}   the GPU still holds {used:,} MiB ({BASE_USED[0]:,} when llm-tune started){N}", flush=True); return False
+        time.sleep(2)
+
+
+class Progress:
+    """While a long request runs: every `every` seconds, how long it has taken so far and about how long it should take."""
+    def __init__(self, what, n_tokens, every=30, rate=330):
+        self.what, self.n, self.every, self.rate = what, n_tokens, every, rate
+        self._stop = threading.Event()
+    def __enter__(self):
+        t0 = time.time(); expect = self.n / self.rate
+        def run():
+            while not self._stop.wait(self.every):
+                el = time.time() - t0
+                print(f"      {self.what} ({self.n:,} tokens): {int(el // 60)} min {int(el % 60):02d} s so far"
+                      + (f", about {max(1, round(expect / 60))} min at the lab's speed" if expect >= 60 else ""), flush=True)
+        self._t = threading.Thread(target=run, daemon=True); self._t.start(); return self
+    def __exit__(self, *a):
+        self._stop.set(); self._t.join()
+
+
+def poly_post(body, timeout=3600):
+    try: return post("/v1/chat/completions", body, timeout)
+    except urllib.error.HTTPError as e:
+        try: msg = e.read().decode(errors="replace").strip()
+        except Exception: msg = ""
+        if "no VRAM for the attention cache" in msg: kind, n = "vram", None
+        elif "exceeds the context window" in msg:
+            m = re.search(r"prompt \(?(\d+) tokens", msg); kind, n = "overflow", int(m.group(1)) if m else None
+        else: kind, n = "error", None
+        raise PolyError(f"HTTP {e.code}: {msg[:300]}", kind, n)
+    except (urllib.error.URLError, OSError) as e:     # refused, reset, closed: the server went away during the request
+        raise PolyError(f"no answer: {e}", "ended")
+    except ValueError as e:
+        raise PolyError(f"an answer that could not be read: {e}")
+
+
+def poly_ask(n_tokens, max_tokens, offset=0, progress=None):
+    """A chat request with about n_tokens of code before the question (PolyStrata has no tokenize endpoint: the text is
+    sized by the calibrated characters per token); the server's own timings."""
+    src = source_text(); o = offset % max(1, len(src) - 1); want = int(n_tokens * _CPT[0])
+    t = src[o:] + src
+    while len(t) < want: t += src
+    body = {"messages": [{"role": "user", "content": t[:want] + "\n\nExplain what the code above does, part by part."}],
+            "max_tokens": max_tokens, "stream": False}
+    t0 = time.time()
+    with (Progress(progress, n_tokens) if progress else contextlib.nullcontext()):
+        r = poly_post(body)
+    tm = r.get("timings") or {}; u = r.get("usage") or {}
+    return {"prompt_n": tm.get("prompt_n") or u.get("prompt_tokens"), "pp": round(tm.get("prompt_per_second") or 0, 1),
+            "tg": round(tm.get("predicted_per_second") or 0, 2), "wall_s": round(time.time() - t0, 1)}
+
+
+def poly_calibrate():
+    """Characters per token of the prompt text for the model being measured, from one 4,000-token request."""
+    r = poly_ask(4000, 4, offset=12345)
+    if r.get("prompt_n"): _CPT[0] = max(2.0, min(6.0, _CPT[0] * 4000 / r["prompt_n"]))
+
+
+def poly_start(model, c, ctx, logdir):
+    """PolyStrata with the launcher's config at this context: (process, '' when it is up and has part of the model on
+    the GPU, 'nogpu' when it loaded without the GPU, else why it did not start). Its process is the one stop() ends."""
+    if not wait_gpu_free(IDX[0]): return None, "the GPU did not give back the memory of the last start"
+    p, argv = L.start_poly(model, dict(c, ctx=ctx), PORT, os.path.join(logdir, f"polystrata-{ctx}.log"))
+    if p is None: return None, "PolyStrata could not be started with this model (its tokenizer could not be prepared)"
+    CURRENT[0] = p
+    if not (L.wait_ready(p, PORT, timeout=1800) and L.wait_loaded(p, PORT)) or p.poll() is not None:
+        return p, "it did not start"
+    if not L.poly_gpu_ok(getattr(p, "engine_log", None)): return p, "nogpu"
+    return p, ""
+
+
+def poly_speed():
+    """Writing speed for a short prompt and after about 24,000 tokens, with reading speed (on the running server)."""
+    short = [poly_ask(256, 128, offset=101 + i) for i in range(3)]
+    deep = [poly_ask(24576, 128, offset=3000 * 24576 + 29) for _ in range(2)]     # the second: the same prompt, from the cache
+    mid = lambda xs: sorted(x["tg"] for x in xs)[len(xs) // 2]
+    return {256: {"reading": round(short[0]["pp"]), "writing": round(mid(short), 1)},
+            24576: {"reading": round(deep[0]["pp"]), "writing": round(max(x["tg"] for x in deep), 1)}}
+
+
+FILL_MIN = 0.94            # the long prompt must reach this share of the context, as the server counts it (the lab's: 0.956)
+
+
+def poly_fill(ctx, n):
+    """The long prompt of a hold, checked by the server's own count: sized again and sent once more when it came out
+    longer than the context, or short of FILL_MIN of it (the calibration was taken on another part of the text).
+    PolyError "short" / "overflow" when the second try is still off: then the context is not measured."""
+    for attempt in (0, 1):
+        try:
+            r = poly_ask(n, 32, offset=7919 + attempt * 104729, progress="reading the prompt")
+        except PolyError as e:
+            if e.kind != "overflow" or attempt or not e.prompt: raise
+            _CPT[0] *= e.prompt / n; continue          # it had more tokens than asked for: fewer characters per token
+        got = r.get("prompt_n")
+        if got and got >= FILL_MIN * ctx: return r
+        if attempt or not got: raise PolyError(f"the long prompt came out at {got or 'an unknown number of'} tokens, short of "
+                                               f"{FILL_MIN:.0%} of {ctx:,}", "short")
+        print(f"   {D}the long prompt came out at {got:,} tokens: sized again and sent once more{N}", flush=True)
+        _CPT[0] *= n / got
+    raise PolyError("the long prompt could not be sized to the context", "overflow")
+
+
+def poly_hold(model, c, ctx, logdir, calibrated, after=None):
+    """The lab's hold at one context: {ctx, ok, steps, error[, unmeasured]} (and the after() result on the holding
+    server). Not holding: a refusal for want of VRAM, or a server that ended. Not measured: anything else."""
+    rec = {"ctx": ctx, "ok": False, "steps": []}
+    try:
+        p, why = poly_start(model, c, ctx, logdir)
+        if why: rec.update(error=why, **({} if why in ("nogpu", "it did not start") else {"unmeasured": True})); return rec
+        if not calibrated[0]: poly_calibrate(); calibrated[0] = True
+        n0 = int(ctx * 0.97) - 600
+        rec["steps"].append(dict(poly_fill(ctx, n0), n=n0))
+        if p.poll() is not None: raise PolyError("the server ended", "ended")
+        for i, (n, mt) in enumerate(((2048, 64), (min(32768, ctx // 3), 64))):
+            rec["steps"].append(dict(poly_ask(n, mt, offset=7919 * (i + 2)), n=n))
+            if p.poll() is not None: raise PolyError("the server ended", "ended")
+        rec["ok"] = True
+        if after: rec["after"] = after()
+    except PolyError as e:
+        rec["error"] = str(e)
+        if e.kind not in ("vram", "ended"): rec["unmeasured"] = True
+    finally:
+        stop()
+    return rec
+
+
+def poly_fit(model, c, logdir, after=None):
+    """(the context that held or None, the contexts tried, a note): down POLY_LADDER (no larger than the model's own
+    maximum), stopping at the first that holds; stopped at once when the model loaded without the GPU."""
+    native = int(L.gguf_meta(model["path"]).get("context_length") or POLY_LADDER[0])
+    ladder = [x for x in POLY_LADDER if x <= native] or [native]
+    tried, calibrated = [], [False]
+    _CPT[0] = 3.4
+    for ctx in ladder:
+        print(f"   {ctx:,} tokens: starting PolyStrata, then a prompt filling it ...", flush=True)
+        rec = poly_hold(model, c, ctx, logdir, calibrated, after)
+        tried.append(rec)
+        if rec.get("error") == "nogpu":
+            return None, tried, "the model loaded without using the graphics card (none of its experts on the GPU): see the message above"
+        if rec.get("unmeasured"):
+            return None, tried, f"not measured: at {ctx:,} tokens, {rec['error']}"
+        if rec["ok"]:
+            f = rec["steps"][0]
+            print(f"   {B}{ctx:,} tokens hold{N}  {D}(the full prompt read at {f['pp']:,} tokens/s in {f['wall_s'] / 60:.1f} min){N}", flush=True)
+            return ctx, tried, ""
+        print(f"   {ctx:,} does not hold: {rec.get('error')}", flush=True)
+    return None, tried, f"no context held, from {ladder[0]:,} down to {ladder[-1]:,} tokens"
+
+
+def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
+    """llm-tune for one PolyStrata model with the launcher's default config: the ladder (fit) and the speeds, saved under
+    <file>|engine=polystrata,draft=on|off, where llm-launch reads it."""
+    key = f"{model['name']}|{setting_key}"
+    old = load_tuned().get(key)
+    do_fit, do_speed = needs(old, what, redo)
+    print(f"\n{B}{model['name']}{N}  ({L.setting_label(setting_key)}, K/V {c['kv']}"
+          + (f", {L.gib(c['experts_mib'])} of RAM for its experts" if c.get("experts_mib") else "") + ")")
+    if not do_fit and not do_speed:
+        print(f"   nothing to measure: {(old or {}).get('note') or 'measured before'} (llm-tune --redo measures it again)"); return old
+    logdir = os.path.join(L.LOG_DIR, "tune-" + time.strftime("%Y%m%d-%H%M%S")); os.makedirs(logdir, exist_ok=True)
+    avail = L.meminfo().get("MemAvailable")
+    if avail is not None and c.get("experts_mib") and c["experts_mib"] + L.POLY_SERVER_MIB > avail:
+        print(f"   {R}Only {L.gib(avail)} of RAM is free now{N}: close other programs first (a web browser often holds 1-3 GB), or the result is lower than it could be.")
+    t0 = time.time()
+    if do_fit or not (old and old.get("suggested")):
+        held, tried, note = poly_fit(model, c, logdir, after=poly_speed if do_speed else None)
+        if tried and tried[-1].get("unmeasured"):           # neither held nor failed: nothing to save
+            print(f"{R}   {note}{N}  (logs: {logdir}; llm-tune measures it again next time)"); return None
+        rec = {"engine": "polystrata", "max_ctx": held or 0, "suggested": held or 0, "speed": None, "gpu": gname,
+               "measured": time.strftime("%Y-%m-%d %H:%M"), "tried": [{k: v for k, v in t.items() if k != "after"} for t in tried],
+               "config": {"draft": c["mtp"], "small_card": c["small_card"], "kv": c["kv"], "experts_mib": c.get("experts_mib")}}
+        if held:
+            last = tried[-1]; f = last["steps"][0]
+            if last.get("after"):
+                rec["speed"] = dict(last["after"]); rec["speed"][f.get("prompt_n") or f["n"]] = {"reading": round(f["pp"]), "writing": round(f["tg"], 1)}
+        else:
+            rec["note"] = note
+            print(f"{R}   {note}{N}  (logs: {logdir})")
+    else:                                                       # the speed test only, at the context that held
+        rec = dict(old)
+        p, why = poly_start(model, c, rec["suggested"], logdir)
+        try:
+            if why: print(f"{R}   {rec['suggested']:,}: {why}{N}")
+            else:
+                poly_calibrate(); rec["speed"] = dict(rec.get("speed") or {}, **poly_speed())
+        except PolyError as e:
+            print(f"{R}   the speed test stopped: {e}{N}")
+        finally:
+            stop()
+    rec["minutes"] = round((time.time() - t0) / 60, 1)
+    save(key, rec)
+    if rec.get("suggested"):
+        print(f"{B}Result{N} ({rec['minutes']} min): {rec['suggested']:,} tokens hold (llm-launch proposes this from now on)")
+        if rec.get("speed"): print("\n".join(L.speed_lines(rec, indent="   ", heat_summary=False)))
+    return rec
 
 
 # ------------------------------------------------------------------ speed
@@ -496,12 +742,15 @@ def needs(rec, what, redo=False):
 def minutes(model, s, what):
     """Rough minutes (low, high) for one setting: most of it is reading long prompts."""
     f, sp = what
+    if s.get("engine") == "polystrata": return (15 * f + 4 * sp, 45 * f + 6 * sp)   # one long prompt per context tried
     return (5 * f + 10 * sp, 15 * f + 15 * sp)
 
 
 def tune_one(server, model, s, setting_key, idx, gname, what="both", redo=False):
     """The fit test, the speed test, or both, for one model + setting; saved after each (a model that does not fit is
-    recorded as such). The speed test runs at the context the fit test suggested; with no fit yet, the fit runs first."""
+    recorded as such). The speed test runs at the context the fit test suggested; with no fit yet, the fit runs first.
+    A PolyStrata model: poly_tune_one."""
+    if s.get("engine") == "polystrata": return poly_tune_one(model, s, setting_key, gname, what, redo)
     meta = L.gguf_meta(model["path"])
     native = min(int(meta.get("context_length") or 262144), 262144)
     logdir = os.path.join(L.LOG_DIR, "tune-" + time.strftime("%Y%m%d-%H%M%S")); os.makedirs(logdir, exist_ok=True)
@@ -585,6 +834,12 @@ def settings_for(model):
     return out
 
 
+def poly_settings(st, model):
+    """A PolyStrata model's one setting to measure: the launch config llm-launch gives it by default."""
+    c = L.poly_default_config(st, model)
+    return [(c, c["key"])]
+
+
 def dense_target(model, mtp, proj=None, proj_gpu=False):
     """The context the kit gives a dense model with this setting: measured here with q4_0, else the tested number (None
     when there is neither)."""
@@ -607,6 +862,7 @@ def run_todo(server, todo, idx, gname, what, redo):
         except Exception as e:
             stop(); print(f"{R}   {m['name']} ({L.setting_label(k)}) stopped with an error: {e}{N}"); continue
         done.add((m["name"], k))
+        if s.get("engine") == "polystrata": continue           # no llama.cpp follow-ups (K/V cache or MTP fallbacks)
         if ((rec or {}).get("heat") or {}).get("severity") in ("moderate", "heavy"): hot.append(rec["heat"])
         if rec is not None:
             k4 = L.setting_key(m["name"], s["mtp"], s.get("proj_gpu"), s.get("proj"))
@@ -663,6 +919,7 @@ def main():
     server = L.find_server(st)
     idx, gname, total = gpu_index()
     used, free = mem(idx)
+    IDX[0], BASE_USED[0] = idx, used
     h0 = heat_now(idx); IDLE_C[0] = h0 and h0["temp"]
     print(f"{B}GPU{N}: {gname}, {total:,} MiB, {used:,} MiB in use now" + (f", {IDLE_C[0]:.0f} °C" if IDLE_C[0] is not None else ""))
     mi = L.meminfo()
@@ -684,13 +941,17 @@ def main():
         exl = [m for m in models if m.get("engine") == "exl3"]
         if exl: print(f"   {D}(not measured here: {', '.join(m['name'] for m in exl)} -- EXL3 models; llm-tune measures llama.cpp models only){N}")
         models = [m for m in models if m.get("engine") != "exl3"]
-        moe = [m for m in models if m["name"] in L.POLY or m["name"] in L.OLD_MOE]
-        if moe: print(f"   {D}(not measured here: {', '.join(m['name'] for m in moe)} -- the kit runs these on PolyStrata, which llm-tune does not measure){N}")
-        models = [m for m in models if m not in moe]
+        old = [m for m in models if m["name"] in L.OLD_MOE]
+        if old: print(f"   {D}(not measured here: {', '.join(m['name'] for m in old)} -- the kit now runs these models on PolyStrata, with other files){N}")
+        poly = [m for m in models if m["name"] in L.POLY]
+        if poly and not L.poly_installed():
+            print(f"   {D}(not measured here: {', '.join(m['name'] for m in poly)} -- PolyStrata is not installed: bash install-polystrata.sh){N}")
+            poly = []
+        models = [m for m in models if m["name"] not in L.POLY and m not in old]
         tuned = load_tuned()
         todo, have = [], []
-        for m in models:
-            for s, k in settings_for(m):
+        for m in models + poly:
+            for s, k in (poly_settings(st, m) if m["name"] in L.POLY else settings_for(m)):
                 n = needs(tuned.get(f"{m['name']}|{k}"), what, redo)
                 (todo if any(n) else have).append((m, s, k, n))
         label = {"fit": "the fit test", "speed": "the speed test", "both": "the fit and speed tests"}[what]
@@ -705,6 +966,7 @@ def main():
             if r and r["short"]: short.append(m["name"])
         if not todo:
             print("   nothing left to measure"); print("\n".join(L.results_table(tuned))); return 0
+        if any(s.get("engine") == "polystrata" for m, s, k, n in todo): print(f"   {D}{POLY_TIME_NOTE}{N}")
         lo = sum(minutes(m, s, n)[0] for m, s, k, n in todo); hi = sum(minutes(m, s, n)[1] for m, s, k, n in todo)
         print(f"   about {lo}-{hi} minutes in all. Leave the laptop plugged in; Ctrl-C stops it (finished ones stay saved).")
         if short:
@@ -716,7 +978,11 @@ def main():
     if one:
         model = L.pick_model(st)
         if model["name"] in L.POLY:
-            print(f"{R}llm-tune measures llama.cpp models only{N}; a PolyStrata model's context is set in the launcher."); return 1
+            if not L.poly_installed(): print(f"{R}PolyStrata is not installed{N}: bash install-polystrata.sh"); return 1
+            print(f"   {D}{POLY_TIME_NOTE}{N}")
+            s1, key1 = poly_settings(st, model)[0]
+            hot = run_todo(server, [(model, s1, key1)], idx, gname, what, True)
+            print("\n".join(L.results_table())); return 0
         if model.get("engine") == "exl3":
             print(f"{R}llm-tune measures llama.cpp models only{N}; an EXL3 model's context is set in the launcher."); return 1
         c = L.choose(st, model, ask_ctx=False)          # the MTP / images questions
