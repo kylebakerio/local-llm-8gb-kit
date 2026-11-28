@@ -369,7 +369,7 @@ class TestEXL3(unittest.TestCase):
             # measured 290 MiB less at the measured 17.4 KiB per token (estimated until measured in the cap)
             r = L.EXL3_RECOMMENDED[m["exl3"]["sig"]]
             self.assertEqual((r["ctx"], r["ctx8"], r["estimated"]), ({"mtp_off": 43008, "mtp_on": 25600}, {"mtp_off": 22528, "mtp_on": 13312}, ["mtp_on"]))
-            self.assertIn("measured faster", r["draft_note"])
+            self.assertIs(r["mtp_default"], False)                          # Kyle 11-28: off by default (slower prompt, a smaller context)
             self.assertNotIn("model-00001-of-00002.safetensors:8570690830", L.EXL3_RECOMMENDED)      # 2.00 bpw: dropped
 
     def test_tabby_config_is_the_lab_layout(self):
@@ -387,14 +387,15 @@ class TestEXL3(unittest.TestCase):
         m = {"name": "x", "exl3": {"sig": "none", "bits": 2.0, "mtp": False, "native": 262144}}
         with mock.patch.object(L, "ask", lambda *a, **k: "40000"):
             self.assertEqual(L.choose_exl3(st, m)["ctx"], 39936)
-        # 1.75 bpw: MTP on by default, at the context that fits with the head; after an MTP-on start failure, off
+        # 1.75 bpw: MTP off by default (Kyle 11-28), at its full context; on is the option, at the context beside the head
         m = {"name": "y", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013", "bits": 1.75, "mtp": True, "native": 262144}}
         asked = []
-        with mock.patch.object(L, "yes", lambda q, default=True: asked.append(default) or default), mock.patch.object(L, "ask", lambda q, default=None: default):
+        with mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), mock.patch.object(L, "ask", lambda q, default=None: default):
             c = L.choose_exl3({}, m)
-            self.assertEqual((asked, c["mtp"], c["ctx"]), ([True], True, 25600))
-            c = L.choose_exl3({"_mtp_failed": {"y": True}}, m)
-            self.assertEqual((asked[-1], c["mtp"], c["ctx"]), (False, False, 43008))
+            self.assertEqual(([d for q, d in asked], c["mtp"], c["ctx"]), ([False], False, 43008))
+            self.assertIn("105.4 vs 103.2 s", asked[0][0]); self.assertIn("25,600", asked[0][0])
+            c = L.choose_exl3({"models": {"y": {"draft": True}}}, m)               # turned on: its own lower context
+            self.assertEqual((c["mtp"], c["ctx"]), (True, 25600))
 
     def test_health_accepts_tabbys_answer(self):
         import http.server, threading
@@ -640,6 +641,8 @@ class TestMtpFallback(unittest.TestCase):
         self.assertEqual([k for k in calls if "kv=" not in k], [self.k_on, self.k_off])     # measured once, in its own place
 
     def test_launcher_defaults_mtp_on_and_falls_back_to_off_from_the_fit(self):
+        """Ornith 1.5 9B (MTP on by default, not measured); Bonsai 2 9B's MTP file is off by default since 11-28."""
+        self.QWEN = "Ornith-1.5-9B-Q4_K_M.gguf"; self.m = dict(self.m, name=self.QWEN, path="/x/" + self.QWEN)
         tuned = {}
         asked = []
         def run():
@@ -825,7 +828,7 @@ class TestNoF16(unittest.TestCase):
             c = L.exl3_config(m, 20480, True, 2, mode, 8081)
             self.assertEqual((c["model"]["cache_mode"], c["draft_model"]["draft_cache_mode"]), (mode, mode))
         asked = []
-        with mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch("builtins.print"):
+        with mock.patch.object(L, "yes", lambda q, default=True: True), mock.patch("builtins.print"):
             for ctx, want in (("12k", "8,8"), ("16k", "4,4"), ("", "4,4")):   # MTP on: 8,8 holds about 13k (estimated)
                 with mock.patch.object(L, "ask", lambda q, default=None, ctx=ctx: ctx or default):
                     self.assertEqual(L.choose_exl3({}, {"name": "y", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013", "bits": 1.75,
@@ -1309,7 +1312,7 @@ class TestCalibratedContexts1127(unittest.TestCase):
         self.assertIn("62 vs 34", asked[0][0])
         printed = []                                   # the EXL3 model's MTP-on context is estimated: its lines say so
         m = {"name": "y", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013", "bits": 1.75, "mtp": True, "native": 262144}}
-        with mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L, "ask", lambda q, default=None: default), \
+        with mock.patch.object(L, "yes", lambda q, default=True: True), mock.patch.object(L, "ask", lambda q, default=None: default), \
              mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
             self.assertEqual(L.choose_exl3({}, m)["ctx"], 25600)
         self.assertIn("25,600 tokens with MTP on (estimated)", "\n".join(printed))
@@ -1788,6 +1791,36 @@ class TestBonsaiMtpOff(unittest.TestCase):
         r = open(os.path.join(KIT, "README.md")).read()
         self.assertIn("Bonsai 2.5 27B (both files) has MTP off by default", r)
         self.assertIn("2 to 3 times longer overall", r)
+
+
+class TestDraftingOffWhereSlower1128(unittest.TestCase):
+    """Kyle's rule ("don't add drafting as default if it makes it slower in any tests"): Bonsai 2 9B's MTP file read the
+    prompt slower with MTP on (1,403 vs 1,729 tokens/s), and the EXL3 model's 40K prompt took longer with it (105.4 vs
+    103.2 s) while its head cuts the context to about 25,600 from 43,008: both off by default, on as the option. Ornith
+    1.5 9B is not measured: it stays on. After this, MTP / drafting is on by default for Qwen 3.6 and Ornith 1.5 9B only."""
+    def test_bonsai_2_9b_mtp_off(self):
+        name = "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf"
+        self.assertIs(L.RECOMMENDED[name]["mtp_default"], False)
+        with tempfile.TemporaryDirectory() as t:
+            p = write_gguf(os.path.join(t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen35", "qwen35.nextn_predict_layers": 1})
+            m = {"path": p, "name": name, "size": 1, "dir": t, "repo": "x"}
+            asked, printed = [], []
+            with mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or default), \
+                 mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+                c = L.choose({}, m)
+        mq = [(q, d) for q, d in asked if "MTP" in q]
+        self.assertEqual(([d for q, d in mq], c["mtp"], c["ctx"]), ([False], False, 262144))
+        self.assertIn("1,403 vs 1,729", mq[0][0])
+        self.assertNotIn("With MTP on, an 8 GB card holds only", "\n".join(printed))   # the same context either way: no such note
+
+    def test_the_drafting_on_defaults_left(self):
+        on = [n for n, r in L.RECOMMENDED.items() if "mtp_on" in r and r.get("mtp_default", True) and r.get("mtp_on")]
+        self.assertEqual(on, ["Ornith-1.5-9B-Q4_K_M.gguf"])
+        self.assertEqual(L.mtp_speed("Ornith-1.5-9B-Q4_K_M.gguf"), "not measured yet")
+        self.assertEqual([n for n, i in L.POLY.items() if i["draft_default"]], [n for n in L.POLY if n.startswith("Qwen3.6")])
+        self.assertFalse(any(r.get("mtp_default", True) for r in L.EXL3_RECOMMENDED.values()))
+        r = open(os.path.join(KIT, "README.md")).read()
+        self.assertIn("On by default: Qwen 3.6 (PolyStrata) and Ornith 1.5 9B (not measured yet).", r)
 
 
 class TestOutputCap(unittest.TestCase):

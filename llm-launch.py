@@ -92,7 +92,8 @@ RECOMMENDED = {
     # used_mib: the GPU memory these used at that context (q4_0), where the model's own maximum, not the card, set the
     # context: the q8_0 estimate adds the bigger cache to it
     "Ternary-Bonsai-2-9B-PTQ1_0.gguf":         {"mtp_off": 262144, "mib_per_1k": 9.77, "used_mib": {"mtp_off": 4710}},   # the model's own max; 4.6 GB used
-    "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf": {"mtp_off": 262144, "mtp_on": 262144, "mib_per_1k": 11.8,
+    # mtp_default False (Kyle's rule, 11-28): with MTP on it read the prompt slower (1,403 vs 1,729 tokens/s)
+    "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf": {"mtp_off": 262144, "mtp_on": 262144, "mib_per_1k": 11.8, "mtp_default": False,
                                                 "used_mib": {"mtp_off": 5120, "mtp_on": 6042}},                         # 5.0 / 5.9 GB used
     # not measured, inferred: the same Bonsai 2 9B weights, packed between the tested PTQ1_0 (4.6 GB used at 262k) and the
     # PQ2_0-MTP file (5.0 GB used at 262k with MTP off), so 262k leaves ~3 GB spare on an 8 GB card
@@ -115,7 +116,7 @@ RECOMMENDED = {
 MTP_SPEED = [
     ("Ternary-Bonsai-2.5-27B-Uncensored", "it writes faster (57 vs 34 tokens/s), but the smaller context it leaves made our runs take 2 to 3 times longer overall"),
     ("Ternary-Bonsai-2.5-27B", "it writes faster (62 vs 34 tokens/s), but the smaller context it leaves made our runs take 2 to 3 times longer overall"),
-    ("Ternary-Bonsai-2-9B", "measured faster: 136 vs 116 tokens/s written"),
+    ("Ternary-Bonsai-2-9B", "it writes faster (136 vs 116 tokens/s), but read the prompt slower with it (1,403 vs 1,729 tokens/s)"),
     ("Qwen3.8-27B-UD-IQ1_S", "measured faster: 36 vs 27 tokens/s written"),            # in the limit, at 16,384 / 84,992
 ]
 
@@ -344,7 +345,9 @@ OLD_MOE = {"Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf
 # settings). Measured by the lab 11-27 on the RTX 3060 inside the calibrated 8 GB limit (7,790 MiB, as RECOMMENDED):
 # 1.75 bpw held 43,008 tokens with MTP off (44,032 did not load; K/V 4,4 about 17.4 KiB per token), and the MTP head
 # (draft 2) took 290 MiB more; MTP on: 43,008 less the head's 290 MiB, 25,600 (estimated: not run in the limit). MTP
-# wrote faster there (about 32 vs 21-24 tokens/s). 2.00 bpw is not offered: it fits 8 GB only at about 6k tokens. The
+# wrote faster there (about 32 vs 21-24 tokens/s), but a 40K prompt took longer with it (105.4 vs 103.2 s) and it leaves
+# about 25,600 tokens: off by default (Kyle's rule, 11-28; a smaller context made Bonsai 2.5's runs 2-3x longer). 2.00
+# bpw is not offered: it fits 8 GB only at about 6k tokens. The
 # 8-bit cache (8,8: the default where it holds the context, as q8_0 for llama.cpp) takes 8.5 / 4.5 as much per token:
 # ctx8 is the share of those contexts it leaves (estimated; the lab measured 4,4 only). Sampling: the
 # model's generation_config values, written into TabbyAPI's model sampling section with min-p 0 and presence penalty 0.
@@ -353,8 +356,10 @@ EXL3_CACHE_HI = "8,8"       # the 8-bit cache, the default where it holds the co
 # a model the kit has no entry for: its generation_config.json's values, else llama.cpp's defaults; always min-p and presence
 EXL3_RECOMMENDED = {
     "model-00001-of-00002.safetensors:8587658013": {"label": "Qwen3.8-27B EXL3 1.75 bpw", "ctx": {"mtp_off": 43008, "mtp_on": 25600},
-                                                    "ctx8": {"mtp_off": 22528, "mtp_on": 13312}, "estimated": ["mtp_on"],
-                                                    "draft_note": "measured faster: about 32 vs 21-24 tokens/s written", "draft_n": 2, "cache_mode": "4,4",
+                                                    "ctx8": {"mtp_off": 22528, "mtp_on": 13312}, "estimated": ["mtp_on"], "mtp_default": False,
+                                                    "draft_note": "it writes faster (about 32 vs 21-24 tokens/s), but a 40K prompt took "
+                                                                  "longer with it (105.4 vs 103.2 s), and it leaves about 25,600 tokens of "
+                                                                  "context instead of 43,008", "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
 # (the system prompt is prompts/v1-2.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
@@ -900,7 +905,7 @@ def choose_exl3(st, model):
         on, off = ctxs.get("mtp_on"), ctxs.get("mtp_off")
         if on and off: print(f"   {D}For an 8 GB card, from the lab's measurements: about {on:,} tokens with MTP on"
                              + (" (estimated)" if "mtp_on" in (rec.get("estimated") or []) else "") + f", {off:,} with it off.{N}")
-        default = mem.get("draft", True)                     # Kyle 11-27: on by default (measured faster); off, with more context, the option
+        default = mem.get("draft", rec.get("mtp_default", True))   # off for the 1.75 bpw model (Kyle's rule, 11-28); on, the option
         if st.get("_mtp_failed", {}).get(model["name"]):     # it just failed to start with MTP on: suggest it off
             default = False
             print(f"   {D}It did not start with MTP on just now: MTP off leaves more room.{N}")
@@ -2160,7 +2165,7 @@ def choose(st, model, ask_ctx=True):
         # Kyle 11-27: on by default, with the context that fits beside it; off, with more context, is the option (the answer
         # given is kept: "draft"). Off where MTP leaves too little room for context on 8 GB.
         tight = bool(rec) and rec.get("mtp_off") and "mtp_on" in rec and not rec["mtp_on"]
-        if rec.get("mtp_default") is False and on and off:   # Bonsai 2.5 (Kyle 11-28); the 1-bit files: pending his ruling
+        if rec.get("mtp_default") is False and on and off and on < off:   # Bonsai 2.5 (Kyle 11-28); the 1-bit files: pending his ruling
             print(f"   {D}With MTP on, an 8 GB card holds only {on:,} tokens of context ({off:,} with it off), so MTP off is suggested.{N}")
         default = mem.get("draft", rec.get("mtp_default", not tight))
         # llm-tune's fit test on this machine: MTP on did not fit (the GPU, or system RAM) but MTP off did -> off
