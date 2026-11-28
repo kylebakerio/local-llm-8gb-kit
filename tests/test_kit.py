@@ -1223,7 +1223,7 @@ class TestCalibratedContexts1127(unittest.TestCase):
         self.assertEqual(R[self.B25]["mtp_off"], 97280)
         self.assertEqual((R[self.B25M]["mtp_off"], R[self.B25M]["mtp_on"]), (97280, 50176))         # MTP on measured in the cap 11-27 too
         self.assertFalse(R[self.B25M].get("estimated") or R[self.B25M].get("inferred"))
-        self.assertEqual((R[self.UNC]["mtp_off"], R[self.UNC]["mtp_on"]), (97280, 50176))         # measured in the cap, both
+        self.assertEqual((R[self.UNC]["mtp_off"], R[self.UNC]["mtp_on"]), (96256, 50176))         # measured in the cap, both (the lower MTP-off fit of two)
         self.assertFalse(R[self.UNC].get("inferred") or R[self.UNC].get("estimated"))
         # measured in the cap 11-27: IQ1_S holds 16,384 with MTP on (off by default, pending Kyle); IQ1_M none
         S, M = R["Qwen3.8-27B-UD-IQ1_S.gguf"], R["Qwen3.8-27B-UD-IQ1_M.gguf"]
@@ -1263,7 +1263,7 @@ class TestCalibratedContexts1127(unittest.TestCase):
         c, asked, text = self.choose(self.UNC)
         self.assertEqual((c["mtp"], c["ctx"]), (True, 50176))
         self.assertIn("Tested to fit", text)
-        self.assertIn("not measured", asked[0][0])                             # its writing speed with MTP was not recorded
+        self.assertIn("measured faster: 57 vs 34", asked[0][0])               # its own writing speeds, measured in the cap
 
     def test_mtp_is_off_where_its_head_leaves_too_little_room(self):
         c, asked, text = self.choose("Qwen3.8-27B-UD-IQ1_S.gguf", nextn=0, head=True)
@@ -1290,7 +1290,8 @@ class TestCalibratedContexts1127(unittest.TestCase):
         r = open(os.path.join(KIT, "README.md")).read()
         self.assertIn("bonsai2.5-27b-97k", r)
         for row in ("| Qwen3.8-27B-UD-IQ1_S, separate MTP head | on | 18,432 | 16,384", "| Qwen3.8-27B-UD-IQ1_M, separate MTP head | on | none: it does not fit",
-                    "| Ternary-Bonsai-2.5-27B-PTQ1_0-mtp, q8_0 K/V cache | off / on | 53,248 / 27,648 | 53,248 / 26,624 |", "| Bonsai 2.5 27B | 62.3 (at 50,176) | 34.0 (at 97,280) |"):
+                    "| Ternary-Bonsai-2.5-27B-PTQ1_0-mtp, q8_0 K/V cache | off / on | 53,248 / 27,648 | 53,248 / 26,624 |", "| Bonsai 2.5 27B | 62.3 (at 50,176) | 34.0 (at 97,280) |",
+                    "| Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | off | 96,256 | 96,256 |", "| Bonsai 2.5 27B Uncensored | 57.3 (at 50,176) | 34.1 (at 50,176) |"):
             self.assertIn(row, r)
         for f in ("README.md", "install-lldash.sh", "make-profiles.py"):
             text = open(os.path.join(KIT, f)).read()

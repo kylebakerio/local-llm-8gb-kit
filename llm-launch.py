@@ -96,8 +96,9 @@ RECOMMENDED = {
     "Ternary-Bonsai-2-9B-PQ2_0.gguf":          {"mtp_off": 262144, "mib_per_1k": 9.77, "inferred": True},
     "Ternary-Bonsai-2-9B-Q2_0.gguf":           {"mtp_off": 262144, "mib_per_1k": 9.77, "inferred": True},
     # (Bonsai 2 27B was measured too, and dropped 11-25: Bonsai 2.5 27B does as well and adds images and MTP)
-    # the uncensored edit of Bonsai 2.5 27B (kelsey1337's MTP repack), measured with MTP off and on
-    "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"mtp_off": 97280, "mtp_on": 50176, "mib_per_1k": 18.55},   # held 100352 / 53248
+    # the uncensored edit of Bonsai 2.5 27B (kelsey1337's MTP repack), measured with MTP off and on; MTP off: the lower
+    # of two fits in the limit (100,352 held in one, 96,256 in the other)
+    "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf": {"mtp_off": 96256, "mtp_on": 50176, "mib_per_1k": 18.55},   # held 96256 / 53248
     # Qwen3.8-27B in 1 bit (unsloth). Its MTP head is a separate 1.3 GB file. Measured in the limit with it: IQ1_S holds
     # 16,384 tokens (MTP off by default: "mtp_default", pending Kyle's ruling), IQ1_M none ("mtp_no_fit": not offered,
     # unless llm-tune measures that it fits on this machine)
@@ -109,7 +110,7 @@ RECOMMENDED = {
 # first matching file name prefix wins. Drafting on with a smaller context is a default under test: it goes if it costs
 # answer quality or total time.
 MTP_SPEED = [
-    ("Ternary-Bonsai-2.5-27B-Uncensored", "not measured on this edit yet; the stock file wrote 62 vs 34 tokens/s with it"),
+    ("Ternary-Bonsai-2.5-27B-Uncensored", "measured faster: 57 vs 34 tokens/s written"),   # in the limit, both at 50,176
     ("Ternary-Bonsai-2.5-27B", "measured faster: 62 vs 34 tokens/s written"),          # in the calibrated limit, at 50,176 / 97,280
     ("Ternary-Bonsai-2-9B", "measured faster: 136 vs 116 tokens/s written"),
     ("Qwen3.8-27B-UD-IQ1_S", "measured faster: 36 vs 27 tokens/s written"),            # in the limit, at 16,384 / 84,992
@@ -1800,7 +1801,7 @@ def inventory(st):
 BLURBS = [
     (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 3 to 4 of 5 problems in early tests on a laptop like this."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned further for coding; strong at working out what causes a bug. Needs system RAM for its experts."),
-    (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size and context as Bonsai 2.5, measured on this kind of card."),
+    (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size, and about the same context, measured on this kind of card."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
     (("Qwen3.6-35B-A3B", "Qwen_Qwen3.6-35B-A3B"), "A general-purpose base model; in our early tests it was weaker at coding than Ornith, which is built on it."),
     (("gemma-4-26B-A4B",), "Google's mixture-of-experts model; it comes with a draft model, whose speed-up is not measured yet. Not tested on a laptop like this one yet."),

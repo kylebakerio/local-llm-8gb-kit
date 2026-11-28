@@ -17,7 +17,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
   | Model | Download | Notes |
   |---|---|---|
-  | Bonsai 2.5 27B Uncensored (with the MTP head) | 6.2 GB | A community edit of Bonsai 2.5 27B with refusals removed. It has the same size and layout, and was measured in the calibrated limit: 97,280 tokens with MTP off, 50,176 with it on. |
+  | Bonsai 2.5 27B Uncensored (with the MTP head) | 6.2 GB | A community edit of Bonsai 2.5 27B with refusals removed. It has the same size and layout, and was measured in the calibrated limit: 96,256 tokens with MTP off, 50,176 with it on. |
   | Qwen3.8-27B (UD-IQ1_S) | 6.2 GB, plus 1.4 GB for its MTP head | Qwen3.8-27B packed into 1 bit, the same size as Bonsai 2.5 27B, to compare the two. Measured: 84,992 tokens with MTP off. Its MTP head is a separate file; the launcher offers MTP only when that file is there, and off by default: with it, 8 GB holds only 16,384 tokens (measured). |
   | Qwen3.8-27B (UD-IQ1_M) | 6.7 GB, plus the same MTP head | The same model in a slightly bigger 1-bit packing. Measured: 57,344 tokens with MTP off. Its MTP head does not fit beside it on 8 GB (measured), so MTP is not offered. Both files use one MTP head file, downloaded once. |
   | Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini | 12.6 to 14.4 GB each | Mixture-of-experts models, now on **PolyStrata**, a second engine (experimental). See *Models on PolyStrata*. |
@@ -364,7 +364,7 @@ The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was he
 |---|---|---|---|
 | Ternary-Bonsai-2.5-27B-PTQ1_0 (or the -mtp file with MTP off) | off | 100,352 | 97,280 |
 | Ternary-Bonsai-2.5-27B-PTQ1_0-mtp | on | 52,224 | 50,176 |
-| Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | off | 100,352 | 97,280 |
+| Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | off | 96,256 | 96,256 |
 | Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | on | 53,248 | 50,176 |
 | Ternary-Bonsai-2.5-27B-PTQ1_0-mtp, q8_0 K/V cache | off / on | 53,248 / 27,648 | 53,248 / 26,624 |
 | Qwen3.8-27B-UD-IQ1_S | off | 87,040 | 84,992 |
@@ -392,6 +392,7 @@ The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was he
 | Model | MTP on | MTP off |
 |---|---|---|
 | Bonsai 2.5 27B | 62.3 (at 50,176) | 34.0 (at 97,280) |
+| Bonsai 2.5 27B Uncensored | 57.3 (at 50,176) | 34.1 (at 50,176) |
 | Qwen3.8-27B UD-IQ1_S | 36.3 (at 16,384) | 26.8 (at 84,992) |
 | Qwen3.8-27B UD-IQ1_M | does not fit | 22.7 (at 57,344) |
 
