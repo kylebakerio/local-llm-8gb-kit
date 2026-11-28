@@ -1030,9 +1030,21 @@ class TestPolyStrata(unittest.TestCase):
         self.assertIn("| Inkling 2 Mini | UD-Q3_K_XL | 13.6 GB, plus 0.4 GB for its draft model | 262,144 with drafting off (measured by the lab) |",
                       open(os.path.join(KIT, "README.md")).read())
         for name, info in L.POLY.items():
-            self.assertEqual(info["draft_default"], not name.startswith("Inkling"), name)
-            if name.startswith(("Ornith", "gemma")): self.assertIn("not measured yet", info["draft_note"], name)
-            if name.startswith("Qwen3.6"): self.assertIn("measured faster", info["draft_note"], name)
+            self.assertEqual(info["draft_default"], name.startswith("Qwen3.6"), name)        # Kyle: never on where it measured slower
+        self.assertIn("67.9 vs 72.9", L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["draft_note"])
+        self.assertIn("60.3 vs 59.3", L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["draft_note"])
+        self.assertIn("23.8 vs 27.0", L.POLY["gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"]["draft_note"])
+        self.assertIn("18.3 vs 18.4", L.POLY["gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"]["draft_note"])
+        # measured holding 262,144 (with drafting on) on a card and RAM like the laptop's: the picks; the other sizes not yet
+        for name, info in L.POLY.items():
+            if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"):
+                self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_draft")), (262144, "measured", None), name)
+            elif name.startswith(("Ornith", "gemma")): self.assertEqual((info["ctx"], info["ctx_src"]), (65536, "default"), name)
+        r = open(os.path.join(KIT, "README.md")).read()
+        self.assertIn("| Ornith 1.5 35B-A3B | APEX-I-MINI | 14.4 GB | 262,144 (measured by the lab) |", r)
+        self.assertIn("| Gemma 4 26B-A4B | UD-Q3_K_M | 12.7 GB, plus 0.5 GB for its draft model | 262,144 (measured by the lab) |", r)
+        self.assertIn("4 of 16", L.blurb({"name": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"}))
+        self.assertIn("measured faster", L.POLY["Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"]["draft_note"])
         self.assertEqual(L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["sampling"]["temperature"], 0.6)   # Kyle: until the lab's test
 
     def test_the_questions(self):
@@ -1077,7 +1089,16 @@ class TestPolyStrata(unittest.TestCase):
         with mock.patch.object(L, "yes", lambda q, default=True: asked.append(q) or default), mock.patch.object(L, "ask", lambda q, default=None: default), \
              mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000}), mock.patch.object(L, "scan_models", lambda st: [q]), mock.patch("builtins.print"):
             c = L.choose_poly({"ram_budget_mib": self.budget}, q)
-        self.assertEqual((asked, c["ctx"], c["mtp"]), ([], 65536, False))      # no small-card settings for Gemma; its draft file is not here: off
+        self.assertEqual((asked, c["ctx"], c["mtp"]), ([], 262144, False))     # no small-card settings for Gemma; its draft file is not here: off
+        os.makedirs(os.path.join(self.t, "MTP"), exist_ok=True)
+        with open(os.path.join(self.t, "MTP", "mtp-gemma-4-26B-A4B-it-Q8_0.gguf"), "wb") as f: f.truncate(461766816)   # sparse
+        for q in (q, self.model("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf")):
+            asked.clear()
+            with mock.patch.object(L, "yes", lambda x, default=True: asked.append((x, default)) or default), mock.patch.object(L, "ask", lambda x, default=None: default), \
+                 mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000}), mock.patch.object(L, "scan_models", lambda st, q=q: [q]), mock.patch("builtins.print"):
+                c = L.choose_poly({"ram_budget_mib": self.budget}, q)
+            self.assertEqual(([d for x, d in asked if x.startswith("Use drafting?")], c["mtp"], c["ctx"]), ([False], False, 262144), q["name"])   # measured slower: off
+            self.assertTrue(any("measured slower" in x for x, d in asked), asked)
 
     def test_the_ram_budget_only_ever_lowers_polystratas_own_choice(self):
         """PolyStrata holds all the experts outside the GPU when they fit in free RAM, else free RAM less 4 GiB: the budget

@@ -272,8 +272,9 @@ DOWNLOADS = [
 # drafting (draft_kind "own": the block in the model's file, "file": a draft model beside it, draft_file). Kyle 11-27:
 # drafting on by default, off as the option, except where it measured slower (draft_default False); draft_note says
 # what was measured. On an 8 GB card with 11 GB of RAM the lab measured Qwen 3.6 at 130 tokens/s written with it
-# against 90 without, and Inkling 2's DSpark draft model about 8% slower: off by default. Ornith's and Gemma's are not
-# measured yet. ctx: the lab's held context there, else setup's default for these models, 65,536.
+# against 90 without; Inkling 2's DSpark draft model about 8% slower, Ornith's own block and Gemma 4's draft model
+# slower too (APEX-I-MINI and UD-Q3_K_M, short and after 24K): off by default. ctx: the lab's held context there
+# (Ornith APEX-I-MINI and Gemma 4 UD-Q3_K_M: 262,144, held with drafting on), else setup's default, 65,536.
 POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata")
 POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
 POLY_VRAM_GIB = 7.99           # an 8 GB card, as setup counts it
@@ -281,10 +282,12 @@ POLY_SERVER_MIB = 3072         # RAM the server and the engine's buffers take be
 _Q36 = {"family": "Qwen 3.6 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": ["--tail-skip", "6"],
         "draft_default": True, "draft_note": "measured faster: 130 vs 90 tokens/s written",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
-_ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "draft_default": True, "draft_note": "not measured yet",
+_ORN = {"family": "Ornith 1.5 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "draft_default": False,
+        "draft_note": "measured slower with it on: 67.9 vs 72.9 tokens/s written short, 60.3 vs 59.3 after 24K",
         "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}   # its card's 0.6 (Kyle: until the lab's test)
 _GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft_kind": "file", "draft_file": ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816),
-        "small_card": None, "draft_default": True, "draft_note": "not measured yet",
+        "small_card": None, "draft_default": False,
+        "draft_note": "measured slower with it on: 23.8 vs 27.0 tokens/s written short, 18.3 vs 18.4 after 24K",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0, "presence_penalty": 0.0}}
 _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_file": ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560),
         "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
@@ -294,11 +297,11 @@ POLY = {
     "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=262144, ctx_src="measured"),
     "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf": dict(_Q36, size="UD-Q3_K_M", rank=3, arena_gb=14.6, beside_gb=4.8, ctx=262144, ctx_src="measured"),
     "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf": dict(_Q36, size="UD-Q4_K_M", rank=4, arena_gb=20.1, beside_gb=4.7, ctx=262144, ctx_src="measured"),
-    "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": dict(_ORN, size="APEX-I-MINI", rank=2, arena_gb=12.9, beside_gb=3.9, ctx=65536, ctx_src="default"),
+    "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": dict(_ORN, size="APEX-I-MINI", rank=2, arena_gb=12.9, beside_gb=3.9, ctx=262144, ctx_src="measured"),
     "Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf": dict(_ORN, size="APEX-I-COMPACT", rank=3, arena_gb=15.8, beside_gb=4.2, ctx=65536, ctx_src="default"),
     "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf": dict(_ORN, size="APEX-I-QUALITY", rank=4, arena_gb=21.6, beside_gb=4.4, ctx=65536, ctx_src="default"),
     "gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf": dict(_GEM, size="UD-Q2_K_XL", rank=2, arena_gb=8.7, beside_gb=4.6, ctx=65536, ctx_src="default"),
-    "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=65536, ctx_src="default"),
+    "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=262144, ctx_src="measured"),
     "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf": dict(_GEM, size="UD-Q4_K_M", rank=4, arena_gb=14.3, beside_gb=5.3, ctx=65536, ctx_src="default"),
     "Inkling-2-Mini-UD-Q2_K_XL.gguf": dict(_INK, size="UD-Q2_K_XL", rank=2, arena_gb=7.888306176, beside_gb=3.5, ctx=65536, ctx_src="default"),
     # Kyle 11-28 (Inkling 2 Mini in the kit): 262,144 tokens with drafting off, measured (a 250K prompt held at full quality,
@@ -1052,7 +1055,7 @@ def choose_poly(st, model):
     if info["draft_kind"] == "file" and not draft_path:
         print(f"   {D}Its draft model file, {info['draft_file'][0]}, is not next to it, so it runs without one (choose d to get it).{N}")
     else:
-        print("   On is usually faster; off frees the GPU memory it takes for more of the model, or a longer context.")
+        print("   On is meant to write faster, but for some models it measured slower; off frees the GPU memory it takes.")
         default = mem.get("draft", info["draft_default"])  # Kyle 11-27: on by default, off where it measured slower
         if st.get("_mtp_failed", {}).get(model["name"]):  # it just failed to start with drafting on: suggest it off
             default = False
@@ -1848,11 +1851,11 @@ def inventory(st):
 # matching file name prefix wins (the Uncensored edit before Bonsai 2.5 itself).
 BLURBS = [
     (("Inkling-2-Mini",), "The newest model here, and fast: a mixture-of-experts model that solved 11 of 16 problems in our tests on a laptop like this."),
-    (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned further for coding; strong at working out what causes a bug. Needs system RAM for its experts."),
+    (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned for coding, good at finding a bug's cause; it solved 4 of 16 test problems at a hotter setting than the kit's."),
     (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size, and about the same context, measured on this kind of card."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
     (("Qwen3.6-35B-A3B", "Qwen_Qwen3.6-35B-A3B"), "A general-purpose base model; in our early tests it was weaker at coding than Ornith, which is built on it."),
-    (("gemma-4-26B-A4B",), "Google's mixture-of-experts model; it comes with a draft model, whose speed-up is not measured yet. Not tested on a laptop like this one yet."),
+    (("gemma-4-26B-A4B",), "Google's mixture-of-experts model, with room for its full 262,144-token context here; how well it codes on this laptop is not tested yet."),
     (("Qwen3.8-27B",), "The strongest base model here, squeezed very small (1-bit files) to fit the card. Experimental: how well it codes this small is unknown."),
     (("Ternary-Bonsai-2-9B",), "Small and quick, with room for a very long context; in our tests it often finished fast with a fix that did not work."),
     (("Ornith-1.5-9B",), "A small Ornith with a long context; in our tests it fixed 3 of 14 bugs and often repeated itself without changing anything."),
