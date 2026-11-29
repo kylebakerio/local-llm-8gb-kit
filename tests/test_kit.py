@@ -1088,6 +1088,14 @@ class TestPolyStrata(unittest.TestCase):
         self.assertNotIn("default ceiling", r); self.assertNotIn("lighter choice", r)
         self.assertIn("**131,072 tokens is the default**", r)
         self.assertIn("which of the two is stronger is still being tested", r)
+        # the lab's data (11-28): on the same 16 single bugs, drafting off at both, about the same share solved and the
+        # same writing speed at the same depth
+        self.assertIn("So far the two solve about the same share of problems (9/16 at 131,072, 18/31 at 262,144), and generate at"
+                      " the same speed at the same depth; longer sessions are still being tested.", r)
+        for old in ("solved fewer problems at 131,072", "writes faster deep in a conversation", "more runs at 131,072 are under way"):
+            self.assertNotIn(old, r)
+        b = L.blurb({"name": "Inkling-2-Mini-UD-Q3_K_XL.gguf"})
+        self.assertNotIn("8 at 131K", b); self.assertIn("about the same at 131K", b)
         self.assertIn("4 of 16", L.blurb({"name": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"}))
         self.assertIn("measured faster", L.POLY["Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf"]["draft_note"])
         self.assertEqual(L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["sampling"]["temperature"], 0.6)   # Kyle: until the lab's test
@@ -1108,7 +1116,8 @@ class TestPolyStrata(unittest.TestCase):
         more = [(q, d) for q, d in asked if q.startswith("Use up to")]
         self.assertEqual(more, [("Use up to 262,144 tokens?", False)])
         self.assertFalse(any(q.startswith("Use 131,072") for q, d in asked), asked)
-        self.assertIn("still being tested", "\n".join(printed)); self.assertIn("writes faster deep in a conversation", "\n".join(printed))
+        self.assertIn("still being tested", "\n".join(printed))
+        self.assertNotIn("writes faster deep in a conversation", "\n".join(printed))   # the same speed at the same depth (lab, 11-28)
         # Kyle 11-28 (latest): 131,072 tokens by default, drafting off, full quality, K/V q8_0
         self.assertEqual((c["ctx"], c["small_card"], c["kv"], c["experts_mib"], c["engine"]), (131072, False, "q8_0", None, "polystrata"))   # its experts fit: PolyStrata's own choice
         st = {"ram_budget_mib": self.budget, "models": {m["name"]: {"lighter_ctx": False}}}       # an answer to the old question

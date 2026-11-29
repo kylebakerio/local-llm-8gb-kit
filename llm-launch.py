@@ -326,8 +326,8 @@ POLY = {
     "Inkling-2-Mini-UD-Q2_K_XL.gguf": dict(_INK, size="UD-Q2_K_XL", rank=2, arena_gb=7.888306176, beside_gb=3.5, ctx=65536, ctx_src="default"),
     # Kyle 11-28 (Inkling 2 Mini in the kit): 262,144 tokens held with drafting off (a 250K prompt at full quality, K/V
     # q8_0, on a card and RAM like the laptop's); with its draft model that context missed by 8 MiB, 131,072 held
-    # (ctx_max_draft). In the lab's tests on 16 problems: 11 solved at 262K drafting off, 8 at 131K drafting on; more
-    # runs at 131K are under way.
+    # (ctx_max_draft). In the lab's tests on the same 16 single bugs: drafting off, 9/16 at 131K and 18/31 at 262K (about
+    # two attempts each; the same share, the same writing speed at the same depth); drafting on, 8/16 at 131K.
     "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=POLY_DEFAULT, ctx_src="measured",
                                            ctx_max=262144, ctx_max_draft=131072),
     "Inkling-2-Mini-UD-Q4_K_XL.gguf": dict(_INK, size="UD-Q4_K_XL", rank=4, arena_gb=15.797846016, beside_gb=3.7, ctx=65536, ctx_src="default"),
@@ -1175,8 +1175,8 @@ def choose_poly(st, model):
         print(f"   {D}llm-tune measures what holds on this laptop ({suggested:,} tokens: about {poly_tune_minutes(suggested)} minutes).{N}")
     limit = suggested
     if held and held > suggested:                       # Kyle 11-28 (latest): the larger one only when asked for
-        print(f"   More is possible: up to {held:,} tokens ({held_src}). Which of the two is stronger is still being tested;"
-              f" {suggested:,} leaves more of the model's experts on the GPU, so it writes faster deep in a conversation.")
+        print(f"   More is possible: up to {held:,} tokens ({held_src}). Which of the two is stronger is still being tested"
+              f" (for Inkling 2 Mini, about the same so far).")
         if yes(f"Use up to {held:,} tokens?", default=bool(mem.get("more_ctx"))): suggested = limit = held
         mem["more_ctx"] = suggested > POLY_DEFAULT
     if last and last > limit:                            # more than holds: it could fail once a request grows that long
@@ -2297,7 +2297,7 @@ def inventory(st):
 # matching file name prefix wins (the Uncensored edit before Bonsai 2.5 itself).
 BLURBS = [
     (("Inkling-2-Mini-Uncensored",), "Experimental: AtomicChat's uncensored edit of Inkling 2 Mini, which answers requests the original refuses. Not yet tested in our coding runs."),
-    (("Inkling-2-Mini",), "The newest model here, and fast: in our tests it solved 11 of 16 problems at its full context, 8 at 131K; more tests running."),
+    (("Inkling-2-Mini",), "The newest model here, and fast: in our tests it solved about the same at 131K as at its full context; more tests running."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned for coding, good at finding a bug's cause; it solved 4 of 16 test problems at a hotter setting than the kit's."),
     (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size, and about the same context, measured on this kind of card."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
