@@ -28,6 +28,9 @@ Rules:
     person's choice at each start); it appears at most once per setup, after system-prompt.js, whose prompt text must
     have a "# Questions" section; and it does not count as a task driver. Its file holds text the
     model reads, so the whole file is checked for the words above. Any other plugin is refused, "untested" or not.
+  - The sidebar ("sidebar": the task list in opencode's window) is no part of a setup: one file in this repo with its
+    sha256, a .tsx that imports only what opencode provides, its 'dir' option (if any) the task driver's own, and 'hides'
+    naming only opencode's sidebar panels.
 A changed prompt text needs a new file name: the setup name then tells the sessions apart.
 """
 import hashlib, json, os, re, sys, urllib.request
@@ -140,6 +143,30 @@ def _check_list(sid, ps, bad):
             bad.append(f"setup {sid}: the system prompt has no '# Questions' section for {p.get('name', '?')} to replace")
 
 
+def check_sidebar(sb, sets, bad):
+    """The sidebar's rules (see the module doc)."""
+    if not isinstance(sb, dict): bad.append("kit.json 'sidebar' is not an object"); return
+    name, f = sb.get("name") or "sidebar", str(sb.get("file") or "")
+    path = os.path.join(KIT, f)
+    for k in sorted(set(sb) - {"name", "file", "sha256", "options", "hides"}): bad.append(f"sidebar: unknown key {k!r}")
+    if not sb.get("name"): bad.append("sidebar: needs a name")
+    if not f.endswith(".tsx") or not os.path.isfile(path): bad.append(f"sidebar: no .tsx file {f or '(none)'}")
+    else:
+        body = read(path, True)
+        if hashlib.sha256(body).hexdigest() != sb.get("sha256"): bad.append(f"{name}: {f} does not match its sha256")
+        text = body.decode("utf-8", "replace")
+        other = [m for m in re.findall(r"""^import\b[^"']*["']([^"']+)["']""", text, re.M) if m != "solid-js" and not m.startswith(("node:", "@opentui/"))]
+        if other: bad.append(f"{name}: imports {', '.join(other)} (opencode provides only solid-js, @opentui/* and node's modules)")
+        if not re.search(r"^export default \{ id: .*\btui\b", text, re.M): bad.append(f"{name}: {f} does not export the id and tui of a TUI plugin")
+    for h in sb.get("hides") or []:
+        if not re.fullmatch(r"internal:sidebar-[a-z-]+", str(h)): bad.append(f"{name}: hides {h!r}, which is not one of opencode's sidebar panels")
+    for s in sets:
+        for p in s.get("plugins") or []:
+            if os.path.basename(p.get("file") or p.get("url") or "") == os.path.basename(f): bad.append(f"setup {s.get('id')}: the sidebar is not a session plugin: it goes in 'sidebar'")
+            if kind(p) == "task-driver" and (p.get("options") or {}).get("dir") != (sb.get("options") or {}).get("dir"):
+                bad.append(f"setup {s.get('id')}: the task driver and the sidebar need the same 'dir' option (it reads the driver's state files)")
+
+
 def check(kit, fetch=False):
     """The list of problems with a kit.json object ([] = ok)."""
     bad = []
@@ -160,6 +187,7 @@ def check(kit, fetch=False):
         if not s.get("name"): bad.append(f"setup {s.get('id')}: needs a name")
         for p in s.get("plugins") or []: check_plugin(p, fetch, bad, sha_cache)
         check_setup(s, bad)
+    if "sidebar" in kit: check_sidebar(kit["sidebar"], sets, bad)
     return bad
 
 

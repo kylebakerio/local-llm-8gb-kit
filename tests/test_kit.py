@@ -2657,6 +2657,127 @@ class TestSwitchWarning(unittest.TestCase):
         self.assertEqual(opts("task-driver", "plan-first"), {"default": "plan-first"})
 
 
+class TestSidebar(unittest.TestCase):
+    """The task driver's list in opencode's sidebar: a TUI plugin, for the sessions the launcher starts only, on by default,
+    off with llm-launch --sidebar off; never part of a setup (the model does not see it)."""
+    def setUp(self):
+        self.t = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.t, True)
+        self.state = os.path.join(self.t, ".config", "llm-launch")
+        self.printed = []
+        env = {k: v for k, v in os.environ.items() if k != "OPENCODE_TUI_CONFIG"}
+        for p in (mock.patch.object(L, "STATE_DIR", self.state), mock.patch.object(L, "STATE_FILE", os.path.join(self.state, "state.json")),
+                  mock.patch.object(L, "TUI_JSON", os.path.join(self.state, "tui.json")), mock.patch.object(L, "opencode_version", lambda: "1.18.34"),
+                  mock.patch.dict(os.environ, env, clear=True),
+                  mock.patch("builtins.print", lambda *a, **k: self.printed.append(" ".join(map(str, a))))):
+            p.start(); self.addCleanup(p.stop)
+
+    def written(self):
+        with open(os.path.join(self.state, "tui.json")) as f: return json.load(f)
+
+    def test_a_fresh_install_gets_it(self):
+        path = L.sidebar_config({})                                     # no saved choice, no ~/.config/llm-launch yet
+        self.assertEqual(path, os.path.join(self.state, "tui.json"))
+        self.assertEqual(self.written(), {"$schema": "https://opencode.ai/tui.json", "plugin_enabled": {"internal:sidebar-todo": False},
+                                          "plugin": [["file://" + os.path.join(KIT, "plugins", "driver-tui-0.1.0.tsx"), {}]]})
+        self.assertEqual(self.printed, [])
+        self.assertEqual(sorted(os.listdir(self.state)), ["tui.json"])
+        self.assertEqual(L.opencode_env("{}", path)["OPENCODE_TUI_CONFIG"], path)
+        self.assertEqual(L.sidebar_config({"sidebar": True}), path)
+
+    def test_off_leaves_opencode_as_it_was(self):
+        with mock.patch.object(L, "opencode_version", lambda: self.fail("asked for the version although it is off")):
+            self.assertIsNone(L.sidebar_config({"sidebar": False}))
+        self.assertFalse(os.path.exists(self.state))
+        self.assertNotIn("OPENCODE_TUI_CONFIG", L.opencode_env("{}", None))
+        self.assertNotIn("OPENCODE_TUI_CONFIG", L.opencode_env("{}"))
+        self.assertEqual(L.opencode_env("{}"), dict(os.environ, OPENCODE_CONFIG_CONTENT="{}", OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX="1048576"))
+
+    def test_the_switch(self):
+        def run(*args):
+            with mock.patch.object(L.sys, "argv", ["llm-launch", *args]), mock.patch.object(L.signal, "signal", lambda *a: None):
+                return L.main()
+        L.save_state({"mode": "autonomous"})
+        self.assertEqual(run("--sidebar", "off"), 0)
+        self.assertEqual(L.load_state(), {"mode": "autonomous", "sidebar": False})      # the other choices are kept
+        self.assertIsNone(L.sidebar_config(L.load_state()))
+        self.assertEqual(run("--sidebar", "on"), 0)
+        self.assertIsNotNone(L.sidebar_config(L.load_state()))
+        for bad in (("--sidebar",), ("--sidebar", "maybe")):
+            self.assertEqual(run(*bad), 1)
+            self.assertEqual(L.load_state()["sidebar"], True)
+
+    def test_the_opencode_version(self):
+        for v, want in (("1.18.34", "full"), ("1.18.35", "beside"), ("1.19.0", "beside"), ("2.0.0", "beside"), ("1.18.33", None), ("1.9.99", None),
+                        ("", None), ("local", None), ("1.18.34-beta.1", None)):
+            shutil.rmtree(self.state, True)
+            with mock.patch.object(L, "opencode_version", lambda: v):
+                path = L.sidebar_config({})
+            if want is None:
+                self.assertIsNone(path, v); self.assertFalse(os.path.exists(self.state), v); continue
+            self.assertEqual("plugin_enabled" in self.written(), want == "full", v)      # a newer one keeps opencode's own panel
+
+    def test_a_tui_config_of_your_own_is_left_alone(self):
+        with mock.patch.dict(os.environ, {"OPENCODE_TUI_CONFIG": "/mine/tui.json"}):
+            self.assertIsNone(L.sidebar_config({}))
+            self.assertEqual(L.opencode_env("{}", L.sidebar_config({}))["OPENCODE_TUI_CONFIG"], "/mine/tui.json")
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_a_missing_or_changed_file_or_a_folder_it_cannot_write_only_loses_the_sidebar(self):
+        k = json.loads(json.dumps(kit_json())); k["sidebar"]["sha256"] = "0" * 64
+        self.assertIsNone(L.sidebar_config({}, k))
+        k.pop("sidebar")
+        self.assertIsNone(L.sidebar_config({}, k))                      # a kit without one
+        with open(os.path.join(self.t, "file"), "w"): pass
+        with mock.patch.object(L, "STATE_DIR", os.path.join(self.t, "file", "x")):
+            self.assertIsNone(L.sidebar_config({}))
+
+    def test_it_is_no_part_of_the_setup_and_never_a_session_plugin(self):
+        for mode in L.MODES:
+            cfg = json.loads(L.session_config({"models": {}}, None, mode))
+            self.assertEqual([f.rsplit("/", 1)[-1] for f, o in cfg["plugin"]],
+                             ["system-prompt.js", "opencode-task-driver-0.4.3-2.js", "interaction-mode.js"])
+            self.assertNotIn("driver-tui", json.dumps(cfg))
+        with open(os.path.join(KIT, "llm-launch.py")) as f: src = f.read()
+        self.assertEqual(src.count("opencode_env(session_config(prov, sid, mode), sidebar_config(st))"), 2)     # the launch and --attach
+        self.assertNotIn('"tui.json")', src.replace('TUI_JSON = os.path.join(STATE_DIR, "tui.json")', ""))      # never your own one
+
+    def test_setup_lists_it(self):
+        with mock.patch.object(L.sys, "argv", ["llm-launch", "--fetch-plugins"]), mock.patch.object(L.signal, "signal", lambda *a: None):
+            self.assertEqual(L.main(), 0)
+        self.assertTrue(any("driver-tui-0.1.0.tsx" in x for x in self.printed), self.printed)
+        with open(os.path.join(KIT, "setup.sh")) as f: self.assertIn("--fetch-plugins", f.read())
+
+    def test_the_file_is_the_driver_repos_build_and_looks_where_the_driver_writes(self):
+        sb = kit_json()["sidebar"]
+        with open(os.path.join(KIT, sb["file"])) as f: text = f.read()
+        self.assertTrue(text.startswith("/** @jsxImportSource @opentui/solid */\n// opencode-task-driver's sidebar 0.1.0 -- built from"), text[:120])
+        with open(os.path.join(KIT, "plugins", "opencode-task-driver-0.4.3-2.js")) as f: drv = f.read()
+        self.assertIn('path.join(base, "opencode", "task-driver")', drv)
+        self.assertIn('join((env && env.XDG_DATA_HOME) || join(home, ".local", "share"), "opencode", "task-driver")', text)
+        name = 'replace(/[^A-Za-z0-9_-]/g, "_") + ".json"'
+        self.assertIn(name, drv); self.assertIn(name, text)
+
+    def test_check_kit_rules(self):
+        self.assertEqual(C.check(kit_json()), [])
+        def bad(**change):
+            k = json.loads(json.dumps(kit_json())); k["sidebar"].update(change); return C.check(k)
+        for change, words in (({"sha256": "0" * 64}, "does not match its sha256"), ({"file": "plugins/nothing.tsx"}, "no .tsx file"),
+                              ({"file": "plugins/interaction-mode.js"}, "no .tsx file"), ({"hides": ["some-other-plugin"]}, "not one of opencode's sidebar panels"),
+                              ({"options": {"dir": "/elsewhere"}}, "same 'dir' option"), ({"extra": 1}, "unknown key"), ({"name": ""}, "needs a name")):
+            got = bad(**change)
+            self.assertTrue(any(words in x for x in got), (change, got))
+        k = json.loads(json.dumps(kit_json()))
+        k["setups"][0]["plugins"].append({"name": "x", "file": k["sidebar"]["file"], "sha256": k["sidebar"]["sha256"]})
+        self.assertTrue(any("not a session plugin" in x for x in C.check(k)), C.check(k))
+        with mock.patch.object(C, "KIT", self.t):
+            os.makedirs(os.path.join(self.t, "plugins"))
+            body = 'import x from "left-pad"\nexport default { id: "a", tui: 1 }\n'
+            with open(os.path.join(self.t, "plugins", "s.tsx"), "w") as f: f.write(body)
+            import hashlib
+            out = []; C.check_sidebar({"name": "n", "file": "plugins/s.tsx", "sha256": hashlib.sha256(body.encode()).hexdigest()}, [], out)
+            self.assertEqual(out, ["n: imports left-pad (opencode provides only solid-js, @opentui/* and node's modules)"])
+
+
 class TestLauncherMode(unittest.TestCase):
     """The launcher asks how the agent should work at each start (remembered), and starts the mode plugin in that mode in
     every setup; a fresh install starts autonomous, the tested mode."""

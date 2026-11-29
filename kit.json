@@ -22,6 +22,9 @@
     "interaction-mode.js (marked \"untested\": true) rides along in every setup, after system-prompt.js: in autonomous mode (the default",
     "here, the tested one) it changes nothing the model sees; plan-first and interactive (untested) replace the prompt's Questions",
     "section. The launcher asks at each start which mode to start in and passes it as the plugin's 'default'.",
+    "sidebar: the task list in opencode's own window (a TUI plugin, so not part of a setup: the model never sees it). The",
+    "launcher writes ~/.config/llm-launch/tui.json from it and passes that file to its own sessions only; 'hides' are the",
+    "opencode panels it stands in for. llm-launch --sidebar off turns it off.",
     "Before pushing a change here: python3 check-kit.py --fetch"
   ],
   "setup": "task driver v4.3-2 + v1.3 prompt",
@@ -56,6 +59,13 @@
       ]
     }
   ],
+  "sidebar": {
+    "name": "task driver sidebar 0.1.0 (opencode's window only: the driver's task list, read from its state file; nothing the model sees; llm-launch --sidebar off turns it off)",
+    "file": "plugins/driver-tui-0.1.0.tsx",
+    "sha256": "7521aa563e9a2908b465f282f35c7e69b3096ccbe88370f83d7402be7ff51249",
+    "options": {},
+    "hides": ["internal:sidebar-todo"]
+  },
   "opencode_config": {
     "compaction": {"reserved": 22528}
   }

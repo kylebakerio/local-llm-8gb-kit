@@ -30,6 +30,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   - v1.2's own test results are still to come. Its earlier versions are measured: the numbers above are for v1 and v1.1.
   - **The prompt is now v1.3:** v1.2 without its *Plan and track* section, since the task driver now gives the model its todo-list guidance itself. Its first line now ends "...and bash to run commands."
   - When opencode summarizes a long session, the task driver now handles the next turn itself: the model is told to continue with the task. Before, it was told to continue or to stop and ask.
+- **New: the task list in opencode's sidebar.** It shows the task driver's tasks: done, current (with its steps) and later. It takes the place of opencode's Todo panel and changes nothing the model sees. `llm-launch --sidebar off` turns it off. See *The task list in the sidebar*.
 - **After a summary, the request comes back.** The task driver repeats the current task in the request's own words (a single task word for word), with a checklist of what is done.
 - **New, experimental: Inkling 2 Mini Uncensored by AtomicChat**, in the download menu. See *Models on PolyStrata*.
 - **The models on PolyStrata start at 131,072 tokens again.** Where the lab saw 262,144 hold (Inkling 2 Mini with drafting off, Ornith, Gemma 4 and Qwen 3.6), the launcher offers it as the larger choice: *Use up to 262,144 tokens?*, no by default, your answer remembered for that model. Which of the two is stronger is still being tested. `llm-tune` checks 131,072 on this laptop, and 262,144 only when you chose it or ask for it.
@@ -106,7 +107,7 @@ No git? Use **Code → Download ZIP** on GitHub and unzip it to `~/local-llm-8gb
 
 - **llama.cpp, PrismML build prism-b12232,** into `~/llama-prism`. This build runs the Ternary Bonsai models. It uses the CUDA 12.8 build, or 12.4 for an older driver.
 - **opencode 1.18.34,** the version everything was tested with. **Don't upgrade opencode yet:** the plugins use opencode hooks that newer versions may change.
-- **The opencode plugins,** all in this kit: the system-prompt plugin with the v1.3 prompt, the task driver, and the interaction-mode plugin (see *What the launcher changes*).
+- **The opencode plugins,** all in this kit: the system-prompt plugin with the v1.3 prompt, the task driver and its sidebar, and the interaction-mode plugin (see *What the launcher changes*).
 - **Your models.** Setup finds the models you already have anywhere in your home folder or on another mounted drive: the Hugging Face cache, `~/models`, `~/Downloads`, LM Studio's folders and so on.
   - It covers Bonsai 2.5 27B (with the Uncensored edit), Bonsai 2 9B, Ornith 1.5 9B, and the new models above.
   - It says which files were tested and adds their folders to the launcher's search.
@@ -190,6 +191,26 @@ If the model server fails to start:
 - It offers to try again.
 
 When you quit opencode, it asks whether to stop the server.
+
+### The task list in the sidebar
+
+In a wide terminal (more than 120 columns), opencode shows a sidebar on the right. In the sessions `llm-launch` starts, it has the task driver's list where opencode's Todo panel would be:
+
+```
+▼ Tasks 1/3
+[✓] Raise the request limit
+[•] Make cache entries expire
+    [✓] find where entries are written
+    [•] add the expiry
+[ ] Add the home page title
+```
+
+- `[✓]` done, `[•]` current, `[ ]` later, `[x]` given up, `[-]` set aside unfinished. The steps are the current task's todo list.
+- A request that is one task shows once it has a todo list, and is ticked off when the whole list is. In autonomous mode, each later message you type is a task of its own.
+- `ctrl+x b` hides the sidebar or brings it back, in a narrower terminal too. Clicking *Tasks* folds the list.
+- It only reads the driver's own record of the session, about once a second. The model never sees it. It was tested in a real opencode window with a scripted model, not yet on this laptop.
+- **To turn it off:** `llm-launch --sidebar off`. opencode's own Todo panel is back from the next start. `llm-launch --sidebar on` brings the list back.
+- With an opencode older than 1.18.34 it stays off. With a newer one, opencode's Todo panel stays beside it. If you set `OPENCODE_TUI_CONFIG` yourself, the launcher leaves yours alone and the list is off.
 
 ### How the agent works: autonomous, plan first, interactive
 
@@ -489,8 +510,9 @@ Where a model's file carries its makers' sampling, the launcher uses those value
   - **The task driver** v4.3-2 (`plugins/opencode-task-driver-0.4.3-2.js`, focus mode, every option at its default, in every mode). The model first chooses between several tasks and one. Several separate tasks are filed as tasks and worked one at a time, each on a clean slate with a short handoff from the tasks before, and a report for you. One task gets a todo list first, and a check for open items before the model finishes. After a summary it brings back the current task, and it handles the turn after the summary itself. It sends its follow-ups into the session itself. How it treats what you type depends on the mode (see *How the agent works*).
   - **No cap on the length of one answer** (`OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX`). The model entry's output limit is the whole context.
   - **The interaction-mode plugin** (`plugins/interaction-mode.js`), started in the mode you chose. In autonomous mode it changes nothing in the prompt and leaves the question tool out. Plan first and interactive (untested) replace the prompt's *Questions* section. It adds the `/autonomous`, `/plan-first` and `/interactive` commands, and records each switch in `~/.local/share/opencode/interaction-mode/`.
+  - **The task list in the sidebar** (`plugins/driver-tui-0.1.0.tsx`, a plugin for opencode's window only), in place of opencode's Todo panel. The launcher writes it to `~/.config/llm-launch/tui.json` and names that file in `OPENCODE_TUI_CONFIG` for its own sessions. Your own `~/.config/opencode/tui.json` still applies and is not touched. `llm-launch --sidebar off` turns it off.
 
-- **`~/.config/llm-launch/`:** your choices (the RAM budget among them), downloaded plugins, and `llm-tune`'s measurements.
+- **`~/.config/llm-launch/`:** your choices (the RAM budget and the sidebar among them), downloaded plugins, `tui.json` for the sidebar, and `llm-tune`'s measurements.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
 - **`~/polystrata/`:** PolyStrata, if you installed it, with each model's tokenizer, made once from the model file.
 - **`~/.cache/llm-launch/`:** the model server's logs.

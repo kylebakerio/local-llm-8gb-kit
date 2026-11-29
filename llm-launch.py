@@ -10,6 +10,7 @@
     python3 llm-launch.py --results        the measurements llm-tune saved on this machine (context that fits, speed)
     python3 llm-launch.py --ram            how much system RAM a model that runs partly from RAM may use (asked the first
                                            time such a model is chosen; this asks again)
+    python3 llm-launch.py --sidebar off    no task list in opencode's sidebar (on brings it back)
     python3 llm-launch.py --inventory      find the models this kit tested anywhere in your home folder, say what is known
                                            about each, and add their folders to the search path (setup.sh runs this)
     python3 llm-launch.py --attach [--port 8080]
@@ -41,6 +42,8 @@ model, with no question offering another; Kyle 11-28):
     (the tested mode and the default: the prompt exactly as tested), plan first (it asks its questions up front, then
     works on its own; untested) or interactive (it asks its questions up front and as they come up; untested).
     /autonomous, /plan-first and /interactive switch it inside opencode.
+  - plugins/driver-tui-0.1.0.tsx (kit.json "sidebar"): the driver's task list in the sidebar of opencode's window, in
+    place of opencode's Todo panel. It only reads the driver's state file; the model never sees it.
 A newer tested setup arrives as a kit update (--update).
 EXL3 models (experimental): a folder whose config.json says quant_method "exl3" runs on TabbyAPI + exllamav3 instead
 (install-exl3.sh installs them into ~/exl3); the launcher writes TabbyAPI's config.yml with the lab's settings.
@@ -57,6 +60,7 @@ STATE_DIR = os.path.join(HOME, ".config", "llm-launch")
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 KIT = os.path.dirname(os.path.abspath(__file__))
 KIT_JSON = os.path.join(KIT, "kit.json")           # the opencode setup for these sessions: plugins, options, settings
+TUI_JSON = os.path.join(STATE_DIR, "tui.json")     # the sidebar in opencode's window, for these sessions only
 PLUGIN_DIR = os.path.join(STATE_DIR, "plugins")    # downloaded plugins (checked by sha256)
 SETUP_VERSION_FILE = os.path.join(STATE_DIR, "setup_version")   # the kit.json setup_version setup.sh last ran for
 LOG_DIR = os.path.join(HOME, ".cache", "llm-launch")
@@ -672,6 +676,14 @@ def opencode_bin():
     """opencode on PATH, else where its installer puts it (a terminal opened before the install has no PATH entry yet)."""
     p = shutil.which("opencode") or os.path.join(HOME, ".opencode", "bin", "opencode")
     return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
+
+
+def opencode_version():
+    """What `opencode --version` says, or "" (not installed, or it does not run)."""
+    oc = opencode_bin()
+    if not oc: return ""
+    try: return subprocess.run([oc, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+    except Exception: return ""
 
 
 def port_free(port):
@@ -1406,12 +1418,46 @@ def _subst(v):
     return v
 
 
-def opencode_env(cfg_content):
+def opencode_env(cfg_content, tui=None):
     """The environment for the opencode this launcher starts: its session config, and no per-response output cap
     (opencode caps a response at 32,000 tokens unless OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX says more; the model
     entry's output limit is the whole context, as in the tests, so a long answer ends only when the model stops or the
-    context is full)."""
-    return dict(os.environ, OPENCODE_CONFIG_CONTENT=cfg_content, OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX="1048576")
+    context is full). tui: the sidebar's config file (sidebar_config), or None."""
+    env = dict(os.environ, OPENCODE_CONFIG_CONTENT=cfg_content, OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX="1048576")
+    if tui: env["OPENCODE_TUI_CONFIG"] = tui
+    return env
+
+
+def _version(v):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def sidebar_config(st=None, kit=None):
+    """The file that puts the task driver's task list in opencode's sidebar (kit.json "sidebar"), written for opencode's
+    OPENCODE_TUI_CONFIG, or None for opencode's window as it comes. opencode reads your own ~/.config/opencode/tui.json
+    too; that file is never touched. None when it is turned off (llm-launch --sidebar off), when you already use
+    OPENCODE_TUI_CONFIG yourself, when opencode is older than the version the kit tests (an older one may not know these
+    settings), or when the file is missing. With a newer opencode, which may not load it, opencode's own Todo panel stays."""
+    kit = kit or load_kit()
+    sb = kit.get("sidebar")
+    if not sb or (st or {}).get("sidebar") is False: return None
+    if os.environ.get("OPENCODE_TUI_CONFIG"):
+        print(f"{D}(no task list in opencode's sidebar: you set OPENCODE_TUI_CONFIG yourself){N}"); return None
+    have, want = _version(opencode_version()), _version(kit.get("opencode"))
+    if not have or not want or have < want:
+        print(f"{D}(no task list in opencode's sidebar: it needs opencode {kit.get('opencode')}){N}"); return None
+    path = plugin_path(sb)
+    if not path: return None
+    cfg = {"$schema": "https://opencode.ai/tui.json", "plugin": [["file://" + path, _subst(sb.get("options") or {})]]}
+    if have == want: cfg["plugin_enabled"] = {i: False for i in sb.get("hides") or []}
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(TUI_JSON + ".tmp", "w") as f: json.dump(cfg, f, indent=1)
+        os.replace(TUI_JSON + ".tmp", TUI_JSON)
+    except OSError as e:
+        print(f"{D}(no task list in opencode's sidebar: {e}){N}"); return None
+    return TUI_JSON
 
 
 def kit_setups(kit=None):
@@ -1631,11 +1677,7 @@ def check_setup(kit=None):
     try: done = int(open(SETUP_VERSION_FILE).read().strip())
     except (OSError, ValueError): done = 1                # setup.sh from before it recorded this: version 1
     want = kit.get("setup_version", 1)
-    oc = opencode_bin()
-    have_oc = ""
-    if oc:
-        try: have_oc = subprocess.run([oc, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
-        except Exception: pass
+    have_oc = opencode_version()
     why = []
     if want > done: why.append("the kit's one-time setup has new steps")
     if kit.get("opencode") and have_oc != kit["opencode"]:
@@ -2632,7 +2674,7 @@ def attach(port):
     mode = choose_mode(st)
     sid = usable_setup(sid, mode=mode)
     prov = update_opencode_config(mid, f"{name} ({ctx // 1000}k)", ctx, port)
-    env = opencode_env(session_config(prov, sid, mode))
+    env = opencode_env(session_config(prov, sid, mode), sidebar_config(st))
     print(f"Starting opencode with {PROVIDER}/{mid} in {os.getcwd()}")
     print(f"   opencode setup: {setup_label(sid, mode)}  {D}(kit.json){N}\n")
     return subprocess.call([opencode_bin(), "-m", f"{PROVIDER}/{mid}"], env=env)
@@ -2649,11 +2691,17 @@ def main():
     if "--ram" in sys.argv:
         st = load_state(); b = ask_ram_budget(st, again=True)
         print(f"   models that run partly from system RAM may use {gib(b)}"); return 0
+    if "--sidebar" in sys.argv:
+        v = (sys.argv + [""])[sys.argv.index("--sidebar") + 1]
+        if v not in ("on", "off"): print("llm-launch --sidebar on | off"); return 1
+        st = load_state(); st["sidebar"] = v == "on"; save_state(st)
+        print("   the task list in opencode's sidebar is " + ("on" if v == "on" else "off (opencode's own Todo panel is back)") + " from the next start"); return 0
     if "--add-dir" in sys.argv:
         st = load_state()
         return 0 if add_dir(st, sys.argv[sys.argv.index("--add-dir") + 1]) else 1
     if "--fetch-plugins" in sys.argv:
         kit = load_kit(); got = fetch_plugins(kit)
+        if kit.get("sidebar"): got.append((kit["sidebar"], plugin_path(kit["sidebar"])))
         for p, path in got: print(f"   {p['name']}: " + (path if path else f"{R}missing{N}"))
         return 0 if all(path for _, path in got) else 1
     if "--downloads" in sys.argv:
@@ -2732,7 +2780,7 @@ def main():
         mem["mtp"] = mem["draft"] = c["mtp"]; mem["images_gpu"] = c["proj_gpu"]; mem.setdefault("ctx", {})[c.get("ctx_key", c["key"])] = c["ctx"]
         save_state(st)
         prov = update_opencode_config(mid, f"{model['name']} ({c['ctx'] // 1000}k)", c["ctx"], port)
-        env = opencode_env(session_config(prov, sid, mode))
+        env = opencode_env(session_config(prov, sid, mode), sidebar_config(st))
         print(f"Starting opencode with {PROVIDER}/{mid} in {os.getcwd()}  {D}(server log: {log}){N}")
         print(f"   opencode setup: {setup_label(sid, mode)}  {D}(kit.json){N}\n")
         time.sleep(1)
