@@ -2498,7 +2498,7 @@ def choose(st, model, ask_ctx=True):
         # Kyle 11-27: on by default, with the context that fits beside it; off, with more context, is the option (the answer
         # given is kept: "draft"). Off where MTP leaves too little room for context on 8 GB.
         tight = bool(rec) and rec.get("mtp_off") and "mtp_on" in rec and not rec["mtp_on"]
-        if rec.get("mtp_default") is False and on and off and on < off:   # Bonsai 2.5 (Kyle 11-28); the 1-bit files: pending his ruling
+        if rec.get("mtp_default") is False and on and off and on < off:   # Bonsai 2.5 (Kyle 11-28); the 1-bit files: pending Kyle's ruling
             print(f"   {D}With MTP on, an 8 GB card holds only {on:,} tokens of context ({off:,} with it off), so MTP off is suggested.{N}")
         default = mem.get("draft", rec.get("mtp_default", not tight))
         # llm-tune's fit test on this machine: MTP on did not fit (the GPU, or system RAM) but MTP off did -> off

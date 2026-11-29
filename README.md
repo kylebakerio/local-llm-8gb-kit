@@ -125,7 +125,7 @@ No git? Use **Code → Download ZIP** on GitHub and unzip it to `~/local-llm-8gb
 **Use Bonsai 2.5 27B (the PTQ1_0 file) for real coding work.**
 - In our coding tests on this 8 GB setup, it fixed 11 of 14 real bugs. The 9B models fixed 2 or 3. The details are under *What was measured*.
 - Bonsai 2 27B also fixed 11, but Bonsai 2.5 can read images and has the MTP speed-up, so the kit sticks with 2.5 and no longer offers Bonsai 2 27B.
-- The 27B models are slow: in testing, a typical fix took about 40 minutes, and the longest took 2 hours. Her laptop measured slower than the test card (see *On her laptop* below), so expect longer.
+- The 27B models are slow: in testing, a typical fix took about 40 minutes, and the longest took 2 hours. This laptop measured slower than the test card (see *On this laptop* below), so expect longer.
 - The `-mtp` file adds a speed-up head, but on this card that head halves the context (see the table). **Bonsai 2.5 27B (both files) has MTP off by default**, at its full context (97,280 tokens; the Uncensored edit 96,256). MTP on stays a choice, at 50,176. On the same 3 problems with MTP on both ways and only the context differing, the runs at 50K were summarized 6 to 15 times against 0 to 2 at 97K, wrote about twice the tokens, and took 1.7 to 3.4 times as long, for the same result (2 of 3 both ways): MTP writes faster (62 against 34 tokens/s), but the smaller context it leaves made our runs take 2 to 3 times longer overall. This is revisited with the 2-bit K/V cache.
 
 <details><summary>Doing these steps by hand</summary>
@@ -417,7 +417,7 @@ The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was he
 | Qwen3.8-27B UD-IQ1_S | 36.3 (at 16,384) | 26.8 (at 84,992) |
 | Qwen3.8-27B UD-IQ1_M | does not fit | 22.7 (at 57,344) |
 
-**On her laptop** (measured with `llm-tune` on 11-24, MTP off, images on the CPU):
+**On this laptop** (measured with `llm-tune` on 11-24, MTP off, images on the CPU):
 
 | Model file | Max context that held | Suggested | Reading 4k / 32k / deep | Writing 4k / 32k / deep |
 |---|---|---|---|---|
@@ -425,12 +425,12 @@ The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was he
 | Ornith-1.5-9B-AD-Q5_K-Q4_K | 240,640 | 235,520 | 734 / 447 / 317 (212k) | 13.1 / 10.2 / 4.7 |
 | Ternary-Bonsai-2-9B-PQ2_0 | 262,144 | 262,144 | 833 / 574 / 332 (236k) | 28.4 / 20.2 / 6.4 |
 
-- **Context:** her card holds about 10,000 more tokens than the test card did. The test card was held back with a safety margin, while on her laptop the desktop runs on the Intel graphics, so the model has nearly all of the NVIDIA card's memory. The launcher uses her own numbers from now on.
-- **Speed:** her card ran at a third to half of the test card's speed. That test card was a desktop RTX 3060 in an external box with its own fans.
+- **Context:** this laptop's card holds about 10,000 more tokens than the test card did. The test card was held back with a safety margin, while on this laptop the desktop runs on the Intel graphics, so the model has nearly all of the NVIDIA card's memory. The launcher uses this laptop's own numbers from now on.
+- **Speed:** this laptop's card ran at a third to half of the test card's speed. That test card was a desktop RTX 3060 in an external box with its own fans.
 - **Why:** a laptop GPU under a long, full load heats up to its limit (87 °C) and then cuts its clocks. Our test laptop's RTX 4090, running the same kind of work, sat at 88 to 89 °C with its clocks at 500 to 630 MHz of a possible 3,105.
-- **What that means:** her numbers were measured over two hours of nonstop load, so they are most likely her laptop's heat-limited speed. Expect shorter jobs to run faster, until the GPU heats up.
+- **What that means:** these numbers were measured over two hours of nonstop load, so they are most likely this laptop's heat-limited speed. Expect shorter jobs to run faster, until the GPU heats up.
 
-**To check whether her GPU is slowing itself,** run this in a second terminal while a model is writing (Ctrl-C stops it):
+**To check whether your GPU is slowing itself,** run this in a second terminal while a model is writing (Ctrl-C stops it):
 
 ```bash
 nvidia-smi --query-gpu=temperature.gpu,clocks.sm,clocks.max.sm,power.draw,clocks_throttle_reasons.sw_thermal_slowdown,clocks_throttle_reasons.hw_power_brake_slowdown --format=csv -l 2
@@ -439,7 +439,7 @@ nvidia-smi --query-gpu=temperature.gpu,clocks.sm,clocks.max.sm,power.draw,clocks
 - **Thermal slowdown `Active`, with the temperature near 87:** that's the heat. Raise the back of the laptop for airflow, keep the vents clear, or use a cooling pad.
 - **Power brake `Active`:** the charger can't supply enough. Use the full-size Lenovo charger the laptop came with, not a USB-C one.
 
-**Images.** With the image file loaded on the CPU, Bonsai 2.5 still held 90,112 tokens with no extra GPU memory. Reading a 320×240 image and answering about it took about 3 seconds on the test machine's CPU. Her CPU is older, so expect a little longer, and longer again for bigger images.
+**Images.** With the image file loaded on the CPU, Bonsai 2.5 still held 90,112 tokens with no extra GPU memory. Reading a 320×240 image and answering about it took about 3 seconds on the test machine's CPU. This laptop's CPU is older, so expect a little longer, and longer again for bigger images.
 
 ### Coding tests
 
@@ -462,7 +462,7 @@ The test conditions:
 - **The 9B models:** both are far behind.
   - Bonsai 2 9B usually finished within minutes with a fix that didn't work.
   - Ornith often repeated itself without changing anything until it was stopped.
-- **Speed:** each model ran half its bugs on the RTX 3060 and half on an RTX 4090 Laptop, also held to 8 GB. Her laptop measured slower than both (see *On her laptop*), so her runs will take longer.
+- **Speed:** each model ran half its bugs on the RTX 3060 and half on an RTX 4090 Laptop, also held to 8 GB. This laptop measured slower than both (see *On this laptop*), so runs on it will take longer.
 - **Plugins:** the tests used an earlier version of the compaction plugin in place of the task driver, and ran the 27B models at 90,112 tokens of context; the launcher now suggests 97,280. A later test of the launcher's own setup was stopped partway, in favour of a new system prompt. On the 8 bugs it finished, every setup fixed 7 or 8, so the plugins made no clear difference there.
 - **The new system prompt (v1):** on two tests that each hold several bugs, Bonsai 2.5 27B fixed 7 of 9 and 4 of 6 with it, against 4 of 9 and 2 of 6 with opencode's own prompt: 11 of 15 against 6 of 15. On single bugs the two were about level so far. This kit now uses v1.3 (see *What changed*). The new models are being tested with v1 and the checklist-and-request parts of the compaction plugin.
 

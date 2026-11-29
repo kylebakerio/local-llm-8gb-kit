@@ -196,6 +196,30 @@ class TestCheckKit(unittest.TestCase):
         self.assertTrue(any("model_setups" in x for x in C.check(per)), C.check(per))
 
 
+class TestNeutralWording(unittest.TestCase):
+    """The repo is public: no tracked file says anything about the people involved, not even a third-person pronoun; the
+    text says "this laptop", "the user" or a name the repo already carries."""
+    WORDS = re.compile(r"\b(he|him|his|himself|she|her|hers|herself)\b", re.I)
+
+    def test_no_tracked_file_uses_a_personal_pronoun(self):
+        r = subprocess.run(["git", "-C", KIT, "ls-files"], capture_output=True, text=True)
+        files = r.stdout.split() if r.returncode == 0 and r.stdout.strip() else \
+            [os.path.relpath(os.path.join(d, f), KIT) for d, _, fs in os.walk(KIT) if ".git" not in d for f in fs]
+        hits = []
+        for f in files:
+            try:
+                with open(os.path.join(KIT, f), encoding="utf-8") as fh: text = fh.read()
+            except (OSError, UnicodeDecodeError): continue
+            if f == "tests/test_kit.py": text = text.replace(self.WORDS.pattern, "")
+            hits += [f"{f}:{i}" for i, line in enumerate(text.split("\n"), 1) if self.WORDS.search(line)]
+        self.assertEqual(hits, [])
+
+    def test_the_laptop_section_and_its_references_match(self):
+        with open(os.path.join(KIT, "README.md")) as f: text = f.read()
+        self.assertIn("**On this laptop** (measured with `llm-tune`", text)
+        self.assertEqual(text.count("(see *On this laptop*"), 2)
+
+
 class TestCheckKitDriverModes(unittest.TestCase):
     """A setup may give its task driver per interaction mode (kit.json "modes" on a driver entry). Every mode then gets
     exactly one driver, and each mode's plugin list passes the same rules as a setup."""
