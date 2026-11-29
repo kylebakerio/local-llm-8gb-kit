@@ -286,14 +286,16 @@ DOWNLOADS = [
 # against 90 without; Inkling 2's DSpark draft model about 8% slower, Ornith's own block and Gemma 4's draft model
 # slower for short prompts and about even after 24K (APEX-I-MINI and UD-Q3_K_M): off by default. Off means no draft
 # model or draft block; for Ornith and Gemma 4 PolyStrata's own lossless prompt-lookup guessing (an engine default)
-# still ran with it off in the lab's measurements ("lookup"); Inkling 2's did not. ctx: the lab's held context there
-# (Ornith APEX-I-MINI and Gemma 4 UD-Q3_K_M: 262,144, held with drafting on), else setup's default, 65,536.
+# still ran with it off in the lab's measurements ("lookup"); Inkling 2's did not. ctx_max: the lab's held context there
+# (Ornith APEX-I-MINI and Gemma 4 UD-Q3_K_M: 262,144, held with drafting on); ctx: POLY_DEFAULT for those, else
+# setup's default, 65,536.
 POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata")
-# Kyle 11-28 (later; it replaces that day's 131K ceiling): "I am worried about inkling being worse at 131k ... default
-# [the] kit to 262k for models that support it for now". ctx (the default) is the largest context the lab saw hold at
-# the laptop's limits (ctx_max; ctx_max_draft: with drafting on, where that is less). POLY_LIGHTER is offered as the
-# lighter choice (more experts on the GPU, faster deep in a conversation); whether it is as strong is being tested.
-POLY_LIGHTER = 131072
+# Kyle 11-28 (latest; it replaces that day's 262K default): "go back to setting [the] default to 131k unless later
+# tests show otherwise". ctx (the default) is POLY_DEFAULT for the measured files; ctx_max: the largest context the lab
+# saw hold at the laptop's limits (ctx_max_draft: with drafting on, where that is less), offered as the larger choice
+# ("Use up to 262,144 tokens?", no by default, the answer remembered per model as more_ctx). Which of the two is
+# stronger is still being tested.
+POLY_DEFAULT = 131072
 POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
 POLY_VRAM_GIB = 7.99           # an 8 GB card, as setup counts it
 POLY_SERVER_MIB = 3072         # RAM the server and the engine's buffers take beside the experts (estimated, not measured)
@@ -312,21 +314,21 @@ _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_f
         "draft_default": False, "draft_note": "measured about 8% slower with it on; up to 131,072 tokens fit with it, 262,144 does not fit with it",
         "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY = {
-    "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=262144, ctx_src="measured", ctx_max=262144),
-    "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf": dict(_Q36, size="UD-Q3_K_M", rank=3, arena_gb=14.6, beside_gb=4.8, ctx=262144, ctx_src="measured", ctx_max=262144),
-    "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf": dict(_Q36, size="UD-Q4_K_M", rank=4, arena_gb=20.1, beside_gb=4.7, ctx=262144, ctx_src="measured", ctx_max=262144),
-    "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": dict(_ORN, size="APEX-I-MINI", rank=2, arena_gb=12.9, beside_gb=3.9, ctx=262144, ctx_src="measured", ctx_max=262144),
+    "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=POLY_DEFAULT, ctx_src="measured", ctx_max=262144),
+    "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf": dict(_Q36, size="UD-Q3_K_M", rank=3, arena_gb=14.6, beside_gb=4.8, ctx=POLY_DEFAULT, ctx_src="measured", ctx_max=262144),
+    "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf": dict(_Q36, size="UD-Q4_K_M", rank=4, arena_gb=20.1, beside_gb=4.7, ctx=POLY_DEFAULT, ctx_src="measured", ctx_max=262144),
+    "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf": dict(_ORN, size="APEX-I-MINI", rank=2, arena_gb=12.9, beside_gb=3.9, ctx=POLY_DEFAULT, ctx_src="measured", ctx_max=262144),
     "Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf": dict(_ORN, size="APEX-I-COMPACT", rank=3, arena_gb=15.8, beside_gb=4.2, ctx=65536, ctx_src="default"),
     "Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf": dict(_ORN, size="APEX-I-QUALITY", rank=4, arena_gb=21.6, beside_gb=4.4, ctx=65536, ctx_src="default"),
     "gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf": dict(_GEM, size="UD-Q2_K_XL", rank=2, arena_gb=8.7, beside_gb=4.6, ctx=65536, ctx_src="default"),
-    "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=262144, ctx_src="measured", ctx_max=262144),
+    "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf": dict(_GEM, size="UD-Q3_K_M", rank=3, arena_gb=10.3, beside_gb=5.8, ctx=POLY_DEFAULT, ctx_src="measured", ctx_max=262144),
     "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf": dict(_GEM, size="UD-Q4_K_M", rank=4, arena_gb=14.3, beside_gb=5.3, ctx=65536, ctx_src="default"),
     "Inkling-2-Mini-UD-Q2_K_XL.gguf": dict(_INK, size="UD-Q2_K_XL", rank=2, arena_gb=7.888306176, beside_gb=3.5, ctx=65536, ctx_src="default"),
     # Kyle 11-28 (Inkling 2 Mini in the kit): 262,144 tokens held with drafting off (a 250K prompt at full quality, K/V
     # q8_0, on a card and RAM like the laptop's); with its draft model that context missed by 8 MiB, 131,072 held
     # (ctx_max_draft). In the lab's tests on 16 problems: 11 solved at 262K drafting off, 8 at 131K drafting on; more
     # runs at 131K are under way.
-    "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=262144, ctx_src="measured",
+    "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=POLY_DEFAULT, ctx_src="measured",
                                            ctx_max=262144, ctx_max_draft=131072),
     "Inkling-2-Mini-UD-Q4_K_XL.gguf": dict(_INK, size="UD-Q4_K_XL", rank=4, arena_gb=15.797846016, beside_gb=3.7, ctx=65536, ctx_src="default"),
     # Kyle 11-28, experimental: AtomicChat's uncensored edit, run exactly as stock Inkling 2 Mini (its own family, so it is
@@ -335,7 +337,7 @@ POLY = {
     # UD-Q3_K_XL's). ctx: expected from stock UD-Q3_K_XL, which held 131,072 even beside its 0.4 GB draft model; not
     # measured with this file yet (llm-tune measures it).
     "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf": dict(_INK, family="Inkling 2 Mini Uncensored", size="AD-IQ3_S", rank=3, arena_gb=11.593580544,
-                                                    beside_gb=3.9, ctx=POLY_LIGHTER, ctx_src="expected", experimental=True,
+                                                    beside_gb=3.9, ctx=POLY_DEFAULT, ctx_src="expected", experimental=True,
                                                     expected_from="stock Inkling 2 Mini UD-Q3_K_XL"),
 }
 # the llama.cpp files the kit offered for these models before 11-27: not run any more; the PolyStrata file to get instead
@@ -1064,10 +1066,30 @@ def poly_tune_key(draft, small=False):
     return f"engine=polystrata,draft={'on' if draft else 'off'}" + (",small=on" if small else "")
 
 
-def poly_default_ctx(model, c):
-    """The context the launcher proposes for a PolyStrata model with this config (before any llm-tune result)."""
+def poly_larger_ctx(model, c):
+    """The larger context the lab saw hold for a PolyStrata model with this config (ctx_max; with drafting on,
+    ctx_max_draft where that is less), or None when there is none above its default."""
     info = POLY[model["name"]]
-    return (info.get("ctx_max_draft") if c.get("mtp") else None) or info["ctx"]
+    top = (info.get("ctx_max_draft") if c.get("mtp") else None) or info.get("ctx_max")
+    return top if top and top > info["ctx"] else None
+
+
+def poly_default_ctx(model, c, st=None):
+    """The context the launcher proposes for a PolyStrata model with this config (before any llm-tune result), which
+    llm-tune fill-tests: its default (Kyle 11-28, latest: 131,072 for the measured files; with drafting on, no more than
+    holds with it), or the larger context the lab saw hold when "Use up to ... tokens?" was answered yes for it (st)."""
+    info = POLY[model["name"]]
+    base = min(info["ctx"], (info.get("ctx_max_draft") if c.get("mtp") else None) or info["ctx"])
+    more = poly_larger_ctx(model, c)
+    chose = bool((((st or {}).get("models") or {}).get(model["name"]) or {}).get("more_ctx"))
+    return more if more and chose else base
+
+
+def poly_measured_below(rec, want):
+    """Whether a PolyStrata record's fit test stopped short of `want`: its top context held, so a larger one was never
+    tried (one checked up to 131,072 when 262,144 is wanted now). A record whose top did not hold is not."""
+    top = (rec or {}).get("ladder_top")
+    return bool(top) and top < want and ((rec or {}).get("max_ctx") or 0) >= top
 
 
 def poly_default_config(st, model):
@@ -1128,30 +1150,35 @@ def choose_poly(st, model):
     key = "engine=polystrata" + (",small-card" if small else "") + (",draft" if draft_max else "")
     last = st.get("_tried", {}).get(f"{model['name']}|{key}") or mem.get("ctx", {}).get(key)
     native = gguf_meta(model["path"]).get("context_length")
-    suggested = draft_max or info["ctx"]
+    suggested = poly_default_ctx(model, {"mtp": draft})
+    held = poly_larger_ctx(model, {"mtp": draft})
+    held_src = "measured by the lab" + (" with drafting off" if info.get("ctx_max_draft") and not draft else "")
+    mem.pop("lighter_ctx", None)                        # the answer to the old "Use 131,072 tokens instead?" (11-28): gone
     print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
     mine = tuned_for(f"{model['name']}|{poly_tune_key(draft, small)}")      # llm-tune on this machine, these settings
     if mine and mine.get("suggested"):
-        here = mine["suggested"]
-        print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): {here:,} tokens held through a full prompt")
+        here = min(mine["suggested"], suggested)
+        print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): {mine.get('max_ctx') or here:,} tokens held through a full prompt")
         if mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
-        if here < suggested:                            # less than the lab saw: what held here, saying so
+        if here < suggested:                            # less than the default: what held here, saying so
             print(f"   {R}{suggested:,} did not hold on this laptop{N}: {here:,}, the largest that did, is proposed.")
         suggested = here
+        if (mine.get("max_ctx") or 0) > suggested: held, held_src = mine["max_ctx"], "held here"
+        elif (mine.get("ladder_top") or 0) > suggested: held = None       # larger ones were measured here and did not hold
     else:
         if mine: print(f"   {R}Measured on this machine (llm-tune, {mine.get('measured', '')}): {mine.get('note') or 'no context held'}{N}")
-        print(f"   {suggested:,} tokens: " + ("the largest context measured by the lab to hold on a card and RAM like this laptop's"
+        print(f"   {suggested:,} tokens: " + ("the default, measured by the lab to hold on a card and RAM like this laptop's"
                                              + (" (with drafting on)" if draft_max else "") if info["ctx_src"] == "measured"
                                              else f"expected from {info.get('expected_from')}, which held it (not measured with this file yet)"
                                              if info["ctx_src"] == "expected"
                                              else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
         print(f"   {D}llm-tune measures what holds on this laptop ({suggested:,} tokens: about {poly_tune_minutes(suggested)} minutes).{N}")
     limit = suggested
-    if suggested > POLY_LIGHTER:                        # Kyle 11-28: 131,072 the lighter choice, not the default
-        print(f"   A lighter choice: {POLY_LIGHTER:,} tokens. It leaves more of the model's experts on the GPU, so it writes faster"
-              f" deep in a conversation; whether it is as strong as {suggested:,} is still being tested.")
-        if yes(f"Use {POLY_LIGHTER:,} tokens instead?", default=bool(mem.get("lighter_ctx"))): suggested = POLY_LIGHTER
-        mem["lighter_ctx"] = suggested == POLY_LIGHTER
+    if held and held > suggested:                       # Kyle 11-28 (latest): the larger one only when asked for
+        print(f"   More is possible: up to {held:,} tokens ({held_src}). Which of the two is stronger is still being tested;"
+              f" {suggested:,} leaves more of the model's experts on the GPU, so it writes faster deep in a conversation.")
+        if yes(f"Use up to {held:,} tokens?", default=bool(mem.get("more_ctx"))): suggested = limit = held
+        mem["more_ctx"] = suggested > POLY_DEFAULT
     if last and last > limit:                            # more than holds: it could fail once a request grows that long
         print(f"   {D}You used {last:,} last time; {suggested:,} is proposed now.{N}"); last = None
     if last: print(f"   You used {last:,} last time.")
@@ -1866,7 +1893,7 @@ SUGGESTED = [("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", ("Ternary-Bonsai-2.5-27B-PTQ
 QUEUE = os.path.join(STATE_DIR, "queue.json")
 SESSIONS = os.path.join(STATE_DIR, "sessions")
 TUNE_PID = os.path.join(STATE_DIR, "tune.pid")          # the worker's running llm-tune (its own process group)
-TUNE_MIN = {"polystrata": 15, "llama": 10}             # rough minutes for one fit (PolyStrata: 262,144 at the lab's speed)
+TUNE_MIN = {"polystrata": poly_tune_minutes(POLY_DEFAULT), "llama": 10}   # rough minutes for one fit (PolyStrata: 131,072 at the lab's speed)
 ANSWERS = "[y = yes, n = not now, never = never ask]"
 
 
@@ -2122,7 +2149,9 @@ def untuned_configs(st, models=None):
         if m.get("engine") == "exl3" or m["name"] in OLD_MOE: continue
         if m["name"] in POLY:
             c = poly_default_config(st, m)
-            if f"{m['name']}|{c['key']}" not in tuned: out.append((m, c["key"], poly_tune_minutes(poly_default_ctx(m, c))))
+            want = poly_default_ctx(m, c, st)               # 262,144 only where it was chosen (Kyle 11-28, latest)
+            rec = tuned.get(f"{m['name']}|{c['key']}")
+            if not rec or poly_measured_below(rec, want): out.append((m, c["key"], poly_tune_minutes(want)))
             continue
         if m["name"] not in RECOMMENDED and m["name"] not in BEING_TESTED and not any(m["name"].startswith(k) for k in TESTED_FILES): continue
         mtp = default_mtp(m); proj = projector_for(m)
