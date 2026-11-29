@@ -1,4 +1,4 @@
-// opencode-task-driver 0.4.2-2 -- built from src/core.js + src/plugin.js (source sha256 2a98f5fab32f696d). Do not edit; run `npm run build`.
+// opencode-task-driver 0.4.3-2 -- built from src/core.js + src/plugin.js (source sha256 ce533204dd9d2976). Do not edit; run `npm run build`.
 // opencode-task-driver: the opencode adapter. Wires src/core.js into opencode's plugin hooks.
 // See README.md for the design. Tested against opencode 1.18.34.
 //
@@ -28,6 +28,9 @@
 //                                          the no-list state); one strike per step (parallel calls in a response share one)
 //   tool.execute.after                     focus: the file map; v4.2: the end of a plan-first window (a file change);
 //                                          v4.2.1: how to file, after the error of a malformed filing call
+//   (v4.2.2, finalReport: finish_task / give_up_task take a report beside the handoff; no hook of its own)
+//   (v4.3-1, choiceGate: start_multi_task / start_single_task in place of start_task_list; before the choice every other
+//    tool call is refused through tool.execute.before, the 3rd strike proceeds as one task; one re-prompt at a stop)
 //   dispose                                last state write
 //
 // v4.2 reads the session's interaction mode from globalThis[Symbol.for("opencode.interaction-mode")] (a Map: session id
@@ -44,7 +47,7 @@ const core = (() => {
 // Every string in this file that starts with a capital letter and ends up in a tool result, the system prompt or a
 // follow-up prompt is visible to the model. Keep it plain workflow language.
 
-const VERSION = "0.4.2-2";
+const VERSION = "0.4.3-2";
 
 const DEFAULTS = Object.freeze({
   maxNudgesPerTask: 2,   // follow-up prompts for one task before it is set aside as unfinished
@@ -60,6 +63,7 @@ const LIMITS = Object.freeze({
   notesPerTask: 50,
   summary: 4000,         // finish_task's summary, give_up_task's reason
   handoff: 20000,        // focus mode: finish_task's / give_up_task's handoff (no length rule for the model; a safety cap)
+  report: 20000,         // focus + final report (0.4.2-3): finish_task's / give_up_task's report (a safety cap)
   request: 32000,        // focus mode: the original request as repeated in the task context
   files: 100,            // focus mode: changed files listed
   mapFiles: 60,          // focus + file map (0.3.1): files listed under "Files the earlier tasks looked at"
@@ -99,6 +103,7 @@ function newState(session, mode = "focus", features = undefined) {
   setFeatures(s, features);
   if (featureOn(s, "start_gate")) s.started = null;   // v4.2: null | {at, via}: when the model started a task list (start_task_list, or filing without it)
   if (featureOn(s, "file_first")) s.file_first = newFileFirst();   // v4.2.1: the calls refused between start_task_list and filing
+  if (featureOn(s, "choice_gate")) s.choices = [];                 // v4.3-1: the start choice of each request (choiceOf)
   return s;
 }
 
@@ -109,14 +114,23 @@ function newState(session, mode = "focus", features = undefined) {
 const V42_KEYS = ["done_notes", "notes_any_task", "start_gate", "lean_tools", "interactive_answers", "typed_first_message"];
 // 0.4.2.1 (v4.2.1): kept only when on, so with both off the state (and everything shown) is 0.4.2's
 const V421_KEYS = ["task_wording", "file_first"];
+// 0.4.2-3 (v4.2.2): kept only when on, so with it off the state (and everything shown) is 0.4.2-2's
+const V422_KEYS = ["final_report"];
+// 0.4.3-1 (v4.3-1): kept only when on, so with it off the state (and everything shown) is 0.4.2-3's
+const V431_KEYS = ["choice_gate", "single_todo_first", "single_todo_end_check"];
+// 0.4.3-2 (v4.3-2): kept only when on, so with it off the state (and everything shown) is 0.4.3-1's
+const V432_KEYS = ["choice_one_task"];
 function setFeatures(state, features) {
   const on = (k) => !!(features && features[k]);
   const f = { file_map: on("file_map"), test_rule: on("test_rule"), requirements_check: on("requirements_check") };
   const v4 = { implicit_tasks: on("implicit_tasks"), compaction_anchor: on("compaction_anchor"), step_lists: on("step_lists"), request_words: on("request_words") };
-  if (Object.values(v4).some(Boolean) || on("planner_notes") || V42_KEYS.some(on) || V421_KEYS.some(on)) Object.assign(f, v4);
+  if (Object.values(v4).some(Boolean) || on("planner_notes") || V42_KEYS.some(on) || V421_KEYS.some(on) || V422_KEYS.some(on) || V431_KEYS.some(on) || V432_KEYS.some(on)) Object.assign(f, v4);
   if (on("planner_notes")) f.planner_notes = true;
   for (const k of V42_KEYS) if (on(k)) f[k] = true;
   for (const k of V421_KEYS) if (on(k)) f[k] = true;
+  for (const k of V422_KEYS) if (on(k)) f[k] = true;
+  for (const k of V431_KEYS) if (on(k)) f[k] = true;
+  for (const k of V432_KEYS) if (on(k)) f[k] = true;
   if (state.mode === "focus" && Object.values(f).some(Boolean)) state.features = f;
   else delete state.features;
   return state;
@@ -161,6 +175,29 @@ const interactiveOn = (state) => featureOn(state, "interactive_answers");
 // filed list files the list's first task (over the request); a request filed as a single task is shown once
 const wordingOn = (state) => featureOn(state, "task_wording");
 const fileFirstOn = (state) => featureOn(state, "file_first");
+// v4.2.2 (0.4.2-3): final_report -- finish_task / give_up_task take a `report` beside the handoff (Kyle 11-28: the handoff's
+// last sections -- what was verified, how to test it, how the constraints were kept -- are for the final report, and the later
+// tasks barely use them). The handoff stays what the remaining tasks need and is shown to every later task, as before; the
+// report is what the user reads at the end: kept with the task, shown to no later task (not in the task context, the
+// summarizer's prompt, a follow-up or a tool result), and once every task is closed the task context shows every task's
+// report after the task list, and the closing request asks for the final summary from them
+const reportOn = (state) => featureOn(state, "final_report");
+// v4.3-1 (0.4.3-1; Kyle names it 4.3-1, build 0.4.3-1): choice_gate -- before any list the one line is a forced start choice
+// between two tools (Kyle 11-28: "Let's try your modified wording as 4.2.3", then "let's do 0.4.3-1"; the wording is the v4.3 start-choice trial's wording A, verbatim), replacing
+// start_task_list: start_multi_task enters the task-list flow exactly as start_task_list does (its instructions, file first,
+// handoffs and reports); start_single_task works the request as one task, the no-list flow (no block from then on). Every
+// other tool call before the choice is refused (one strike per step); the CHOICE_LIMIT-th strike proceeds as one task
+// ("no_choice"); a stop before the choice gets ONE re-prompt (the idle follow-up), and a second stop is "no_choice" too. Each
+// request has its own choice (a continue text is the same request). Needs start_gate (it replaces that gate's one line).
+const choiceOn = (state) => featureOn(state, "choice_gate") && featureOn(state, "start_gate");
+// v4.3-1, the single path (Kyle 11-28: "force it as a step, before letting it work, and then force it to check its Todo list at
+// the end"; the todo guidance v1-3 dropped is start_single_task's reply, TODO_GUIDE). single_todo_first -- after
+// start_single_task every call but todowrite (and the two start tools) is refused until the model's first todowrite, one strike
+// per step; the CHOICE_LIMIT-th strike lets it go on ("todo_skipped"). single_todo_end_check -- a stop on a one-task request
+// (single or no_choice) while its todo list has items not completed gets a follow-up naming them, at most TODO_CHECKS per
+// session (it replaces the v4 step-list follow-up there). The multi path has neither: its tasks have their own flow.
+const todoFirstOn = (state) => choiceOn(state) && featureOn(state, "single_todo_first");
+const todoEndOn = (state) => choiceOn(state) && featureOn(state, "single_todo_end_check") && featureOn(state, "step_lists");
 // v4.2: the model has started a task list (start_task_list, file_tasks or add_task), or filed one
 function listStarted(state) { return !!(state && (state.started || hasFiled(state))); }
 
@@ -264,6 +301,7 @@ const PLANNER_NOTES_HEAD = "Notes from a first look at the code (not verified; c
 // v4.2 (done_notes): notes are the model's progress notes, shown under the task's status, which is what counts
 const NOTES_LABEL = "Progress notes (written while working; the status above is what counts):";
 const NOTE_OPEN = "This task is still open. When it is finished, call finish_task; its handoff is where the completion summary goes.";
+const NOTE_OPEN_REPORT = "This task is still open. When it is finished, call finish_task; its handoff (for the remaining tasks) and its report (for the final summary) are where the completion summary goes.";   // v4.2.2
 const NOTES_NONE = "Progress notes: none yet.";
 const statusLine = (t) => `Status: ${STATUS_LABEL[t.status] || t.status}.`;
 
@@ -293,11 +331,17 @@ const WORK_RULES_FOCUS = "When a task is done, call finish_task with its id and 
 const CONTINUE_FOCUS = "Continue working on this task. When it is done, call finish_task with a handoff for the remaining tasks; if it cannot be done, call give_up_task with the reason and a handoff.";
 const TEST_RULE = "While working on a task, run only the tests for that task; the full test suite (and any build or lint step) runs once, at the end, after the last task.";
 const TOOLS_HELP_FOCUS = "Use task_note to record findings and progress for the current task (notes are kept with the task list), add_task if you find another separate problem, and list_tasks to see the whole list.";
-const workRules = (state) => (focuses(state) ? WORK_RULES_FOCUS : WORK_RULES);
+// v4.2.2 (final_report): the handoff for the remaining tasks AND the report for the final summary
+const WORK_RULES_REPORT = "When a task is done, call finish_task with its id, a handoff (what the remaining tasks need to know from this one) and a report (what the user should read about this task at the end). The next task then starts in a fresh conversation that shows the handoffs; the reports are kept for the final summary. If a task cannot be done, call give_up_task with its id, the reason, a handoff and a report.";
+const CONTINUE_REPORT = "Continue working on this task. When it is done, call finish_task with a handoff for the remaining tasks and a report for the final summary; if it cannot be done, call give_up_task with the reason, a handoff and a report.";
+const workRulesFocus = (state) => (reportOn(state) ? WORK_RULES_REPORT : WORK_RULES_FOCUS);
+const continueFocus = (state) => (reportOn(state) ? CONTINUE_REPORT : CONTINUE_FOCUS);
+const workRules = (state) => (focuses(state) ? workRulesFocus(state) : WORK_RULES);
 // v4.2: notes_any_task -- a note may go on a later task; done_notes -- a note does not finish a task
 const TOOLS_HELP_ANY = "Use task_note to record findings and progress for a task, including something a later task will need (notes are kept with the task list), add_task if you find another separate problem, and list_tasks to see the whole list.";
 const NOTE_NOT_DONE = "A note does not finish a task: the completion summary goes in finish_task's handoff.";
-const toolsHelpFocus = (state) => taskWords(state, notesAnyOn(state) ? TOOLS_HELP_ANY : TOOLS_HELP_FOCUS) + (doneNotesOn(state) ? ` ${NOTE_NOT_DONE}` : "");
+const NOTE_NOT_DONE_REPORT = "A note does not finish a task: the completion summary goes in finish_task's handoff and report.";   // v4.2.2
+const toolsHelpFocus = (state) => taskWords(state, notesAnyOn(state) ? TOOLS_HELP_ANY : TOOLS_HELP_FOCUS) + (doneNotesOn(state) ? ` ${reportOn(state) ? NOTE_NOT_DONE_REPORT : NOTE_NOT_DONE}` : "");
 // v4.2.1 (task_wording): "another separate problem" -> "another separate task"
 const taskWords = (state, s) => (wordingOn(state) ? s.replace("another separate problem", "another separate task") : s);
 
@@ -377,6 +421,7 @@ const preListBlock = (state) => (wordingOn(state) ? PRE_LIST_BLOCK_TASKS : PRE_L
 // parallel share it), so one response of several calls is one refusal. The cancelling call gets CANCEL_TEXT (refused) or
 // CANCEL_NOTE (after its own error): from then on the session is in the no-list state.
 const FILING_TOOLS = Object.freeze(["file_tasks", "add_task"]);
+const START_TOOLS = Object.freeze(["start_task_list", "start_multi_task"]);   // v4.3-1: start_multi_task is start_task_list
 const FILE_FIRST_ALLOWED = Object.freeze([...FILING_TOOLS, "list_tasks"]);
 const FILE_FIRST_LIMIT = 3;
 // in words only (0.4.2-2, Kyle 11-27): no example call, so there is no placeholder text to copy
@@ -437,8 +482,8 @@ function fileFirstGate(state, tool, { step, args } = {}) {
   if (ff.blocked_tools.length < 20) ff.blocked_tools.push(label);
   const counted = strike(ff, "round", "step", step);
   const event = { event: "blocked", tool: label, n: ff.round, ...(counted ? {} : { same_step: true }) };
-  if (counted && ff.round >= FILE_FIRST_LIMIT) return { block: name === "start_task_list" ? NO_LIST_TEXT : CANCEL_TEXT, event, cancel: cancelList(state, "refused") };
-  return { block: name === "start_task_list" ? START_AGAIN_TEXT : FILE_FIRST_TEXT, event };
+  if (counted && ff.round >= FILE_FIRST_LIMIT) return { block: START_TOOLS.includes(name) ? NO_LIST_TEXT : CANCEL_TEXT, event, cancel: cancelList(state, "refused") };
+  return { block: START_TOOLS.includes(name) ? START_AGAIN_TEXT : FILE_FIRST_TEXT, event };
 }
 function failFiling(state, tool, why, step) {
   const ff = fileFirstOf(state);
@@ -496,6 +541,7 @@ function systemBlock(state) {
   if (!drivesTasks(state.mode)) return null;
   if (startGateOn(state) && !hasFiled(state)) {   // v4.2 (v4.2.1: its wording; a cancelled list adds nothing: the normal prompt)
     if (listStarted(state)) return startedBlock(state);
+    if (choiceOn(state)) return choicePending(state) ? choiceBlock(state) : null;   // v4.3-1: the choice; once made, the normal prompt
     return listCancelled(state) ? null : preListBlock(state);
   }
   if (!state.tasks.length) return focuses(state) ? planningBlock(state) : PLANNING_BLOCK;
@@ -523,7 +569,13 @@ function compactionContext(state) {
   return lines.join("\n");
 }
 
+// v4.2.2 (final_report): the closing request's last line, in place of "Then stop."
+const FINAL_SUMMARY = "Then end with your final summary for the user: build it from the tasks' reports in the task context, brought up to date with anything this last step found or changed.";
 function finalPassText(state) {
+  const text = finalPassBase(state);
+  return reportOn(state) ? text.replace(/ Then stop\.$/, ` ${FINAL_SUMMARY}`) : text;
+}
+function finalPassBase(state) {
   const c = (s) => state.tasks.filter((t) => t.status === s).length;
   const parts = [`${c("done")} done`];
   if (c("given_up")) parts.push(`${c("given_up")} given up`);
@@ -558,6 +610,7 @@ function nextAfterClose(state, opts) {
 function newTask(state, id, t, implicit = false) {
   const task = { id, ...t, status: "open", notes: [], summary: null, reason: null, nudges: 0, closed_by: null };
   if (focuses(state)) task.handoff = null;
+  if (reportOn(state)) task.report = null;               // v4.2.2: what the user reads at the end (shown once every task is closed)
   if (fileMapOn(state)) { task.reads = []; task.changed = []; }
   if (implicit) task.implicit = true;                    // v4: the user's message itself, not filed by the model
   if (stepsOn(state)) { task.steps = null; task.step_followup = false; }   // v4: this task's todo list (null: none seen yet)
@@ -652,7 +705,7 @@ function taskNote(state, id, text) {
   if (t.notes.length >= LIMITS.notesPerTask) t.notes.shift();
   t.notes.push({ text: s });
   if (doneNotesOn(state)) {   // v4.2: the result ends with the task's status, so a note never reads as closing it
-    const tail = t.status === "open" ? NOTE_OPEN : `This task is closed (${STATUS_LABEL[t.status] || t.status}).`;
+    const tail = t.status === "open" ? (reportOn(state) ? NOTE_OPEN_REPORT : NOTE_OPEN) : `This task is closed (${STATUS_LABEL[t.status] || t.status}).`;
     return {
       output: [`Noted for task ${t.id} (${t.title}). Progress notes for this task so far:`, ...t.notes.map((n) => `- ${n.text}`), "", tail].join("\n"),
       event: { event: "noted", id: t.id, chars: s.length, status: t.status },
@@ -665,30 +718,200 @@ function taskNote(state, id, text) {
 }
 
 // v4.2 (start_gate): the model says the request holds more than one separate problem. -> the planning instructions
-function startTaskList(state, at = Date.now()) {
+function startTaskList(state, at = Date.now(), via = "start_task_list") {
   if (hasFiled(state)) return { output: `${state.tasks.length} tasks are already filed; use add_task to add another one, or list_tasks to see them.`, event: { event: "start-again", filed: true } };
   if (listCancelled(state)) return { output: NO_LIST_TEXT, event: { event: "start-declined", why: "cancelled" } };   // v4.2.1: no re-arm
   const again = listStarted(state);
-  if (!again) state.started = { at, via: "start_task_list" };
+  if (!again) state.started = { at, via };
   if (!again && fileFirstOn(state)) Object.assign(fileFirstOf(state), { round: 0, failed_round: 0, step: null, failed_step: null });   // v4.2.1: a new start (a later request): its own counts
-  return { output: [again ? "The task list is already started." : "Task list started.", ...startLines(state)].join("\n"), event: { event: again ? "start-again" : "started", via: "start_task_list" } };
+  return { output: [again ? "The task list is already started." : "Task list started.", ...startLines(state)].join("\n"), event: { event: again ? "start-again" : "started", via } };
+}
+
+// v4.3-1 (choice_gate): the forced start choice. The wording is the v4.3 start-choice trial's wording A, verbatim.
+const CHOICE_GATE = "Before you start working, call one of these two tools: if the user's request is multiple discrete tasks that can be " +
+  "split up and worked on sequentially, call start_multi_task(); otherwise, if it is one task (even if it may have many sub-tasks " +
+  "as you work towards completion), call start_single_task().";
+const CHOICE_BLOCK = `<task_planning>\n${CHOICE_GATE}\n</task_planning>`;
+// v4.3-2 (0.4.3-2, Kyle 11-28: "4.3-2 for all future runs please"): choice_one_task -- the gate in the trial's wording B, the gate
+// line and this sentence joined by one space as that build joins them (Ornith on RustingStrata false-split a single bug under 4.3-1)
+const CHOICE_ONE_TASK = "Several symptoms of one bug, the steps of one change, and investigating then fixing one problem are each one task.";
+const CHOICE_BLOCK_B = `<task_planning>\n${CHOICE_GATE} ${CHOICE_ONE_TASK}\n</task_planning>`;
+const choiceBlock = (state) => (featureOn(state, "choice_one_task") ? CHOICE_BLOCK_B : CHOICE_BLOCK);
+const CHOICE_TOOLS = Object.freeze(["start_multi_task", "start_single_task"]);
+const CHOICE_LIMIT = 3;
+const CHOICE_FIRST = "Before anything else, call start_single_task() or start_multi_task(): nothing else first.";   // the re-prompt
+const CHOICE_REFUSED = "Not run: before anything else, call start_single_task() or start_multi_task(): nothing else first.";
+const NO_CHOICE_TEXT = "Not run: no choice is needed any more, so work on the request as one task. Make this call again to run it.";
+// start_single_task's reply: the todo guidance the v1-3 system prompt no longer carries (Kyle 11-28; one constant to edit)
+const TODO_GUIDE = [
+  "Start a todo list (todowrite) for this task: what the request asks for, in its own words, with the steps you plan beside it. Keep one item in progress at a time, and mark an item completed only once its change is made and checked. Update the list in the same message as your next tool call, not as a step of its own.",
+  "Before your final message, look at the list. If an item is still open, work on it.",
+  "In a long session, earlier context may be replaced by a summary. The todo list carries over, so keep it current.",
+].join("\n");
+const SINGLE_TEXT = TODO_GUIDE;
+// single_todo_first: a call before the first todowrite; the CHOICE_LIMIT-th strike lets the task go on without the list
+const TODO_FIRST_REFUSED = "Not run: before anything else, write your todo list for this task with todowrite.";
+const TODO_SKIP_TEXT = "Not run: go on with the task without the todo list. Make this call again to run it.";
+const TODO_FIRST_ALLOWED = Object.freeze(["todowrite", "start_multi_task", "start_single_task"]);
+// single_todo_end_check: the follow-up at a stop with open todo items, at most TODO_CHECKS per session
+const TODO_CHECKS = 2;
+const todoCheckText = (items) => `Before you finish: these items on your todo list are still open: ${items.join("; ")}. Finish them, or, if they are done or no longer needed, update the list.`;
+const SINGLE_AGAIN = "Already noted: work on the request as one task.";
+const MULTI_AGAIN = "Already noted: this request is worked as a task list.";
+// the request a choice is for: the last task (the request itself, implicit, until a list is filed over it)
+const requestId = (state) => { const last = state.tasks[state.tasks.length - 1]; return last ? last.id : null; };
+// the current request's choice record (created on its first refusal, choice or re-prompt); earlier requests' stay in the list
+function choiceOf(state, create = false) {
+  if (!Array.isArray(state.choices)) state.choices = [];
+  const id = requestId(state);
+  const c = state.choices[state.choices.length - 1];
+  if (c && c.task === id) return c;
+  if (!create) return null;
+  const n = { task: id, choice: null, tool: null, via: null, calls_before: 0, refused: 0, refused_calls: 0, refused_tools: [], reprompted: false,
+              step: null, strike_step: null, at: null };
+  state.choices.push(n);
+  return n;
+}
+function choiceRecord(state) { return choiceOn(state) ? choiceOf(state) : null; }
+// the current request still needs its choice: no list filed or started for it, nothing chosen yet
+function choicePending(state) {
+  if (!choiceOn(state) || hasFiled(state) || state.started) return false;
+  const c = choiceOf(state);
+  return !(c && c.choice);
+}
+const decided = (c) => ({ event: "choice", choice: c.choice, tool: c.tool, via: c.via, calls_before: c.calls_before, refused: c.refused, task: c.task });
+// before the choice every call but the two start tools is refused (the adapter's tool.execute.before throws the text). One
+// strike per step, as the file-first gate; the CHOICE_LIMIT-th strike proceeds as one task (its call refused with
+// NO_CHOICE_TEXT, the next one runs). opencode's `invalid` stand-in for a malformed start call runs (its own error), no strike.
+// -> null (the call runs) | {block, event, decided?}
+function choiceGate(state, tool, { step, args } = {}) {
+  if (!choicePending(state)) return null;
+  const name = String(tool);
+  if (CHOICE_TOOLS.includes(name)) return null;
+  let label = name;
+  if (name === "invalid") {
+    const meant = args && typeof args === "object" && typeof args.tool === "string" ? args.tool : "";
+    if (CHOICE_TOOLS.includes(meant)) return null;
+    label = `invalid:${meant || "?"}`;
+  }
+  const c = choiceOf(state, true);
+  c.refused_calls += 1; c.calls_before += 1;
+  if (c.refused_tools.length < 20) c.refused_tools.push(label);
+  const counted = strike(c, "refused", "strike_step", step);
+  const event = { event: "choice-refused", tool: label, n: c.refused, ...(counted ? {} : { same_step: true }) };
+  if (counted && c.refused >= CHOICE_LIMIT) {
+    Object.assign(c, { choice: "no_choice", tool: null, via: "refusals", step: step ?? null, at: Date.now() });
+    return { block: NO_CHOICE_TEXT, event, decided: decided(c) };
+  }
+  return { block: CHOICE_REFUSED, event };
+}
+// start_multi_task ("multi") / start_single_task ("single"). Multi = start_task_list exactly (its result and the started
+// state); single = the no-list flow. After a choice: single again says so; multi after single / no_choice starts the list
+// (the model changed its mind, as file_tasks would file one in 0.4.2-3's no-list flow; the first choice stays the record).
+function startChoice(state, which, { step, at = Date.now() } = {}) {
+  const tool = which === "multi" ? "start_multi_task" : "start_single_task";
+  if (choicePending(state)) {
+    const c = choiceOf(state, true);
+    Object.assign(c, { choice: which, tool, via: "tool", step: step ?? null, at });
+    if (which !== "multi") {
+      if (todoFirstOn(state)) c.todo_first = { written: false, skipped: false, refused: 0, refused_calls: 0, refused_tools: [], strike_step: null };
+      return { output: SINGLE_TEXT, event: decided(c) };
+    }
+    const r = startTaskList(state, at, "start_multi_task");
+    return { output: r.output, event: decided(c), also: [r.event] };
+  }
+  const c = choiceOf(state);
+  if (which === "multi") {
+    if (c && (c.choice === "single" || c.choice === "no_choice") && !hasFiled(state) && !state.started && !listCancelled(state)) {
+      c.changed = { to: "multi", at, step: step ?? null };
+      const r = startTaskList(state, at, "start_multi_task");
+      return { output: r.output, event: { event: "choice-changed", from: c.choice, to: "multi", task: c.task }, also: [r.event] };
+    }
+    return startTaskList(state, at, "start_multi_task");   // filed: already filed; cancelled: no list (started: refused before it runs)
+  }
+  return { output: hasFiled(state) || state.started ? MULTI_AGAIN : SINGLE_AGAIN, event: { event: "choice-again", tool, first: c ? c.choice : null } };
+}
+// single_todo_first: after start_single_task, every call but todowrite (and the start tools) is refused until the first
+// todowrite; one strike per step; the CHOICE_LIMIT-th strike lets it go on (todo_skipped). -> null | {block, event, done?}
+function todoFirstGate(state, tool, { step, args } = {}) {
+  if (!todoFirstOn(state) || hasFiled(state) || state.started) return null;
+  const c = choiceOf(state);
+  const t = c && c.choice === "single" ? c.todo_first : null;
+  if (!t || t.written || t.skipped) return null;
+  const name = String(tool);
+  let label = name;
+  if (name === "invalid") {
+    const meant = args && typeof args === "object" && typeof args.tool === "string" ? args.tool : "";
+    if (TODO_FIRST_ALLOWED.includes(meant)) return null;          // a malformed todowrite: its own error, no strike
+    label = `invalid:${meant || "?"}`;
+  } else if (name === "todowrite") {
+    t.written = true;
+    return { pass: true, event: { event: "todo-first", outcome: "written", refused: t.refused, calls_before: t.refused_calls } };
+  } else if (TODO_FIRST_ALLOWED.includes(name)) return null;
+  t.refused_calls += 1;
+  if (t.refused_tools.length < 20) t.refused_tools.push(label);
+  const counted = strike(t, "refused", "strike_step", step);
+  const event = { event: "todo-refused", tool: label, n: t.refused, ...(counted ? {} : { same_step: true }) };
+  if (counted && t.refused >= CHOICE_LIMIT) {
+    t.skipped = true;
+    return { block: TODO_SKIP_TEXT, event, done: { event: "todo-first", outcome: "skipped", refused: t.refused, calls_before: t.refused_calls } };
+  }
+  return { block: TODO_FIRST_REFUSED, event };
+}
+// single_todo_end_check: a stop on a one-task request whose todo list has open items -> the follow-up naming them
+const openStep = (x) => !!x && (x.status === "pending" || x.status === "in_progress");
+function todoEndFollowup(state, cur, opts) {
+  if (!todoEndOn(state)) return null;
+  const c = choiceOf(state);
+  if (!c || (c.choice !== "single" && c.choice !== "no_choice")) return null;
+  const open = (cur.steps || []).filter(openStep).map((x) => String(x.content || "").trim()).filter(Boolean);
+  if (!open.length) return { none: true };
+  const sent = (state.choices || []).reduce((a, x) => a + ((x && x.end_checks) || []).length, 0);
+  if (sent >= TODO_CHECKS || capReached(state, opts)) return { none: true };
+  if (!Array.isArray(c.end_checks)) c.end_checks = [];
+  c.end_checks.push({ open: open.slice(0, 50), at: Date.now() });
+  state.prompts += 1;
+  return { kind: "todo-check", task: cur.id, n: open.length, text: todoCheckText(open) };
+}
+// the end check replaces the v4 step-list follow-up on a one-task request (null when it does not apply)
+function oneTaskFollowup(state, cur, opts) {
+  const r = todoEndFollowup(state, cur, opts);
+  if (r === null) return decideSteps(state, cur, opts);
+  return r.none ? null : r;
+}
+
+// a stop before the choice: ONE re-prompt for the request; at a later stop still without a choice it proceeds as one task
+function choiceFollowup(state, cur, opts) {
+  if (!choicePending(state)) return null;
+  const c = choiceOf(state, true);
+  if (c.reprompted) { Object.assign(c, { choice: "no_choice", tool: null, via: "reprompt", at: Date.now() }); return null; }
+  if (capReached(state, opts)) return null;
+  c.reprompted = true; state.prompts += 1;
+  return { kind: "choice", task: cur.id, text: CHOICE_FIRST };
 }
 
 // `note`: an optional short summary of what changed. focus mode: no summary; `handoff`, what the remaining tasks need
 // from this one, is its one prose field.
-function finishTask(state, id, note, opts = DEFAULTS, handoff = undefined) {
+// v4.2.2 (final_report): `report`, what the user reads about the task at the end, kept apart from the handoff.
+function finishTask(state, id, note, opts = DEFAULTS, handoff = undefined, report = undefined) {
   if (!state.tasks.length) return err("no tasks are filed in this session");
   const t = taskById(state, id);
   if (!t) return err(`there is no task ${JSON.stringify(id)}; tasks are numbered 1 to ${state.tasks.length}`);
   if (t.status !== "open") return err(`task ${t.id} is already closed (${STATUS_LABEL[t.status]})`);
   if (focuses(state)) t.handoff = clipHandoff(handoff);
   else t.summary = clip(note, LIMITS.summary) || null;
+  if (reportOn(state)) t.report = clipReport(report);
   t.status = "done"; t.closed_by = "model";
-  if (t.implicit && !currentTask(state)) return { output: `Task ${t.id} marked done.`, event: { event: "finished", id: t.id } };   // v4: no closing request for the request itself
-  return { output: `Task ${t.id} marked done.\n\n${nextAfterClose(state, opts)}`, event: { event: "finished", id: t.id } };
+  const event = { event: "finished", id: t.id, ...closeSizes(state, t) };
+  if (t.implicit && !currentTask(state)) return { output: `Task ${t.id} marked done.`, event };   // v4: no closing request for the request itself
+  return { output: `Task ${t.id} marked done.\n\n${nextAfterClose(state, opts)}`, event };
+}
+// v4.2.2: the sizes of what a closed task handed off and reported (the finished / gave-up events)
+function closeSizes(state, t) {
+  return reportOn(state) ? { handoff_chars: (t.handoff || "").length, report_chars: (t.report || "").length } : {};
 }
 
-function giveUpTask(state, id, reason, opts = DEFAULTS, handoff = undefined) {
+function giveUpTask(state, id, reason, opts = DEFAULTS, handoff = undefined, report = undefined) {
   if (!state.tasks.length) return err("no tasks are filed in this session");
   const t = taskById(state, id);
   if (!t) return err(`there is no task ${JSON.stringify(id)}; tasks are numbered 1 to ${state.tasks.length}`);
@@ -697,8 +920,10 @@ function giveUpTask(state, id, reason, opts = DEFAULTS, handoff = undefined) {
   if (!r) return err("give the reason the task cannot be done");
   t.status = "given_up"; t.reason = r; t.closed_by = "model";
   if (focuses(state)) t.handoff = clipHandoff(handoff);
-  if (t.implicit && !currentTask(state)) return { output: `Task ${t.id} marked as given up.`, event: { event: "gave-up", id: t.id } };
-  return { output: `Task ${t.id} marked as given up.\n\n${nextAfterClose(state, opts)}`, event: { event: "gave-up", id: t.id } };
+  if (reportOn(state)) t.report = clipReport(report);
+  const event = { event: "gave-up", id: t.id, ...closeSizes(state, t) };
+  if (t.implicit && !currentTask(state)) return { output: `Task ${t.id} marked as given up.`, event };
+  return { output: `Task ${t.id} marked as given up.\n\n${nextAfterClose(state, opts)}`, event };
 }
 
 function listTasks(state) {
@@ -725,7 +950,7 @@ function decideTasks(state, opts = DEFAULTS) {
   opts = { ...DEFAULTS, ...opts };
   if (!state.tasks.length) return null;                               // nothing filed: single-problem behaviour
   const c0 = currentTask(state);
-  if (c0 && c0.implicit) return decideSteps(state, c0, opts);         // v4: the request itself: only its step list
+  if (c0 && c0.implicit) return choiceFollowup(state, c0, opts) || oneTaskFollowup(state, c0, opts);   // v4: the request itself: only its step list (v4.3-1: first the start choice)
   if (state.final_pass === "prompt" && !currentTask(state)) return null;   // closing request already sent
   if (capReached(state, opts)) return null;
   let cur = currentTask(state);
@@ -734,7 +959,7 @@ function decideTasks(state, opts = DEFAULTS) {
     const noted = cur.notes.map((n) => `- ${n.text}`).join("\n");
     const text = `Task ${cur.id} of ${state.tasks.length} (${cur.title}) is still open.\n\n${cur.details}` +
       (cur.notes.length ? (doneNotesOn(state) ? `\n\n${statusLine(cur)}\n${NOTES_LABEL}\n${noted}` : `\n\nNotes recorded for this task:\n${noted}`) : "") +
-      `\n\n${focuses(state) ? CONTINUE_FOCUS : CONTINUE}`;
+      `\n\n${focuses(state) ? continueFocus(state) : CONTINUE}`;
     return { kind: "nudge", task: cur.id, n: cur.nudges, text };
   }
   let setAside = null;
@@ -834,6 +1059,10 @@ function clipRequest(text) {
 function clipHandoff(text) {
   return clip(text, LIMITS.handoff) || null;
 }
+// v4.2.2: the report has no length rule either; a safety cap
+function clipReport(text) {
+  return clip(text, LIMITS.report) || null;
+}
 
 const indent = (s) => String(s).replace(/\n/g, "\n   ");
 
@@ -885,6 +1114,24 @@ function requestLines(state) {
   ];
 }
 
+// v4.2.2 (final_report): once every task is closed, every task's report after the task list (a task with none is left out).
+// Never while a task is current: the reports are for the end, not for the remaining tasks.
+const REPORT_HEAD = "The reports the tasks wrote for the final summary, one per task, in order:";
+function reportLines(state) {
+  if (!reportOn(state) || currentTask(state)) return [];
+  const with_ = state.tasks.filter((t) => t.report);
+  if (!with_.length) return [];
+  const out = [REPORT_HEAD];
+  for (const t of with_) out.push(`${t.id}. ${t.title}`, `   ${indent(t.report)}`);
+  return out;
+}
+// the reports shown now: {reports, chars}, or null when none is shown (a task is current, none written, the feature off)
+function reportSizes(state) {
+  if (!reportOn(state) || currentTask(state) || !state.tasks.some((t) => !t.implicit)) return null;
+  const with_ = state.tasks.filter((t) => t.report);
+  return with_.length ? { reports: with_.length, chars: with_.reduce((a, t) => a + t.report.length, 0) } : null;
+}
+
 // The task context: the request first (background), then the task list with what closed tasks handed off and the files
 // changed so far, and the current task last, closest to the work.
 function renderFocusBlock(state) {
@@ -897,13 +1144,15 @@ function renderFocusBlock(state) {
   if (files.length) out.push("", ...files);
   const map = fileMapLines(state);
   if (map.length) out.push("", ...map);
+  const reports = reportLines(state);                    // v4.2.2: only once every task is closed
+  if (reports.length) out.push("", ...reports);
   if (cur && cur.implicit) {                   // v4: a request that arrived after the list: its own words, no task rules
     out.push("", taskText(state, cur, "The current task is task"));
     if (stepsOn(state) && !startGateOn(state)) out.push("", STEPS_REQUEST);   // v4.2: a single problem gets no step-list line
   } else if (cur) {
     out.push("", taskText(state, cur, "The current task is task", { firstLook: plannerNotesOn(state), body: isRequestTask(state, cur) ? REQUEST_IS_TASK : undefined }));
     if (!cur.notes.length) out.push("", doneNotesOn(state) ? `${statusLine(cur)}\n${NOTES_NONE}` : "Notes recorded for this task: none yet.");
-    out.push("", WORK_RULES_FOCUS, ...(testRuleOn(state) ? [TEST_RULE] : []), toolsHelpFocus(state), ...(stepsOn(state) ? [STEPS_TASK] : []));
+    out.push("", workRulesFocus(state), ...(testRuleOn(state) ? [TEST_RULE] : []), toolsHelpFocus(state), ...(stepsOn(state) ? [STEPS_TASK] : []));
   }
   out.push("</task_context>");
   return out.join("\n");
@@ -1445,7 +1694,7 @@ function anchorView(state, msgs) {
   }
   return changed ? { msgs: out, added, summary } : null;
 }
-return { VERSION, DEFAULTS, LIMITS, newState, setFeatures, listStarted, drivesTasks, focuses, currentTask, openCount, normalizeTask, normalizePlannerNotes, normalizeTasks, PLANNER_NOTES_HEAD, NOTES_LABEL, NOTE_OPEN, PLANNING_BLOCK, STEPS_REQUEST, STEPS_TASK, PLANNING_BLOCK_FOCUS, PLANNING_BLOCK_V4, PRE_LIST_BLOCK, PRE_LIST_BLOCK_TASKS, START_LINES_TASKS, FILE_FIRST_ALLOWED, FILE_FIRST_LIMIT, FILING_HOW, FILE_FIRST_TEXT, START_AGAIN_TEXT, FILING_RETRY, MALFORMED_JSON, MALFORMED_FIELDS, CANCEL_TEXT, CANCEL_NOTE, NO_LIST_TEXT, isListCancelled, fileFirstGate, fileFirstFailed, viewKey, renderTaskBlock, systemBlock, compactionContext, fileTasks, addTask, taskNote, startTaskList, finishTask, giveUpTask, listTasks, decideTasks, todoKey, decideEnforce, decide, seeUserMessage, summary, REQUEST_ONE, REQUEST_IS_TASK, renderFocusBlock, summarizerPrompt, priorSummaryBeforeBoundary, markBoundary, noteSummarizerView, viewMessages, noteFile, bashReadCandidates, STOP_ASK, CONTINUE_TASK, seeRequest, planPhase, notePlanFirst, endPlanPhase, syncPlanPhase, quietIdle, noteTodos, anchorAsk, noteCompacting, anchorView };
+return { VERSION, DEFAULTS, LIMITS, newState, setFeatures, listStarted, drivesTasks, focuses, currentTask, openCount, normalizeTask, normalizePlannerNotes, normalizeTasks, PLANNER_NOTES_HEAD, NOTES_LABEL, NOTE_OPEN, NOTE_OPEN_REPORT, WORK_RULES_REPORT, CONTINUE_REPORT, PLANNING_BLOCK, STEPS_REQUEST, STEPS_TASK, PLANNING_BLOCK_FOCUS, PLANNING_BLOCK_V4, PRE_LIST_BLOCK, PRE_LIST_BLOCK_TASKS, START_LINES_TASKS, FILE_FIRST_ALLOWED, FILE_FIRST_LIMIT, FILING_HOW, FILE_FIRST_TEXT, START_AGAIN_TEXT, FILING_RETRY, MALFORMED_JSON, MALFORMED_FIELDS, CANCEL_TEXT, CANCEL_NOTE, NO_LIST_TEXT, isListCancelled, fileFirstGate, fileFirstFailed, viewKey, renderTaskBlock, systemBlock, compactionContext, FINAL_SUMMARY, fileTasks, addTask, taskNote, startTaskList, CHOICE_GATE, CHOICE_BLOCK, CHOICE_ONE_TASK, CHOICE_BLOCK_B, CHOICE_TOOLS, CHOICE_LIMIT, CHOICE_FIRST, CHOICE_REFUSED, NO_CHOICE_TEXT, TODO_GUIDE, SINGLE_TEXT, TODO_FIRST_REFUSED, TODO_SKIP_TEXT, TODO_CHECKS, todoCheckText, SINGLE_AGAIN, MULTI_AGAIN, choiceRecord, choicePending, choiceGate, startChoice, todoFirstGate, finishTask, giveUpTask, listTasks, decideTasks, todoKey, decideEnforce, decide, seeUserMessage, summary, REQUEST_ONE, REQUEST_IS_TASK, REPORT_HEAD, reportSizes, renderFocusBlock, summarizerPrompt, priorSummaryBeforeBoundary, markBoundary, noteSummarizerView, viewMessages, noteFile, bashReadCandidates, STOP_ASK, CONTINUE_TASK, seeRequest, planPhase, notePlanFirst, endPlanPhase, syncPlanPhase, quietIdle, noteTodos, anchorAsk, noteCompacting, anchorView };
 })();
 
 const TITLE_PROMPT = "You are a title generator";   // opencode's title agent; its requests get nothing from us
@@ -1573,6 +1822,18 @@ export const TaskDriver = async (input, options = {}) => {
   // 3rd refusal cancels the started list: the request is worked in the no-list state, the start gate does not re-arm for it).
   // Build 0.4.2-1: the refusals say how to file; one strike per step; the 3rd failed filing (malformed / rejected file_tasks
   // or add_task) cancels too; add_task before a filed list is its first task; a single filed task shows the request once.
+  // v4.2.2 (0.4.2-3), on by default; off = 0.4.2-2 exactly (test/v422-compat.test.js): finalReport (finish_task / give_up_task
+  // take a `report` beside the handoff: what the user reads at the end, kept with the task and shown to no later task; once
+  // every task is closed the task context shows every report and the closing request asks for the final summary from them).
+  // v4.3-1 (0.4.3-1), on by default; off = 0.4.2-3 exactly (test/v431-compat.test.js): choiceGate (before any list the one
+  // line is a forced start choice: start_multi_task = start_task_list's flow, start_single_task = the no-list flow; other
+  // calls before the choice refused, one strike per step, the 3rd proceeds as one task; one re-prompt at a stop).
+  // The single path (each on by default, inert without choiceGate): start_single_task's reply is the todo guidance (TODO_GUIDE);
+  // singleTodoFirst (after it, every call but todowrite refused until the first todowrite; the 3rd strike goes on, todo_skipped);
+  // singleTodoEndCheck (a stop with open todo items gets a follow-up naming them, at most 2 per session).
+  // v4.3-2 (0.4.3-2), on by default; off = 0.4.3-1 exactly (test/v432-compat.test.js): choiceOneTask (the gate in the trial's
+  // wording B: the gate line + "Several symptoms of one bug, the steps of one change, and investigating then fixing one problem
+  // are each one task.").
   const features = mode === "focus" ? { file_map: options.fileMap !== false, test_rule: options.testRule !== false,
                                         requirements_check: options.requirementsCheck !== false,
                                         implicit_tasks: options.implicitTasks !== false, compaction_anchor: options.compactionAnchor !== false,
@@ -1581,7 +1842,10 @@ export const TaskDriver = async (input, options = {}) => {
                                         done_notes: options.doneNotes !== false, notes_any_task: options.notesAnyTask !== false,
                                         start_gate: options.startGate !== false, lean_tools: options.leanTools !== false,
                                         interactive_answers: options.interactiveAnswers !== false, typed_first_message: options.typedFirstMessage !== false,
-                                        task_wording: options.taskWording !== false, file_first: options.fileFirst !== false } : null;
+                                        task_wording: options.taskWording !== false, file_first: options.fileFirst !== false,
+                                        final_report: options.finalReport !== false, choice_gate: options.choiceGate !== false,
+                                        single_todo_first: options.singleTodoFirst !== false, single_todo_end_check: options.singleTodoEndCheck !== false,
+                                        choice_one_task: options.choiceOneTask !== false } : null;
   const featureList = features ? [...(features.file_map ? ["file-map"] : []), ...(features.test_rule ? ["test-rule"] : []),
                                   ...(features.requirements_check ? ["requirements-check"] : []),
                                   ...(features.implicit_tasks ? ["implicit-tasks"] : []), ...(features.compaction_anchor ? ["compaction-anchor"] : []),
@@ -1590,7 +1854,10 @@ export const TaskDriver = async (input, options = {}) => {
                                   ...(features.done_notes ? ["done-notes"] : []), ...(features.notes_any_task ? ["notes-any-task"] : []),
                                   ...(features.start_gate ? ["start-gate"] : []), ...(features.lean_tools ? ["lean-tools"] : []),
                                   ...(features.interactive_answers ? ["interactive-answers"] : []), ...(features.typed_first_message ? ["typed-first-message"] : []),
-                                  ...(features.task_wording ? ["task-wording"] : []), ...(features.file_first ? ["file-first"] : [])] : [];
+                                  ...(features.task_wording ? ["task-wording"] : []), ...(features.file_first ? ["file-first"] : []),
+                                  ...(features.final_report ? ["final-report"] : []), ...(features.choice_gate ? ["choice-gate"] : []),
+                                  ...(features.single_todo_first ? ["single-todo-first"] : []), ...(features.single_todo_end_check ? ["single-todo-end-check"] : []),
+                                  ...(features.choice_one_task ? ["choice-one-task"] : [])] : [];
   const continueTexts = Array.isArray(options.continueTexts) ? options.continueTexts.filter((x) => typeof x === "string" && x.trim()) : [];
   log({ event: "loaded", mode, delivery, version: core.VERSION, ...opts, ...(featureList.length ? { features: featureList } : {}),
         ...(continueTexts.length ? { continue_texts: continueTexts.length } : {}) });
@@ -1698,7 +1965,12 @@ export const TaskDriver = async (input, options = {}) => {
     }
     const before = s.stopped;
     const curBefore = focus ? (core.currentTask(s) || { id: 0 }).id : 0;
+    const choiceBefore = focus && features.choice_gate ? (core.choiceRecord(s) || {}).choice : undefined;
     const act = core.decide(s, opts);
+    if (focus && features.choice_gate) {       // v4.3-1: a second stop without the choice proceeds as one task
+      const c = core.choiceRecord(s);
+      if (c && c.choice && c.choice !== choiceBefore) log({ event: "choice", session: sid, choice: c.choice, tool: c.tool, via: c.via, calls_before: c.calls_before, refused: c.refused, task: c.task });
+    }
     if (focus && s.tasks.length && (core.currentTask(s) || { id: 0 }).id !== curBefore) {   // the plugin moved on (set a task aside): the follow-up starts the next view; git runs only then
       const b = core.markBoundary(s, curBefore, { at: Date.now(), message: null, files: gitFiles(s.git), tool: false });
       if (b) log({ event: "boundary", session: sid, n: b.n, task: b.task, by: "followup" });
@@ -1832,6 +2104,8 @@ export const TaskDriver = async (input, options = {}) => {
       if (s.tasks.length && s.view && s.view.key !== key) {
         save(sid);
         log({ event: "shown", session: sid, key: s.view.key, chars: block.length });
+        const rep = focus && features.final_report ? core.reportSizes(s) : null;   // v4.2.2: the reports, once every task is closed
+        if (rep) log({ event: "report-shown", session: sid, key: s.view.key, ...rep });
       }
     }),
 
@@ -2027,7 +2301,7 @@ export const TaskDriver = async (input, options = {}) => {
   // parse error, then how to file: tool.execute.after) and counts as a failed filing; a malformed call of another tool is
   // refused as that tool. The 3rd refusal / failed filing also cancels the started list (event list-cancelled): from the
   // next step on the session is in the no-list state (no block, the one-line tool texts, start_task_list declines).
-  if (focus && features.file_first && hooks.tool) {
+  if (focus && (features.file_first || features.choice_gate) && hooks.tool) {
     hooks["tool.execute.before"] = async (inp, out) => {
       const sid = inp && inp.sessionID;
       if (!sid || rec(sid).child) return;
@@ -2035,12 +2309,17 @@ export const TaskDriver = async (input, options = {}) => {
       guard("tool.before", () => {
         const s = peek(sid);
         if (!s) return;
-        verdict = core.fileFirstGate(s, inp.tool, { step: stepKey(sid), args: out && out.args });
+        const at = { step: stepKey(sid), args: out && out.args };
+        verdict = (features.choice_gate ? core.choiceGate(s, inp.tool, at) || core.todoFirstGate(s, inp.tool, at) : null)
+          || core.fileFirstGate(s, inp.tool, at);   // v4.3-1: the choice first, then (single) the todo list first
         if (!verdict) return;
+        if (verdict.pass) { save(sid); log({ session: sid, ...verdict.event }); verdict = null; return; }   // the first todowrite: it runs
         const r = verdict.failed || verdict;
         save(sid);
         log({ session: sid, ...r.event });
         if (r.cancel) log({ session: sid, ...r.cancel });
+        if (verdict.decided) log({ session: sid, ...verdict.decided });
+        if (verdict.done) log({ session: sid, ...verdict.done });
         if (verdict.failed && inp.callID) filingNotes.set(inp.callID, verdict.failed.note);
       });
       if (verdict && verdict.block) throw new Error(verdict.block);
@@ -2053,24 +2332,31 @@ export const TaskDriver = async (input, options = {}) => {
   // with more than one, which one this step is for is unknown, so the short texts (the task context carries the rules).
   if (focus && features.lean_tools && hooks.tool) {
     let ambiguous = false;
+    const leanText = (id) => (features.choice_gate && LEAN_CHOICE[id]) || LEAN[id];   // v4.3-1: the list is started with start_multi_task
     hooks["tool.definition"] = async (inp, out) => guard("tool.definition", () => {
       const id = inp && inp.toolID;
       if (!out || !Object.prototype.hasOwnProperty.call(LEAN, id) || !hooks.tool[id]) return;
       if (mains.size > 1) {
         if (!ambiguous) { ambiguous = true; log({ event: "lean-tools-ambiguous", sessions: mains.size }); }
-        out.description = LEAN[id];
+        out.description = leanText(id);
         return;
       }
       const sid = mains.size === 1 ? mains.values().next().value : null;
       const s = sid ? peek(sid) : null;
       if (s && core.listStarted(s)) return;   // started: the registered (full) description
-      out.description = LEAN[id];
+      out.description = leanText(id);
     });
   }
   return hooks;
 };
 
+// v4.2.2 (finalReport): finish_task's description and the two prose fields it takes (give_up_task takes both too)
+const FINISH_REPORT = "Mark a task done. The next task then starts in a fresh conversation that shows the task list with each finished task's handoff, so put in the handoff what the remaining tasks need from this one. Put what the user should read about this task at the end in the report: the remaining tasks do not see it, and every task's report is shown again for the final summary once all tasks are closed. Returns the next task.";
+const HANDOFF_REPORT = "For the remaining tasks, focused and terse: what you changed (the files and functions that matter for them, and how they connect), gotchas they need to know, and problems you found in the existing code and fixed. What was verified, how to test it and how the request's constraints were kept go in the report, not here.";
+const REPORT_ARG = "For the user, who reads it at the end: what this task changed, as the user will see it, what was verified and how, how to test it, and how the request's constraints were kept. It is kept outside the conversation and not shown to the remaining tasks; once every task is closed, every task's report is shown for the final summary. If this task changed something an earlier task's report describes, say so here.";
+
 // v4.2 (leanTools): the task tools' descriptions until a task list is started (the parameters are never changed)
+const LEAN_CHOICE = Object.freeze({ file_tasks: "File the tasks for a task list started with start_multi_task. Returns the first task." });
 const LEAN = Object.freeze({
   file_tasks: "File the tasks for a task list started with start_task_list. Returns the first task.",
   add_task: "Add one more task to the task list.",
@@ -2082,13 +2368,13 @@ const LEAN = Object.freeze({
 
 // task_note's description. v4.2: doneNotes -- notes are for progress while working, the completion summary goes in
 // finish_task's handoff; notesAnyTask -- a note can go on a later task. Both off: 0.4.1's text.
-function noteDescription(done, any) {
+function noteDescription(done, any, report = false) {
   const head = done
     ? "Record a progress note for a task while working: a finding, what you changed, what is left."
     : "Record a finding or a progress note for a task: what you found, what you changed, what is left.";
   return [head, "Notes are kept with the task list outside the conversation, so they are still there if the conversation is summarized.",
     ...(any ? ["A note can go on any task, including a later one: something learned now that a later task will need; it shows when that task starts."] : []),
-    ...(done ? ["A note does not finish a task: when a task is finished, call finish_task, and put the completion summary in its handoff."] : [])].join(" ");
+    ...(done ? [`A note does not finish a task: when a task is finished, call finish_task, and put the completion summary in its handoff${report ? " and report" : ""}.`] : [])].join(" ");
 }
 
 // Tool argument schemas are plain JSON Schema: opencode 1.18 accepts them for plugin tools (every listed top-level
@@ -2121,9 +2407,12 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
   };
   const str = (description) => ({ type: "string", description });
   const id = { type: "integer", description: "The task's number in the task list." };
-  const handoff = str(focus && focusHooks.features.file_map
+  // v4.2.2 (finalReport): the handoff is what the remaining tasks need; what the user reads at the end goes in the report
+  const reporting = focus && !!focusHooks.features.final_report;
+  const handoff = str(reporting ? HANDOFF_REPORT : focus && focusHooks.features.file_map
     ? "Where things are and what you changed, focused and terse: the files and functions that matter for the remaining tasks, how they connect, and any gotchas. No test-status report (the task list tracks status)."
     : "What the remaining tasks need to know from this one, focused and terse: files, functions or helpers you added or changed that they may use, commands that run the relevant tests, cautions.");
+  const report = str(REPORT_ARG);
   const words = focus && !!focusHooks.features.request_words;   // v4: the request's own words (Kyle 11-25)
   const notes = focus && !!focusHooks.features.planner_notes;    // v4.1: an optional notes field per filed task (Kyle 11-25)
   // v4.2.1 (taskWording): the request's items are tasks (bugs, features, questions), not only problems
@@ -2151,7 +2440,22 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
     return f ? { ...r, output: `${r.output}\n\n${f.note}`, also: [f.event, ...(f.cancel ? [f.cancel] : [])] } : r;
   };
   // v4.2 (startGate): the one tool shown with its full text before any list; its result is the planning instructions
-  const start = focus && !!focusHooks.features.start_gate ? {
+  // v4.3-1 (choiceGate): the two start tools in place of start_task_list; their descriptions are the v4.3 start-choice
+  // trial's, verbatim. start_multi_task = start_task_list (its result, the started list); start_single_task = no list.
+  const choosing = focus && !!focusHooks.features.start_gate && !!focusHooks.features.choice_gate;
+  const choice = (which) => async (_args, ctx) => run(ctx, (s) => core.startChoice(s, which, { step: ctx && ctx.sessionID ? focusHooks.stepKey(ctx.sessionID) : undefined }));
+  const start = choosing ? {
+    start_multi_task: {
+      description: "Call this before you start working when the user's request is multiple discrete tasks that can be split up and worked on sequentially.",
+      args: {},
+      execute: choice("multi"),
+    },
+    start_single_task: {
+      description: "Call this before you start working when the user's request is one task (even if it may have many sub-tasks as you work towards completion).",
+      args: {},
+      execute: choice("single"),
+    },
+  } : focus && !!focusHooks.features.start_gate ? {
     start_task_list: {
       description: W("Start a task list for a request that contains more than one separate problem. Call it before you start working; it returns how to file the tasks.",
         "Start a task list for a request that contains more than one separate task. Call it before you start working; it returns how to file the tasks."),
@@ -2221,11 +2525,17 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
       },
     },
     task_note: {
-      description: noteDescription(focus && !!focusHooks.features.done_notes, focus && !!focusHooks.features.notes_any_task),
+      description: noteDescription(focus && !!focusHooks.features.done_notes, focus && !!focusHooks.features.notes_any_task, focus && !!focusHooks.features.final_report),
       args: { id, text: str("The note.") },
       execute: async (args, ctx) => run(ctx, (s) => core.taskNote(s, args && args.id, args && args.text)),
     },
-    finish_task: focus
+    finish_task: reporting
+      ? {
+        description: FINISH_REPORT,
+        args: { id, handoff, report },
+        execute: async (args, ctx) => run(ctx, (s) => core.finishTask(s, args && args.id, undefined, opts, args && args.handoff, args && args.report)),
+      }
+      : focus
       ? {
         description: "Mark a task done. The next task then starts in a fresh conversation that shows the task list with each finished task's handoff, so put in the handoff what the remaining tasks need from this one. Returns the next task.",
         args: { id, handoff },
@@ -2236,7 +2546,13 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
         args: { id, summary: str("Optional: a short note of what you changed. May be left empty.") },
         execute: async (args, ctx) => run(ctx, (s) => core.finishTask(s, args && args.id, args && args.summary, opts)),
       },
-    give_up_task: focus
+    give_up_task: reporting
+      ? {
+        description: "Mark a task as one that cannot be done, with the reason, a handoff for the remaining tasks and a report for the final summary. Returns the next task.",
+        args: { id, reason: str("Why it cannot be done."), handoff, report },
+        execute: async (args, ctx) => run(ctx, (s) => core.giveUpTask(s, args && args.id, args && args.reason, opts, args && args.handoff, args && args.report)),
+      }
+      : focus
       ? {
         description: "Mark a task as one that cannot be done, with the reason and a handoff for the remaining tasks. Returns the next task.",
         args: { id, reason: str("Why it cannot be done."), handoff },

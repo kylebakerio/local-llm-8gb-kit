@@ -29,11 +29,13 @@ Server settings that match the tested setup: all layers on the GPU, flash attent
 own recommended sampling written out in full; the K/V cache q8_0 where it holds the model's context, q4_0 where it does
 not (never f16).
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups"):
-  - task driver (the default): the v1.2 system prompt in place of opencode's own instructions (plugins/system-prompt.js +
-    prompts/v1-2.md; your project's AGENTS.md is kept) with task driver v4.2.1 (opencode-task-driver 0.4.2-2, the build
-    the lab's v4.2.1 runs use) in focus mode (a request with several separate tasks is filed as a task list first, then
-    worked one task at a time; it handles the turn after a summary). It reads the interaction mode: in plan-first and
-    interactive a typed answer joins the request or becomes a note on the current task.
+  - task driver (the default, for every model; Kyle 11-28): the v1.3 system prompt in place of opencode's own
+    instructions (plugins/system-prompt.js + prompts/v1-3.md; your project's AGENTS.md is kept) with task driver v4.3-2
+    (opencode-task-driver 0.4.3-2, the build the lab's v4.3-2 runs use) in focus mode, every option at its default
+    (first a choice, start_multi_task or start_single_task; several separate tasks are filed as a task list and worked
+    one task at a time; one task gets a todo list first and an end check; it handles the turn after a summary and, in
+    the TUI, sends its own follow-ups). It reads the interaction mode: in plan-first and interactive a typed answer
+    joins the request or becomes a note on the current task.
   - standard (the lighter setup, asked at each start): the v1.2 prompt, "Continue with the task." after a summary, and
     two parts of the compaction-anchor plugin: after a summary, the original request word for word and a task checklist.
   - both also get plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
@@ -363,7 +365,7 @@ EXL3_RECOMMENDED = {
                                                                   "context instead of 43,008", "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
-# (the system prompt is prompts/v1-2.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
+# (the system prompt is prompts/v1-3.md, or v1-2.md in the lighter setup, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
 
 B = "\033[1m" if sys.stdout.isatty() else ""
 D = "\033[2m" if sys.stdout.isatty() else ""
@@ -1496,7 +1498,7 @@ def _keeper(p):
 
 def setup_plugins(setup, mode=None):
     """The plugins of one kit.json setup for a session in this interaction mode: a task driver entry with "modes" is only
-    for those modes (today one v4.2.1 entry serves every mode).
+    for those modes (today one v4.3-2 entry serves every mode).
     No mode (a kit without the mode plugin): autonomous."""
     mode = mode if mode in MODES else "autonomous"
     return [p for p in setup.get("plugins", []) if "modes" not in p or mode in (p.get("modes") or [])]
@@ -1504,12 +1506,12 @@ def setup_plugins(setup, mode=None):
 
 def _driver_takes_answers(plugins):
     """False when this session's task driver takes a typed answer for a new request (an entry only for autonomous mode,
-    as 0.4.1 was until 11-27); True when it handles answers (v4.2.1 does, in every mode), or there is no driver."""
+    as 0.4.1 was until 11-27); True when it handles answers (v4.2.1 and later do, in every mode), or there is no driver."""
     return all(any(m in (p.get("modes") or MODES) for m in ("plan-first", "interactive")) for p in plugins if "task-driver" in (p.get("file") or p.get("url") or ""))
 
 
 def setup_label(setup_id=None, mode=None, kit=None):
-    """'task driver v4.2.1 + v1.2 prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
+    """'task driver v4.3-2 + v1.3 prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
     setup's name, the mode, and the driver entry's label when this mode has a driver of its own."""
     s = setup_of(setup_id, kit)
     extra = [p["label"] for p in setup_plugins(s, mode) if "modes" in p and p.get("label") and mode in MODES and mode != "autonomous"]
@@ -1538,8 +1540,8 @@ def usable_setup(setup_id, kit=None, mode=None):
 
 def session_config(prov, setup_id=None, mode=None):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
-    the chosen kit.json setup (today's default: the v1.2 system prompt in place of opencode's own instructions, your
-    project's AGENTS.md kept, and task driver v4.2.1, which handles typed answers by the interaction mode; the lighter one has "Continue with the task." after a summary and the compaction-anchor plugin's checklist
+    the chosen kit.json setup (today's default: the v1.3 system prompt in place of opencode's own instructions, your
+    project's AGENTS.md kept, and task driver v4.3-2, which handles typed answers by the interaction mode; the lighter one has "Continue with the task." after a summary and the compaction-anchor plugin's checklist
     and reinsert parts instead of the driver; every setup also has the interaction-mode plugin, started in `mode` when
     given, and told when this session's driver takes a typed answer for a new request, so /interactive can warn),
     kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
