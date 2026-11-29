@@ -2678,7 +2678,7 @@ class TestSidebar(unittest.TestCase):
         path = L.sidebar_config({})                                     # no saved choice, no ~/.config/llm-launch yet
         self.assertEqual(path, os.path.join(self.state, "tui.json"))
         self.assertEqual(self.written(), {"$schema": "https://opencode.ai/tui.json", "plugin_enabled": {"internal:sidebar-todo": False},
-                                          "plugin": [["file://" + os.path.join(KIT, "plugins", "driver-tui-0.1.0.tsx"), {}]]})
+                                          "plugin": [["file://" + os.path.join(KIT, "plugins", "driver-tui-0.2.0.tsx"), {}]]})
         self.assertEqual(self.printed, [])
         self.assertEqual(sorted(os.listdir(self.state)), ["tui.json"])
         self.assertEqual(L.opencode_env("{}", path)["OPENCODE_TUI_CONFIG"], path)
@@ -2744,18 +2744,30 @@ class TestSidebar(unittest.TestCase):
     def test_setup_lists_it(self):
         with mock.patch.object(L.sys, "argv", ["llm-launch", "--fetch-plugins"]), mock.patch.object(L.signal, "signal", lambda *a: None):
             self.assertEqual(L.main(), 0)
-        self.assertTrue(any("driver-tui-0.1.0.tsx" in x for x in self.printed), self.printed)
+        self.assertTrue(any("driver-tui-0.2.0.tsx" in x for x in self.printed), self.printed)
         with open(os.path.join(KIT, "setup.sh")) as f: self.assertIn("--fetch-plugins", f.read())
 
     def test_the_file_is_the_driver_repos_build_and_looks_where_the_driver_writes(self):
         sb = kit_json()["sidebar"]
         with open(os.path.join(KIT, sb["file"])) as f: text = f.read()
-        self.assertTrue(text.startswith("/** @jsxImportSource @opentui/solid */\n// opencode-task-driver's sidebar 0.1.0 -- built from"), text[:120])
+        self.assertTrue(text.startswith("/** @jsxImportSource @opentui/solid */\n// opencode-task-driver's sidebar 0.2.0 -- built from"), text[:120])
         with open(os.path.join(KIT, "plugins", "opencode-task-driver-0.4.3-2.js")) as f: drv = f.read()
         self.assertIn('path.join(base, "opencode", "task-driver")', drv)
         self.assertIn('join((env && env.XDG_DATA_HOME) || join(home, ".local", "share"), "opencode", "task-driver")', text)
+        self.assertFalse(os.path.exists(os.path.join(KIT, "plugins", "driver-tui-0.1.0.tsx")))                  # no longer shipped
         name = 'replace(/[^A-Za-z0-9_-]/g, "_") + ".json"'
         self.assertIn(name, drv); self.assertIn(name, text)
+
+    def test_it_reads_only_and_sends_nothing(self):
+        """A task's details are the window's own dialog: the file writes nothing and calls nothing of the session."""
+        with open(os.path.join(KIT, kit_json()["sidebar"]["file"])) as f: text = f.read()
+        self.assertEqual(sorted(set(re.findall(r"\bfs\.(\w+)", text))), ["readFileSync", "statSync"])
+        for word in ("api.client", "fetch(", "promptAsync", "session.prompt", "kv.set", "child_process", "process.kill", "plugins.deactivate", "plugins.activate"):
+            self.assertNotIn(word, text)
+        self.assertIn('slashName: "tasks"', text)
+        with open(os.path.join(KIT, "plugins", "interaction-mode.js")) as f: self.assertNotRegex(f.read(), r"""["']tasks["']\s*[:\]]""")   # no other /tasks
+        with open(os.path.join(KIT, "README.md")) as f: readme = f.read()
+        self.assertIn("type `/tasks` and press Enter", readme)
 
     def test_check_kit_rules(self):
         self.assertEqual(C.check(kit_json()), [])

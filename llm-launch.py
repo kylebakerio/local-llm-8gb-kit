@@ -42,8 +42,9 @@ model, with no question offering another; Kyle 11-28):
     (the tested mode and the default: the prompt exactly as tested), plan first (it asks its questions up front, then
     works on its own; untested) or interactive (it asks its questions up front and as they come up; untested).
     /autonomous, /plan-first and /interactive switch it inside opencode.
-  - plugins/driver-tui-0.1.0.tsx (kit.json "sidebar"): the driver's task list in the sidebar of opencode's window, in
-    place of opencode's Todo panel. It only reads the driver's state file; the model never sees it.
+  - plugins/driver-tui-0.2.0.tsx (kit.json "sidebar"): the driver's task list in the sidebar of opencode's window, in
+    place of opencode's Todo panel; a click on a task, or /tasks, opens its details. It only reads the driver's state
+    file; the model never sees it.
 A newer tested setup arrives as a kit update (--update).
 EXL3 models (experimental): a folder whose config.json says quant_method "exl3" runs on TabbyAPI + exllamav3 instead
 (install-exl3.sh installs them into ~/exl3); the launcher writes TabbyAPI's config.yml with the lab's settings.

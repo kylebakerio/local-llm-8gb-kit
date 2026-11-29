@@ -30,7 +30,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   - v1.2's own test results are still to come. Its earlier versions are measured: the numbers above are for v1 and v1.1.
   - **The prompt is now v1.3:** v1.2 without its *Plan and track* section, since the task driver now gives the model its todo-list guidance itself. Its first line now ends "...and bash to run commands."
   - When opencode summarizes a long session, the task driver now handles the next turn itself: the model is told to continue with the task. Before, it was told to continue or to stop and ask.
-- **New: the task list in opencode's sidebar.** It shows the task driver's tasks: done, current (with its steps) and later. It takes the place of opencode's Todo panel and changes nothing the model sees. `llm-launch --sidebar off` turns it off. See *The task list in the sidebar*.
+- **New: the task list in opencode's sidebar.** It shows the task driver's tasks: done, current (with its steps) and later. Click a task, or type `/tasks`, to read all of it: its text, steps, notes, hand-off, report and files. It takes the place of opencode's Todo panel and changes nothing the model sees. `llm-launch --sidebar off` turns it off. See *The task list in the sidebar*.
 - **After a summary, the request comes back.** The task driver repeats the current task in the request's own words (a single task word for word), with a checklist of what is done.
 - **New, experimental: Inkling 2 Mini Uncensored by AtomicChat**, in the download menu. See *Models on PolyStrata*.
 - **The models on PolyStrata start at 131,072 tokens again.** Where the lab saw 262,144 hold (Inkling 2 Mini with drafting off, Ornith, Gemma 4 and Qwen 3.6), the launcher offers it as the larger choice: *Use up to 262,144 tokens?*, no by default, your answer remembered for that model. Which of the two is stronger is still being tested. `llm-tune` checks 131,072 on this laptop, and 262,144 only when you chose it or ask for it.
@@ -197,7 +197,7 @@ When you quit opencode, it asks whether to stop the server.
 In a wide terminal (more than 120 columns), opencode shows a sidebar on the right. In the sessions `llm-launch` starts, it has the task driver's list where opencode's Todo panel would be:
 
 ```
-▼ Tasks 1/3
+▼ Tasks 1/3 · more
 [✓] Raise the request limit
 [•] Make cache entries expire
     [✓] find where entries are written
@@ -207,9 +207,13 @@ In a wide terminal (more than 120 columns), opencode shows a sidebar on the righ
 
 - `[✓]` done, `[•]` current, `[ ]` later, `[x]` given up, `[-]` set aside unfinished. The steps are the current task's todo list.
 - A request that is one task shows once it has a todo list, and is ticked off when the whole list is. In autonomous mode, each later message you type is a task of its own.
-- `ctrl+x b` hides the sidebar or brings it back, in a narrower terminal too. Clicking *Tasks* folds the list.
-- It only reads the driver's own record of the session, about once a second. The model never sees it. It was tested in a real opencode window with a scripted model, not yet on this laptop.
-- **To turn it off:** `llm-launch --sidebar off`. opencode's own Todo panel is back from the next start. `llm-launch --sidebar on` brings the list back.
+- `ctrl+x b` hides the sidebar or brings it back, in a narrower terminal too. Clicking *Tasks* folds the list; *more* adds the start of each task's text under it.
+- **A task's details:** click the task (or one of its steps). Or type `/tasks` and press Enter, pick a task with the arrow keys, and press Enter again (a session with one task opens it at once). `/tasks` works with the sidebar closed too, at any window size.
+  - You see its status, its full text, steps, notes, what it handed on to the later tasks, its report, and the files it changed and read: whatever the driver has recorded so far.
+  - Long texts scroll: mouse wheel, arrow keys, PgUp / PgDn, Home / End. The left and right arrows go to the task before and after.
+  - Esc, or a click outside, closes it. Nothing of this goes to the model.
+- It only reads the driver's own record of the session (on this laptop, in `~/.local/share/opencode/task-driver/`), about once a second. The model never sees it. It was tested in a real opencode window with a scripted model, not yet on this laptop.
+- **To turn it off:** `llm-launch --sidebar off`. opencode's own Todo panel is back from the next start, and `/tasks` is gone (opencode would send it to the model as a message). `llm-launch --sidebar on` brings the list back.
 - With an opencode older than 1.18.34 it stays off. With a newer one, opencode's Todo panel stays beside it. If you set `OPENCODE_TUI_CONFIG` yourself, the launcher leaves yours alone and the list is off.
 
 ### How the agent works: autonomous, plan first, interactive
@@ -510,7 +514,7 @@ Where a model's file carries its makers' sampling, the launcher uses those value
   - **The task driver** v4.3-2 (`plugins/opencode-task-driver-0.4.3-2.js`, focus mode, every option at its default, in every mode). The model first chooses between several tasks and one. Several separate tasks are filed as tasks and worked one at a time, each on a clean slate with a short handoff from the tasks before, and a report for you. One task gets a todo list first, and a check for open items before the model finishes. After a summary it brings back the current task, and it handles the turn after the summary itself. It sends its follow-ups into the session itself. How it treats what you type depends on the mode (see *How the agent works*).
   - **No cap on the length of one answer** (`OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX`). The model entry's output limit is the whole context.
   - **The interaction-mode plugin** (`plugins/interaction-mode.js`), started in the mode you chose. In autonomous mode it changes nothing in the prompt and leaves the question tool out. Plan first and interactive (untested) replace the prompt's *Questions* section. It adds the `/autonomous`, `/plan-first` and `/interactive` commands, and records each switch in `~/.local/share/opencode/interaction-mode/`.
-  - **The task list in the sidebar** (`plugins/driver-tui-0.1.0.tsx`, a plugin for opencode's window only), in place of opencode's Todo panel. The launcher writes it to `~/.config/llm-launch/tui.json` and names that file in `OPENCODE_TUI_CONFIG` for its own sessions. Your own `~/.config/opencode/tui.json` still applies and is not touched. `llm-launch --sidebar off` turns it off.
+  - **The task list in the sidebar** (`plugins/driver-tui-0.2.0.tsx`, a plugin for opencode's window only), in place of opencode's Todo panel. The launcher writes it to `~/.config/llm-launch/tui.json` and names that file in `OPENCODE_TUI_CONFIG` for its own sessions. Your own `~/.config/opencode/tui.json` still applies and is not touched. `llm-launch --sidebar off` turns it off.
 
 - **`~/.config/llm-launch/`:** your choices (the RAM budget and the sidebar among them), downloaded plugins, `tui.json` for the sidebar, and `llm-tune`'s measurements.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.

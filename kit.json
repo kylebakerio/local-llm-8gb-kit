@@ -60,9 +60,9 @@
     }
   ],
   "sidebar": {
-    "name": "task driver sidebar 0.1.0 (opencode's window only: the driver's task list, read from its state file; nothing the model sees; llm-launch --sidebar off turns it off)",
-    "file": "plugins/driver-tui-0.1.0.tsx",
-    "sha256": "7521aa563e9a2908b465f282f35c7e69b3096ccbe88370f83d7402be7ff51249",
+    "name": "task driver sidebar 0.2.0 (opencode's window only: the driver's task list and, on a click or /tasks, a task's details, read from its state file; nothing the model sees; llm-launch --sidebar off turns it off)",
+    "file": "plugins/driver-tui-0.2.0.tsx",
+    "sha256": "f267d0b11d0c888528b18c783e5050a0180d6b23472c25ac2c84e41bff6d1202",
     "options": {},
     "hides": ["internal:sidebar-todo"]
   },
