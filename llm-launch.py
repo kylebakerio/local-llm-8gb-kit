@@ -28,17 +28,16 @@ opencode, it stops the server.
 Server settings that match the tested setup: all layers on the GPU, flash attention, one request at a time, the model's
 own recommended sampling written out in full; the K/V cache q8_0 where it holds the model's context, q4_0 where it does
 not (never f16).
-opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups"):
-  - task driver (the default, for every model; Kyle 11-28): the v1.3 system prompt in place of opencode's own
+opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups": one, for every
+model, with no question offering another; Kyle 11-28):
+  - task driver: the v1.3 system prompt in place of opencode's own
     instructions (plugins/system-prompt.js + prompts/v1-3.md; your project's AGENTS.md is kept) with task driver v4.3-2
     (opencode-task-driver 0.4.3-2, the build the lab's v4.3-2 runs use) in focus mode, every option at its default
     (first a choice, start_multi_task or start_single_task; several separate tasks are filed as a task list and worked
     one task at a time; one task gets a todo list first and an end check; it handles the turn after a summary and, in
     the TUI, sends its own follow-ups). It reads the interaction mode: in plan-first and interactive a typed answer
     joins the request or becomes a note on the current task.
-  - standard (the lighter setup, asked at each start): the v1.2 prompt, "Continue with the task." after a summary, and
-    two parts of the compaction-anchor plugin: after a summary, the original request word for word and a task checklist.
-  - both also get plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
+  - plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
     (the tested mode and the default: the prompt exactly as tested), plan first (it asks its questions up front, then
     works on its own; untested) or interactive (it asks its questions up front and as they come up; untested).
     /autonomous, /plan-first and /interactive switch it inside opencode.
@@ -365,7 +364,7 @@ EXL3_RECOMMENDED = {
                                                                   "context instead of 43,008", "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
-# (the system prompt is prompts/v1-3.md, or v1-2.md in the lighter setup, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
+# (the system prompt is prompts/v1-3.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
 
 B = "\033[1m" if sys.stdout.isatty() else ""
 D = "\033[2m" if sys.stdout.isatty() else ""
@@ -1413,36 +1412,16 @@ def fetch_plugins(kit=None, quiet=False):
     return out
 
 
-def default_setup_for(model=None, kit=None):
-    """The setup a model gets by default (Kyle 11-28: as the lab runs it): the first kit.json "model_setups" entry whose
-    prefix starts the model's file (or folder) name, else the kit's default setup."""
-    kit = kit or load_kit()
-    sets = kit_setups(kit)
-    ids = {s["id"] for s in sets}
-    for e in kit.get("model_setups") or []:
-        if model and e.get("prefix") and model.startswith(e["prefix"]) and e.get("setup") in ids: return e["setup"]
-    return sets[0]["id"]
-
-
-def choose_setup(st, kit=None, model=None):
-    """Which of kit.json's setups this session uses: the model's default (default_setup_for), or another one the person
-    turns on (each other setup is a yes / no question with its own description; the answer is remembered for that model
-    as its next default). An answer given while that model had another default no longer counts: a kit update that
-    gives a model a new default reaches everyone, and the question still offers the other one at each start."""
-    sets = kit_setups(kit)
-    dflt = default_setup_for(model, kit)
-    mem = ((st.get("models") or {}).get(model) or {}) if model else st
-    remembered = mem.get("setup") if mem.get("setup_default") == dflt else None
-    cur = setup_of(remembered or dflt, kit)
-    if len(sets) < 2 or not sys.stdin.isatty(): return cur["id"]
-    def keep(sid):
-        m = st.setdefault("models", {}).setdefault(model, {}) if model else st
-        m["setup"] = sid; m["setup_default"] = dflt; save_state(st); return sid
-    print()
-    for s in [x for x in sets if x["id"] != dflt]:
-        if yes(f"{B}{s.get('ask') or 'Use ' + s.get('name', s['id'])}{N}", default=cur["id"] == s["id"]):
-            return keep(s["id"])
-    return keep(dflt)
+def the_setup(st=None, kit=None):
+    """The setup every session uses: kit.json's one setup (Kyle 11-28: "we dont need to offer a lighter mode anymore.
+    remove any question that offers it."). Nothing is asked. Answers saved by the old setup question (kit-wide or per
+    model, "setup" / "setup_default") no longer count and are dropped from `st` (saved once, when there were any)."""
+    dropped = False
+    for m in [st or {}] + [v for v in ((st or {}).get("models") or {}).values() if isinstance(v, dict)]:
+        for k in ("setup", "setup_default"):
+            if k in m: m.pop(k); dropped = True
+    if dropped: save_state(st)
+    return kit_setups(kit)[0]["id"]
 
 
 MODES = ("autonomous", "plan-first", "interactive")
@@ -1492,8 +1471,8 @@ def mode_label(mode):
 
 
 def _keeper(p):
-    src = (p.get("file") or p.get("url") or "").lower()
-    return "compaction-anchor" in src or "task-driver" in src
+    """The plugin that keeps the request through summaries: the task driver."""
+    return "task-driver" in (p.get("file") or p.get("url") or "").lower()
 
 
 def setup_plugins(setup, mode=None):
@@ -1519,31 +1498,23 @@ def setup_label(setup_id=None, mode=None, kit=None):
 
 
 def usable_setup(setup_id, kit=None, mode=None):
-    """The setup this session can really use. Each setup has the compaction plugin or the task driver; without either a
-    long session can lose your request when opencode summarizes it. If the chosen setup's one (for this mode) cannot be
-    loaded, use another setup whose one can (and say so); if none can, stop here, before a model server starts."""
-    kit = kit or load_kit()
-    sets = kit_setups(kit)
-    chosen = setup_of(setup_id, kit)
-    order = [chosen] + [s for s in sets if s is not chosen]
-    for s in order:
-        keep = [p for p in setup_plugins(s, mode) if _keeper(p)]
-        if keep and all(plugin_path(p, quiet=True) for p in keep):
-            if s is not chosen:
-                print(f"{R}   {chosen.get('name', chosen['id'])} cannot be used: its plugin is missing. "
-                      f"This session uses {s.get('name', s['id'])} instead.{N}")
-            return s["id"]
-    raise SystemExit(f"{R}Neither the compaction plugin nor the task driver can be loaded, and a session without them can lose "
-                     f"your request when it gets long. Run llm-launch --fetch-plugins to see what is missing, or "
-                     f"llm-launch --update to restore the kit's files.{N}")
+    """The setup this session can really use. The setup has the task driver; without it a long session can lose your
+    request when opencode summarizes it. If its driver (for this mode) cannot be loaded, stop here, before a model
+    server starts: there is no other setup to fall back to."""
+    s = setup_of(setup_id, kit or load_kit())
+    keep = [p for p in setup_plugins(s, mode) if _keeper(p)]
+    if keep and all(plugin_path(p, quiet=True) for p in keep): return s["id"]
+    raise SystemExit(f"{R}The task driver cannot be loaded, and a session without it can lose your request when it gets "
+                     f"long. Run llm-launch --fetch-plugins to see what is missing, or llm-launch --update to restore the "
+                     f"kit's files.{N}")
 
 
 def session_config(prov, setup_id=None, mode=None):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
-    the chosen kit.json setup (today's default: the v1.3 system prompt in place of opencode's own instructions, your
-    project's AGENTS.md kept, and task driver v4.3-2, which handles typed answers by the interaction mode; the lighter one has "Continue with the task." after a summary and the compaction-anchor plugin's checklist
-    and reinsert parts instead of the driver; every setup also has the interaction-mode plugin, started in `mode` when
-    given, and told when this session's driver takes a typed answer for a new request, so /interactive can warn),
+    kit.json's one setup (today: the v1.3 system prompt in place of opencode's own instructions, your project's AGENTS.md
+    kept, and task driver v4.3-2, which handles typed answers by the interaction mode; the interaction-mode plugin,
+    started in `mode` when given, and told when this session's driver takes a typed answer for a new request, so
+    /interactive can warn),
     kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
     could not be edited)."""
     kit = load_kit()
@@ -2628,7 +2599,7 @@ def attach(port):
     if sys.stdin.isatty():
         import atexit
         session_mark(); atexit.register(session_unmark)
-    sid = choose_setup(st, model=name)
+    sid = the_setup(st)
     mode = choose_mode(st)
     sid = usable_setup(sid, mode=mode)
     prov = update_opencode_config(mid, f"{name} ({ctx // 1000}k)", ctx, port)
@@ -2696,7 +2667,7 @@ def main():
     poly = engine_of(model) == "polystrata"
     while True:
         c = choose_exl3(st, model) if exl else choose_poly(st, model) if poly else choose(st, model)
-        sid = choose_setup(st, model=model["name"])
+        sid = the_setup(st)
         mode = choose_mode(st)
         sid = usable_setup(sid, mode=mode)
         port = DEFAULT_PORT

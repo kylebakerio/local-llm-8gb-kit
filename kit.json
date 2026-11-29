@@ -4,19 +4,16 @@
     "A new tested setup is an edit here plus a push; llm-launch offers the update at its next start on each machine.",
     "setup_version: raise it when setup.sh gains a step every machine must run (a new llama.cpp build, say); opencode: the",
     "version these plugins were tested with. After an update, the launcher offers to run setup.sh when either one moved on.",
-    "setups: each model gets one by default: the setup its 'model_setups' entry names (the first whose 'prefix' starts the",
-    "model's file name; none today), else the one with default true; every other setup is a yes / no question at each",
-    "start (its 'ask' text), the answer remembered for that model. 'setup' (top level) is the default setup's name. Today",
-    "(Kyle 11-28, as the lab runs them now): task driver v4.3-2 + the v1.3 prompt for every model; the v1.2 prompt with the",
-    "compaction plugin (checklist + reinsert) is the lighter choice. Every session has one of the two.",
+    "setups: exactly one, the default, for every model, with no question offering another (Kyle 11-28: as the lab runs",
+    "them now, task driver v4.3-2 + the v1.3 prompt; no lighter setup any more). 'setup' (top level) is its name. Every",
+    "session has the task driver, which keeps the request through summaries.",
     "Plugin source: 'file' = a file in this repo (with 'sha256': it must match), or 'url' + 'sha256' = downloaded once into",
     "~/.config/llm-launch/plugins/ (kept only if the checksum matches). In option values, {kit} is this folder and {state}",
     "is ~/.config/llm-launch. A replacement system prompt is a text file in prompts/, passed to plugins/system-prompt.js as",
     "its 'file' option (used exactly as it is: no trailing newline; 'prompt_sha256' pins it). A changed prompt text gets a",
     "new file name, so each session can be matched to the tested setup it ran.",
-    "Only one plugin may replace opencode's own prompt (compaction-anchor's slim part or system-prompt.js), and only one may",
-    "replace the turn after a summary (system-prompt.js continueText, compaction-anchor's no-stop-and-ask, or a task driver,",
-    "which handles that turn itself); a task driver runs without the compaction-anchor parts. check-kit.py enforces these.",
+    "The task driver handles the turn after a summary itself, so system-prompt.js has no continueText beside it.",
+    "check-kit.py enforces these.",
     "A task driver entry may name the interaction modes it is for ('modes'); each mode then gets exactly one driver. Today",
     "one entry serves every mode: v4.3-2 (opencode-task-driver 0.4.3-2, the build the lab's v4.3-2 runs use, all of its",
     "options at their defaults), which reads the mode the interaction-mode plugin publishes and handles typed answers by it.",
@@ -51,33 +48,6 @@
         },
         {
           "name": "interaction modes (autonomous = the v1.3 prompt exactly, the tested mode and the default; plan-first and interactive UNTESTED: they replace its Questions section; the launcher asks at each start, /autonomous /plan-first /interactive switch)",
-          "file": "plugins/interaction-mode.js",
-          "sha256": "22f71e5b319506695f931a3c728c1f50b852b3662c534870bbba7bac35a467c9",
-          "untested": true,
-          "options": {"default": "autonomous"}
-        }
-      ]
-    },
-    {
-      "id": "standard",
-      "name": "v1.2 prompt + checklist + reinsert",
-      "ask": "Use the lighter setup, without the task driver? The task driver is how the lab runs these models now; the lighter setup can be quicker",
-      "plugins": [
-        {
-          "name": "compaction-anchor v1.1.1 (checklist + reinsert: after a summary, a task checklist, and the original request and what was typed after it, word for word)",
-          "file": "plugins/compaction-anchor.js",
-          "sha256": "01c2ee12df51dac1511dd566be1acef229245a472fcb9beaf06a629884e93127",
-          "options": {"parts": ["checklist", "reinsert"]}
-        },
-        {
-          "name": "system prompt v1.2 (in place of opencode's own instructions; \"Continue with the task.\" after a summary)",
-          "file": "plugins/system-prompt.js",
-          "sha256": "cade1bb37241b67de1efb8dad990c9fd507f1c9b7a8ec67a9473a4842db73790",
-          "prompt_sha256": "3583abaede2d9155461515d5f826c4bb66912433fc1ff173edd72c81abb35885",
-          "options": {"file": "{kit}/prompts/v1-2.md", "continueText": "Continue with the task."}
-        },
-        {
-          "name": "interaction modes (autonomous = the v1.2 prompt exactly, the tested mode and the default; plan-first and interactive UNTESTED: they replace its Questions section; the launcher asks at each start, /autonomous /plan-first /interactive switch)",
           "file": "plugins/interaction-mode.js",
           "sha256": "22f71e5b319506695f931a3c728c1f50b852b3662c534870bbba7bac35a467c9",
           "untested": true,

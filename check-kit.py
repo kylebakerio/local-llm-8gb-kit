@@ -5,21 +5,18 @@
     python3 check-kit.py --fetch    also download each url plugin and compare its sha256
 
 Rules:
-  - kit.json has setup, setup_version, opencode and setups; exactly one setup is the default; ids are unique; every
-    non-default setup has an 'ask' text (the launcher's yes / no question).
+  - kit.json has setup, setup_version, opencode and setups; exactly one setup, the default (Kyle 11-28: "we dont need
+    to offer a lighter mode anymore. remove any question that offers it."): no 'ask' text, no 'model_setups'.
   - Every plugin has a 'file' in this repo (with a 'sha256' it must match) or a 'url' with a 'sha256'; every {kit}/...
     path in plugin options exists.
   - A prompt text (any .md / .txt file an option names) never mentions how it was tested ("codebench", "benchmark"),
     since the model reads it; nor does any option value. system-prompt.js uses its file exactly as it is, so the text has
     no leading or trailing whitespace (the tested text is stripped), and matches its 'prompt_sha256'.
-  - Each setup is a combination the test harness runs (it refuses the others):
-      * at most one plugin replaces opencode's own prompt (compaction-anchor's "slim" part, system-prompt.js);
-      * at most one replaces opencode's turn after a summary (system-prompt.js with continueText, compaction-anchor's
-        "no-stop-and-ask", a task driver: it handles that turn itself);
-      * a task driver runs alone or with system-prompt.js only: no compaction-anchor parts, focus mode;
-      * each plugin appears once;
-      * every setup has compaction-anchor with its reinsert part, or a task driver: without either, a long session
-        can lose the request to a summary (Kyle 11-26). Any build counts as the driver (0.4.1, 0.4.2, 0.4.2-2, 0.4.3-2, ...).
+  - The setup is a combination the test harness runs (it refuses the others):
+      * a task driver, in focus mode: without one, a long session can lose the request to a summary (Kyle 11-26; the
+        driver keeps it, with its own compaction anchor). Any build counts as the driver (0.4.1, 0.4.2-2, 0.4.3-2, ...);
+      * beside it, system-prompt.js (without continueText: the driver handles the turn after a summary itself);
+      * each plugin appears once.
   - A task driver entry may name the interaction modes it is for ("modes": a list of autonomous / plan-first /
     interactive; without it: every mode). Only task-driver entries may have it. The rules above then apply to each
     mode's own plugin list (the entries without "modes" plus those naming that mode), so every mode gets exactly one
@@ -29,7 +26,7 @@ Rules:
     nothing the model sees (plan-first and interactive, untested, replace the system prompt's "# Questions" section).
     Its kit.json entry says so with "untested": true; its options.default is "autonomous" (the launcher passes the
     person's choice at each start); it appears at most once per setup, after system-prompt.js, whose prompt text must
-    have a "# Questions" section; and it counts as neither the reinsert part nor a task driver. Its file holds text the
+    have a "# Questions" section; and it does not count as a task driver. Its file holds text the
     model reads, so the whole file is checked for the words above. Any other plugin is refused, "untested" or not.
 A changed prompt text needs a new file name: the setup name then tells the sessions apart.
 """
@@ -37,7 +34,6 @@ import hashlib, json, os, re, sys, urllib.request
 
 KIT = os.path.dirname(os.path.abspath(__file__))
 BANNED = re.compile(r"codebench|benchmark", re.I)
-ANCHOR_PARTS = ("checklist", "reinsert", "pointer", "no-stop-and-ask", "slim")
 MODES = ("autonomous", "plan-first", "interactive")
 
 
@@ -46,9 +42,8 @@ def read(path, binary=False):
 
 
 def kind(p):
-    """compaction-anchor / system-prompt / task-driver / interaction-mode / other, from the plugin's file or url."""
+    """system-prompt / task-driver / interaction-mode / other, from the plugin's file or url."""
     src = os.path.basename(p.get("file") or p.get("url") or "")
-    if "compaction-anchor" in src or "session-history" in src: return "compaction-anchor"
     if "system-prompt" in src: return "system-prompt"
     if "task-driver" in src: return "task-driver"
     if src.startswith("interaction-mode"): return "interaction-mode"
@@ -122,24 +117,14 @@ def _check_list(sid, ps, bad):
     kinds = [kind(p) for p in ps]
     for k in set(kinds):
         if kinds.count(k) > 1: bad.append(f"setup {sid}: {k} appears {kinds.count(k)} times")
-    anchor = [p for p in ps if kind(p) == "compaction-anchor"]
-    parts = set(((anchor[0].get("options") or {}).get("parts") or []) if anchor else [])
-    if anchor and not (anchor[0].get("options") or {}).get("parts"):
-        bad.append(f"setup {sid}: compaction-anchor without a parts list (its defaults include parts no test used)")
-    for x in sorted(parts - set(ANCHOR_PARTS)): bad.append(f"setup {sid}: compaction-anchor has no part {x!r}")
     sp = [p for p in ps if kind(p) == "system-prompt"]
     td = [p for p in ps if kind(p) == "task-driver"]
     cont = bool(sp and (sp[0].get("options") or {}).get("continueText"))
     if sp and not (sp[0].get("options") or {}).get("file"): bad.append(f"setup {sid}: system-prompt.js needs its file option")
     if sp and cont and not str(sp[0]["options"]["continueText"]).strip(): bad.append(f"setup {sid}: an empty continueText")
-    if "slim" in parts and sp: bad.append(f"setup {sid}: the slim part and system-prompt.js both replace opencode's prompt: keep one")
-    turn = [x for x, on in (("system-prompt.js continueText", cont), ("compaction-anchor no-stop-and-ask", "no-stop-and-ask" in parts),
-                            ("a task driver", bool(td))) if on]
-    if len(turn) > 1: bad.append(f"setup {sid}: {' and '.join(turn)} would both replace the turn after a summary: keep one")
-    if td and anchor: bad.append(f"setup {sid}: a task driver runs without the compaction-anchor parts (it handles compaction itself)")
+    if td and cont: bad.append(f"setup {sid}: system-prompt.js continueText and a task driver would both replace the turn after a summary: keep one")
     if td and (td[0].get("options") or {}).get("mode", "focus") != "focus": bad.append(f"setup {sid}: the task driver runs in focus mode only")
-    if not td and "reinsert" not in parts:
-        bad.append(f"setup {sid}: needs compaction-anchor with reinsert, or a task driver (without either, a long session can lose the request to a summary)")
+    if not td: bad.append(f"setup {sid}: needs a task driver (without one, a long session can lose the request to a summary)")
     other = [p.get("name", "?") for p in ps if kind(p) == "other"]
     if other: bad.append(f"setup {sid}: plugins no tested setup used: {', '.join(other)}")
     for p in ps:
@@ -163,23 +148,18 @@ def check(kit, fetch=False):
     if "plugins" in kit: bad.append("kit.json has a top-level 'plugins' list: plugins go inside a setup")
     sets = kit.get("setups") or []
     defaults = [s for s in sets if s.get("default")]
+    if len(sets) != 1: bad.append(f"kit.json needs exactly one setup, with no question offering another (has {len(sets)})")
     if len(defaults) != 1: bad.append(f"kit.json needs exactly one default setup (has {len(defaults)})")
     elif kit.get("setup") != defaults[0].get("name"): bad.append("kit.json 'setup' is not the default setup's name")
+    if "model_setups" in kit: bad.append("kit.json has 'model_setups': every model runs the one setup")
     ids = [s.get("id") for s in sets]
     if len(set(ids)) != len(ids) or not all(ids): bad.append("every setup needs its own id")
     sha_cache = {}
     for s in sets:
-        if (not s.get("default") or kit.get("model_setups")) and not s.get("ask"):
-            bad.append(f"setup {s.get('id')}: needs an 'ask' text (the launcher's question)")
+        if "ask" in s: bad.append(f"setup {s.get('id')}: has an 'ask' text: the launcher asks no setup question")
         if not s.get("name"): bad.append(f"setup {s.get('id')}: needs a name")
         for p in s.get("plugins") or []: check_plugin(p, fetch, bad, sha_cache)
         check_setup(s, bad)
-    known = set(ids)
-    for e in kit.get("model_setups") or []:       # a model's own default setup (Kyle 11-28): a file-name prefix -> a setup id
-        if not (isinstance(e, dict) and isinstance(e.get("prefix"), str) and e["prefix"].strip()):
-            bad.append(f"kit.json model_setups: an entry needs a non-empty 'prefix' (a model file name's start): {e}")
-        elif e.get("setup") not in known:
-            bad.append(f"kit.json model_setups: {e['prefix']} names setup {e.get('setup')!r}, which kit.json does not have")
     return bad
 
 

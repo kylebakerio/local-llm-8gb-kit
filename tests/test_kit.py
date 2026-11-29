@@ -16,7 +16,7 @@ def load(name, file):
 
 T = load("llm_tune", "llm-tune.py")
 L = T.L            # llm-tune's own copy of the launcher: patch this one so both see it
-V12_SHA = "3583abaede2d9155461515d5f826c4bb66912433fc1ff173edd72c81abb35885"   # the v1.2 prompt text the tests ran
+V13_SHA = "49c05b46b95c83ba0a547c978b715ac2976a9efb76a4573c4399f118e1d5be38"   # the v1.3 prompt text the lab runs (its sysprompts/v1-3.md)
 MIB = 2**20
 
 
@@ -141,59 +141,71 @@ C = load("check_kit", "check-kit.py")
 
 
 class TestCheckKit(unittest.TestCase):
-    """check-kit.py accepts the two tested plugin sets and refuses every other combination of these plugins."""
+    """check-kit.py accepts the one tested plugin set (Kyle 11-28: no lighter setup any more) and refuses every other
+    combination: no compaction-anchor (the task driver has its own compaction anchor), always a task driver, never a
+    second setup or a question offering one."""
+    SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3.md"}}
+    SP_CONT = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3.md", "continueText": "Continue with the task."}}
+    TD = {"file": "plugins/opencode-task-driver-0.4.3-2.js", "options": {"mode": "focus"}}
     A = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "reinsert"]}}
-    SP_CONT = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-1.md", "continueText": "Continue with the task."}}
-    SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-1.md"}}
-    TD = {"file": "plugins/opencode-task-driver-0.4.1.js", "options": {"mode": "focus"}}
 
     def bad(self, *plugins):
         out = []; C.check_setup({"id": "x", "plugins": list(plugins)}, out); return out
 
     def test_any_task_driver_build_counts_as_the_driver(self):
-        """The rule 'compaction-anchor with reinsert, or a task driver' accepts the 0.4.1 build (the default again) as
-        well as 0.4.2 (Kyle 11-27: back to 0.4.1 while the next version is tested)."""
-        for f in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js", "plugins/opencode-task-driver-0.4.2-2.js"):
+        for f in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2-2.js", "plugins/opencode-task-driver-0.4.3-2.js"):
             self.assertEqual(self.bad(self.SP, dict(self.TD, file=f)), [], f)
             self.assertEqual(C.kind({"file": f}), "task-driver")
 
-    def test_the_two_tested_sets_pass(self):
-        self.assertEqual(self.bad(self.A, self.SP_CONT), [])          # standard: v1.1 + continue text + checklist + reinsert
-        self.assertEqual(self.bad(self.SP, self.TD), [])              # task driver: v1.1 without the continue text + the driver
+    def test_the_tested_set_passes(self):
+        self.assertEqual(self.bad(self.SP, self.TD), [])
 
     def test_other_combinations_are_refused(self):
-        slim = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["slim"]}}
-        nsa = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "no-stop-and-ask"]}}
-        for combo in [(slim, self.SP), (self.SP_CONT, self.TD), (self.A, self.SP, self.TD), (self.A, self.TD),
-                      (nsa, self.SP_CONT), (self.SP, self.SP_CONT), (dict(self.TD, options={"mode": "tasks"}), self.SP),
-                      (self.SP, {"file": "plugins/something-else.js"}), ({"file": "plugins/compaction-anchor.js"}, self.SP_CONT)]:
-            self.assertTrue(self.bad(*combo), [p.get("options") for p in combo])
+        for combo in [(self.SP_CONT, self.TD), (self.A, self.SP, self.TD), (self.A, self.TD), (self.A, self.SP_CONT), (self.A, self.SP),
+                      (self.SP, self.SP, self.TD), (dict(self.TD, options={"mode": "tasks"}), self.SP), (self.SP, self.TD, {"file": "plugins/something-else.js"}),
+                      ({"file": "plugins/compaction-anchor.js"}, self.SP, self.TD)]:
+            self.assertTrue(self.bad(*combo), [p.get("file") for p in combo])
+
+    def test_the_compaction_plugin_is_not_part_of_the_kit(self):
+        out = self.bad(self.A, self.SP, self.TD)
+        self.assertTrue(any("no tested setup used" in x for x in out), out)
+        self.assertEqual(C.kind(self.A), "other")
+        self.assertFalse(os.path.exists(os.path.join(KIT, "plugins", "compaction-anchor.js")))
+        self.assertFalse(os.path.exists(os.path.join(KIT, "prompts", "v1-2.md")))
+        with open(os.path.join(KIT, "check-kit.py")) as f: self.assertNotIn("compaction-anchor", f.read())
 
     def test_this_kit_passes(self):
         with open(os.path.join(KIT, "kit.json")) as f: self.assertEqual(C.check(json.load(f)), [])
 
-    def test_a_setup_without_reinsert_or_a_task_driver_is_refused(self):
-        """Kyle 11-26: every session has the compaction plugin (with reinsert) or the task driver. Without either, a
-        long session can lose the request to a summary (a model asked for the bug texts back after 14 summaries)."""
-        checklist_only = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist"]}}
-        for combo in [(self.SP_CONT,), (self.SP,), (), (checklist_only, self.SP_CONT)]:
+    def test_a_setup_without_a_task_driver_is_refused(self):
+        """Kyle 11-26: every session has a keeper of the request (now always the task driver). Without one, a long
+        session can lose the request to a summary (a model asked for the bug texts back after 14 summaries)."""
+        for combo in [(self.SP_CONT,), (self.SP,), (), (self.A, self.SP_CONT)]:
             out = self.bad(*combo)
-            self.assertTrue(any("reinsert" in x and "task driver" in x for x in out), (combo, out))
-        self.assertEqual(self.bad(self.A, self.SP_CONT), [])
-        self.assertEqual(self.bad(self.SP, self.TD), [])
+            self.assertTrue(any("needs a task driver" in x for x in out), (combo, out))
+
+    def test_one_setup_and_no_question_offering_another(self):
+        """Kyle 11-28: "we dont need to offer a lighter mode anymore. remove any question that offers it." """
+        k = kit_json()
+        self.assertEqual(C.check(k), [])
+        two = json.loads(json.dumps(k)); two["setups"].append(dict(two["setups"][0], id="other", default=False, name="other"))
+        self.assertTrue(any("exactly one setup" in x for x in C.check(two)), C.check(two))
+        ask = json.loads(json.dumps(k)); ask["setups"][0]["ask"] = "Use the task driver?"
+        self.assertTrue(any("'ask'" in x for x in C.check(ask)), C.check(ask))
+        per = dict(k, model_setups=[{"prefix": "Inkling-2-Mini", "setup": "task-driver"}])
+        self.assertTrue(any("model_setups" in x for x in C.check(per)), C.check(per))
 
 
 class TestCheckKitDriverModes(unittest.TestCase):
-    """A setup may give its task driver per interaction mode (kit.json "modes" on a driver entry): 0.4.1, the tested
-    build, for autonomous; 0.4.2 with only its typed-answer handling on for plan-first and interactive. Every mode then
-    gets exactly one driver, and each mode's plugin list passes the same rules as a setup."""
+    """A setup may give its task driver per interaction mode (kit.json "modes" on a driver entry). Every mode then gets
+    exactly one driver, and each mode's plugin list passes the same rules as a setup."""
     IM = {"name": "im", "file": "plugins/interaction-mode.js", "untested": True, "options": {"default": "autonomous"}}
     D41 = {"file": "plugins/opencode-task-driver-0.4.1.js", "modes": ["autonomous"], "options": {"mode": "focus"}}
     D42 = {"file": "plugins/opencode-task-driver-0.4.2.js", "modes": ["plan-first", "interactive"],
            "options": {"mode": "focus", "doneNotes": False, "notesAnyTask": False, "startGate": False, "leanTools": False, "typedFirstMessage": False}}
 
     def setUp(self):
-        self.SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-2.md"}}
+        self.SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3.md"}}
 
     def bad(self, *plugins):
         out = []; C.check_setup({"id": "x", "plugins": list(plugins)}, out); return out
@@ -203,7 +215,7 @@ class TestCheckKitDriverModes(unittest.TestCase):
 
     def test_a_mode_without_a_driver_or_with_two_is_refused(self):
         out = self.bad(self.SP, self.D41, self.IM)                                     # plan-first / interactive: no driver
-        self.assertTrue(any("plan-first" in x and ("reinsert" in x or "driver" in x) for x in out), out)
+        self.assertTrue(any("plan-first" in x and "needs a task driver" in x for x in out), out)
         out = self.bad(self.SP, self.D41, dict(self.D42, modes=["autonomous", "interactive"]), self.IM)
         self.assertTrue(any("autonomous" in x and "task-driver appears 2 times" in x for x in out), out)
         out = self.bad(self.SP, dict(self.TD_ALL), self.D42, self.IM)                 # a driver for every mode plus another
@@ -220,48 +232,42 @@ class TestCheckKitDriverModes(unittest.TestCase):
         self.assertTrue(any("modes" in x for x in out), out)
 
     def test_each_modes_list_keeps_the_old_rules(self):
-        anchor = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "reinsert"]}}
-        out = self.bad(anchor, self.SP, self.D41, self.D42, self.IM)                 # a driver beside the anchor: in every mode
-        self.assertTrue(any("without the compaction-anchor parts" in x for x in out), out)
+        cont = dict(self.SP, options={"file": "{kit}/prompts/v1-3.md", "continueText": "Continue with the task."})
+        out = self.bad(cont, self.D41, self.D42, self.IM)                             # two takers of the turn after a summary
+        self.assertTrue(any("would both replace the turn after a summary" in x and "interactive" in x for x in out), out)
         out = self.bad(self.SP, self.D41, dict(self.D42, options={"mode": "tasks"}), self.IM)
         self.assertTrue(any("focus mode only" in x and "interactive" in x for x in out), out)
 
 
 class TestKeeperPlugins(unittest.TestCase):
-    """The launcher never starts a session without the compaction plugin or the task driver: if the chosen setup's one
-    cannot be loaded, it uses the other setup (saying so), and if neither can be, it stops before starting anything."""
+    """The launcher never starts a session without the task driver: if the setup's driver (for this mode) cannot be
+    loaded, it stops before starting anything; there is no other setup to fall back to (Kyle 11-28)."""
     KIT_JSON = {"setups": [
-        {"id": "standard", "name": "std", "default": True, "plugins": [
-            {"name": "anchor", "file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "reinsert"]}},
-            {"name": "sp", "file": "plugins/system-prompt.js"}]},
-        {"id": "task-driver", "name": "td", "ask": "?", "plugins": [
+        {"id": "task-driver", "name": "td", "default": True, "plugins": [
             {"name": "sp", "file": "plugins/system-prompt.js"},
             {"name": "driver", "file": "plugins/opencode-task-driver-0.4.1.js", "modes": ["autonomous"]},
             {"name": "driver for answers", "file": "plugins/opencode-task-driver-0.4.2.js", "modes": ["plan-first", "interactive"]}]}]}
 
-    def run_with(self, missing, sid, mode=None):
+    def run_with(self, missing, mode=None):
         have = lambda p, quiet=False: None if p["file"] in missing else "/x/" + p["file"]
         with mock.patch.object(L, "plugin_path", have), mock.patch("builtins.print"):
-            return L.usable_setup(sid, self.KIT_JSON, mode)
+            return L.usable_setup("task-driver", self.KIT_JSON, mode)
 
-    def test_the_chosen_setup_is_kept_when_its_plugins_load(self):
-        self.assertEqual(self.run_with(set(), "task-driver"), "task-driver")
-        self.assertEqual(self.run_with({"plugins/system-prompt.js"}, "standard"), "standard")   # the prompt alone may be missing
+    def test_the_setup_is_kept_when_its_driver_loads(self):
+        self.assertEqual(self.run_with(set()), "task-driver")
+        self.assertEqual(self.run_with({"plugins/system-prompt.js"}), "task-driver")   # the prompt alone may be missing
 
-    def test_a_missing_keeper_switches_to_the_other_setup(self):
-        self.assertEqual(self.run_with({"plugins/opencode-task-driver-0.4.1.js"}, "task-driver"), "standard")
-        self.assertEqual(self.run_with({"plugins/compaction-anchor.js"}, "standard"), "task-driver")
+    def test_a_missing_driver_stops_before_a_session(self):
+        with self.assertRaises(SystemExit) as e:
+            self.run_with({"plugins/opencode-task-driver-0.4.1.js"})
+        self.assertIn("task driver cannot be loaded", str(e.exception))
+        self.assertNotIn("compaction", str(e.exception))
 
     def test_only_the_driver_of_the_sessions_mode_counts(self):
-        """The driver a setup gives each mode: a missing 0.4.2 file matters only to plan-first and interactive."""
         miss = {"plugins/opencode-task-driver-0.4.2.js"}
-        self.assertEqual(self.run_with(miss, "task-driver", "autonomous"), "task-driver")
-        self.assertEqual(self.run_with(miss, "task-driver", "interactive"), "standard")
-        self.assertEqual(self.run_with({"plugins/opencode-task-driver-0.4.1.js"}, "task-driver", "plan-first"), "task-driver")
-
-    def test_neither_keeper_stops_before_a_session(self):
-        with self.assertRaises(SystemExit):
-            self.run_with({"plugins/compaction-anchor.js", "plugins/opencode-task-driver-0.4.1.js"}, "standard")
+        self.assertEqual(self.run_with(miss, "autonomous"), "task-driver")
+        with self.assertRaises(SystemExit): self.run_with(miss, "interactive")
+        self.assertEqual(self.run_with({"plugins/opencode-task-driver-0.4.1.js"}, "plan-first"), "task-driver")
 
     def test_a_prompt_with_a_trailing_newline_is_refused(self):
         with tempfile.TemporaryDirectory() as t, mock.patch.object(C, "KIT", t):
@@ -275,64 +281,57 @@ class TestKeeperPlugins(unittest.TestCase):
 
 
 class TestCheckKitModes(unittest.TestCase):
-    """The interaction-mode plugin rides along in both tested sets, after the system prompt it edits, only with its
-    "untested" marker and the tested mode (autonomous) as its default; it never stands in for the reinsert part or the task
-    driver, and other plugins stay refused."""
-    A, TD = TestCheckKit.A, TestCheckKit.TD
-    SP_CONT = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-2.md", "continueText": "Continue with the task."}}
-    SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-2.md"}}
+    """The interaction-mode plugin rides along in the tested set, after the system prompt it edits, only with its
+    "untested" marker and the tested mode (autonomous) as its default; it never stands in for the task driver, and
+    other plugins stay refused."""
+    SP, SP_CONT, TD, A = TestCheckKit.SP, TestCheckKit.SP_CONT, TestCheckKit.TD, TestCheckKit.A
     IM = {"name": "im", "file": "plugins/interaction-mode.js", "untested": True, "options": {"default": "autonomous"}}
 
     def bad(self, *plugins):
         out = []; C.check_setup({"id": "x", "plugins": list(plugins)}, out); return out
 
-    def test_both_tested_sets_pass_with_it(self):
-        self.assertEqual(self.bad(self.A, self.SP_CONT, self.IM), [])
+    def test_the_tested_set_passes_with_it(self):
         self.assertEqual(self.bad(self.SP, self.TD, self.IM), [])
 
     def test_it_needs_the_untested_marker_and_autonomous_as_default(self):
         for im in (dict(self.IM, untested=None), {k: v for k, v in self.IM.items() if k != "untested"}, dict(self.IM, untested="yes"),
                    dict(self.IM, options={"default": "interactive"}), dict(self.IM, options={"default": "plan-first"}), dict(self.IM, options={})):
-            self.assertTrue(self.bad(self.A, self.SP_CONT, im), im)
+            self.assertTrue(self.bad(self.SP, self.TD, im), im)
 
     def test_it_comes_after_a_prompt_with_a_questions_section(self):
-        out = self.bad(self.A, self.IM, self.SP_CONT)
+        out = self.bad(self.IM, self.SP, self.TD)
         self.assertTrue(any("after system-prompt.js" in x for x in out), out)
-        v11 = dict(self.SP_CONT, options={"file": "{kit}/prompts/v1-1.md", "continueText": "Continue with the task."})   # no Questions section
-        out = self.bad(self.A, v11, self.IM)
+        v11 = dict(self.SP, options={"file": "{kit}/prompts/v1-1.md"})                 # no Questions section
+        out = self.bad(v11, self.TD, self.IM)
         self.assertTrue(any("Questions" in x for x in out), out)
 
     def test_the_old_bad_combinations_stay_refused_with_it(self):
-        slim = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["slim"]}}
-        nsa = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "no-stop-and-ask"]}}
-        for combo in [(slim, self.SP), (self.SP_CONT, self.TD), (self.A, self.SP, self.TD), (self.A, self.TD), (nsa, self.SP_CONT),
-                      (self.SP, self.SP_CONT), (dict(self.TD, options={"mode": "tasks"}), self.SP), (self.SP, {"file": "plugins/something-else.js"}),
-                      ({"file": "plugins/compaction-anchor.js"}, self.SP_CONT), (self.A, self.SP_CONT, self.IM, self.IM)]:
-            self.assertTrue(self.bad(*combo, self.IM), [p.get("options") for p in combo])
+        for combo in [(self.SP_CONT, self.TD), (self.A, self.SP, self.TD), (self.A, self.SP_CONT), (dict(self.TD, options={"mode": "tasks"}), self.SP),
+                      (self.SP, self.TD, {"file": "plugins/something-else.js"}), (self.SP, self.TD, self.IM)]:
+            self.assertTrue(self.bad(*combo, self.IM), [p.get("file") for p in combo])
 
-    def test_it_is_not_the_reinsert_part_or_a_task_driver(self):
+    def test_it_is_not_a_task_driver(self):
         for combo in [(self.IM,), (self.SP_CONT, self.IM), (self.SP, self.IM)]:
             out = self.bad(*combo)
-            self.assertTrue(any("reinsert" in x and "task driver" in x for x in out), (combo, out))
+            self.assertTrue(any("needs a task driver" in x for x in out), (combo, out))
 
     def test_the_untested_marker_does_not_let_other_plugins_in(self):
-        out = self.bad(self.A, self.SP_CONT, {"name": "x", "file": "plugins/something-else.js", "untested": True, "options": {"default": "autonomous"}})
+        out = self.bad(self.SP, self.TD, {"name": "x", "file": "plugins/something-else.js", "untested": True, "options": {"default": "autonomous"}})
         self.assertTrue(any("no tested setup used" in x for x in out), out)
 
-    def test_the_kit_runs_the_tested_prompt_texts_with_the_plugin_last(self):
-        """v1.3 with the task driver (Kyle 11-28: as the lab runs it now), v1.2 in the lighter setup (its tested pairing)."""
-        V13_SHA = "49c05b46b95c83ba0a547c978b715ac2976a9efb76a4573c4399f118e1d5be38"
+    def test_the_kit_runs_the_tested_prompt_text_with_the_plugin_last(self):
+        """v1.3 with the task driver (Kyle 11-28: as the lab runs it now); v1.2 is gone with the lighter setup."""
         with open(os.path.join(KIT, "kit.json")) as f: kit = json.load(f)
+        self.assertEqual(len(kit["setups"]), 1)
         for s in kit["setups"]:
             sp = [p for p in s["plugins"] if p.get("file") == "plugins/system-prompt.js"]
-            want = ("{kit}/prompts/v1-3.md", V13_SHA) if s["id"] == "task-driver" else ("{kit}/prompts/v1-2.md", V12_SHA)
-            self.assertEqual((sp[0]["options"]["file"], sp[0]["prompt_sha256"]), want, s["id"])
+            self.assertEqual((sp[0]["options"]["file"], sp[0]["prompt_sha256"]), ("{kit}/prompts/v1-3.md", V13_SHA), s["id"])
             im = [p for p in s["plugins"] if p.get("file") == "plugins/interaction-mode.js"]
             self.assertEqual(len(im), 1, s["id"])
             self.assertEqual((im[0]["untested"], im[0]["options"]), (True, {"default": "autonomous"}))
             self.assertIs(s["plugins"][-1], im[0])      # last: after the prompt it edits and the task driver's planning block
         import hashlib
-        with open(os.path.join(KIT, "prompts", "v1-2.md"), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), V12_SHA)
+        with open(os.path.join(KIT, "prompts", "v1-3.md"), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), V13_SHA)
 
     def test_its_file_is_checked_for_the_banned_words(self):
         """The plugin's text goes to the model and the repo is public: the whole file, comments included, is checked."""
@@ -1698,92 +1697,6 @@ console.log(JSON.stringify(out));
 """
 
 
-@unittest.skipUnless(shutil.which("node"), "node is not installed")
-class TestCompactionAnchor11(unittest.TestCase):
-    """compaction-anchor v1.1 (Kyle 11-28, approved): after a summary it repeats, word for word, the original request AND
-    what the user typed after it (an answer, a correction), as v1.0 does for the original request only. A session with
-    nothing typed after the first request gets exactly what v1.0 gives (the lab's rows ran v1.0)."""
-    V10 = os.path.join(KIT, "tests", "fixtures", "compaction-anchor-1.0.js")
-    V11 = os.path.join(KIT, "plugins", "compaction-anchor.js")
-    REQUEST = "Fix the two checkout bugs: totals and the coupon field"
-    ANSWER = "Use the store currency for totals, not the browser's"
-
-    @staticmethod
-    def msg(i, role, text=None, compaction=False, summary=False, synthetic=False):
-        parts = [{"id": f"p{i}", "type": "compaction"}] if compaction else [{"id": f"p{i}", "type": "text", "text": text, **({"synthetic": True} if synthetic else {})}]
-        return {"info": {"id": f"m{i}", "sessionID": "s1", "role": role, **({"summary": True} if summary else {})}, "parts": parts}
-
-    def run_plugin(self, file, store, view):
-        with tempfile.TemporaryDirectory() as t:
-            spec = os.path.join(t, "spec.json")
-            with open(spec, "w") as f:
-                json.dump({"tmp": t, "file": file, "parts": ["checklist", "reinsert"], "store": {"s1": store},
-                           "ops": [["compacting", "s1"], ["view", view]]}, f)
-            r = subprocess.run([shutil.which("node"), "--no-warnings", "--input-type=module", "-e", ANCHOR_RUNNER, spec], capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return json.loads(r.stdout)
-
-    def first_text(self, view):
-        return view[0]["parts"][0]["text"]
-
-    def test_the_kit_pins_v11_and_the_fixture_is_v10(self):
-        import hashlib
-        self.assertEqual(hashlib.sha256(open(self.V10, "rb").read()).hexdigest(), "07cf81670923db1ce5a258924556b0b77bdfeb49a7ee7ca395004e3c1baa856a")
-        body = open(self.V11, "rb").read()
-        e = next(p for s in kit_json()["setups"] for p in s["plugins"] if p["file"] == "plugins/compaction-anchor.js")
-        self.assertEqual(hashlib.sha256(body).hexdigest(), e["sha256"])
-        self.assertIn(b'const VERSION = "1.1.1";', body)
-        self.assertIn("v1.1", e["name"])
-
-    def test_an_answer_typed_after_a_summary_comes_back_word_for_word(self):
-        m = self.msg
-        store = [m(1, "user", self.REQUEST), m(2, "assistant", "Which currency should totals use?"),
-                 m(3, "user", compaction=True), m(4, "assistant", "## Objective\nfix two bugs", summary=True),
-                 m(5, "user", "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.", synthetic=True),
-                 m(6, "user", self.ANSWER), m(7, "assistant", "ok"),
-                 m(8, "user", compaction=True), m(9, "assistant", "## Task checklist\n- [in progress] totals", summary=True)]
-        view = [m(8, "user", compaction=True), m(9, "assistant", "## Task checklist\n- [in progress] totals", summary=True),
-                m(10, "user", "Continue with the task.", synthetic=True)]
-        ctx, out = self.run_plugin(self.V11, store, view)
-        text = self.first_text(out)
-        self.assertTrue(text.startswith("My original request, repeated word for word from the start of this conversation:\n\n" + self.REQUEST), text)
-        self.assertIn(self.ANSWER, text)                                        # word for word
-        self.assertNotIn("Continue if you have next steps", text)               # opencode's own turns are not the user's
-        self.assertIn(self.ANSWER, ctx[0])                                       # the summarizer's checklist covers it too
-        # v1.0: the answer is gone after the second summary
-        ctx0, out0 = self.run_plugin(self.V10, store, view)
-        self.assertNotIn(self.ANSWER, self.first_text(out0))
-
-    def test_nothing_typed_after_the_request_is_exactly_v10(self):
-        m = self.msg
-        store = [m(1, "user", self.REQUEST), m(2, "assistant", "working"), m(3, "user", compaction=True),
-                 m(4, "assistant", "## Task checklist\n- [done] totals", summary=True)]
-        view = [m(3, "user", compaction=True), m(4, "assistant", "## Task checklist\n- [done] totals", summary=True),
-                m(5, "user", "Continue with the task.", synthetic=True)]
-        self.assertEqual(self.run_plugin(self.V11, store, view), self.run_plugin(self.V10, store, view))
-
-    def test_the_request_sent_again_is_not_a_later_message(self):
-        """1.1.1: the request typed again word for word (a re-send after an early stop) is the request, already repeated
-        at the top: not added a second time as something written after it."""
-        m = self.msg
-        store = [m(1, "user", self.REQUEST), m(2, "assistant", "done?"), m(3, "user", self.REQUEST + "  "), m(4, "user", self.ANSWER),
-                 m(5, "user", compaction=True), m(6, "assistant", "## Objective\nx", summary=True)]
-        view = [m(5, "user", compaction=True), m(6, "assistant", "## Objective\nx", summary=True), m(7, "user", "Continue with the task.", synthetic=True)]
-        ctx, out = self.run_plugin(self.V11, store, view)
-        text = self.first_text(out)
-        self.assertEqual(text.count(self.REQUEST), 1, text)
-        self.assertIn(self.ANSWER, text)
-
-    def test_an_answer_still_in_view_is_not_repeated(self):
-        """A message typed after the latest summary is still in the conversation as it is: not added twice."""
-        m = self.msg
-        store = [m(1, "user", self.REQUEST), m(2, "assistant", "q"), m(3, "user", compaction=True),
-                 m(4, "assistant", "## Objective\nx", summary=True), m(5, "user", self.ANSWER)]
-        view = [m(3, "user", compaction=True), m(4, "assistant", "## Objective\nx", summary=True), m(5, "user", self.ANSWER)]
-        ctx, out = self.run_plugin(self.V11, store, view)
-        self.assertNotIn(self.ANSWER, self.first_text(out))
-
-
 class TestAtomicChatInkling(unittest.TestCase):
     """Kyle 11-28: AtomicChat's uncensored edit of Inkling 2 Mini, downloadable and selectable as an experimental option
     (never a default or a recommended pick): the same engine and settings as stock Inkling 2 Mini (PolyStrata, full
@@ -1807,7 +1720,7 @@ class TestAtomicChatInkling(unittest.TestCase):
         self.assertNotEqual(a["family"], b["family"])                         # never compared with stock's sizes, never its pick
         self.assertAlmostEqual(a["arena_gb"], 11.59, places=2)                # its routed experts, from the file's header
         self.assertEqual(L.engine_of({"name": self.NAME}), "polystrata")
-        self.assertEqual(L.default_setup_for(self.NAME), "task-driver")        # the per-model setup, as for stock Inkling
+        self.assertEqual(L.the_setup(), "task-driver")                          # the one setup, as for every model
         self.assertNotEqual(L.poly_pack.__code__, None)
         st = {"ram_budget_mib": 12032}
         with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
@@ -2280,7 +2193,7 @@ TYPED = [{"type": "text", "text": "Fix the two bugs"}]
 
 @unittest.skipUnless(NODE, "node is not installed")
 class TestModePlugin(unittest.TestCase):
-    """plugins/interaction-mode.js: autonomous sends the tested v1.2 text exactly; plan-first and interactive (untested)
+    """plugins/interaction-mode.js: autonomous sends the tested v1.3 text exactly; plan-first and interactive (untested)
     replace only its Questions section; plan-first's window ends at the first sign of work; the question tool follows the
     mode; /interactive, /plan-first and /autonomous switch the session."""
     IM = os.path.join(KIT, "plugins", "interaction-mode.js")
@@ -2296,24 +2209,24 @@ class TestModePlugin(unittest.TestCase):
         return json.loads(r.stdout)
 
     def im(self, default): return [self.IM, {"default": default}]
-    def sp(self): return [self.SP, {"file": os.path.join(KIT, "prompts", "v1-2.md"), "continueText": "Continue with the task."}]
+    def sp(self): return [self.SP, {"file": os.path.join(KIT, "prompts", "v1-3.md")}]
 
     @classmethod
     def setUpClass(cls):
-        with open(os.path.join(KIT, "prompts", "v1-2.md")) as f: cls.V12 = f.read()
-        cls.TESTED = cls.V12 + "\n" + ENV_LINES + AGENTS + "Skills provide specialized instructions and workflows for specific tasks."
-        cls.AUTO = cls.V12[cls.V12.index("# Questions\n"):cls.V12.index("\n\n# Plan and track")]
+        with open(os.path.join(KIT, "prompts", "v1-3.md")) as f: cls.V13 = f.read()
+        cls.TESTED = cls.V13 + "\n" + ENV_LINES + AGENTS + "Skills provide specialized instructions and workflows for specific tasks."
+        cls.AUTO = cls.V13[cls.V13.index("# Questions\n"):cls.V13.index("\n\n# Understand before changing")]
 
     def section(self, text):
         """The Questions section of the prompt part (before the environment lines)."""
         head = text[:text.index("You are powered by")]
-        return head[head.index("# Questions\n"):head.index("\n\n# Plan and track")]
+        return head[head.index("# Questions\n"):head.index("\n\n# Understand before changing")]
 
-    def test_autonomous_sends_the_tested_v12_text(self):
+    def test_autonomous_sends_the_tested_v13_text(self):
         ops = [["config", {}], ["chat", "s1", TYPED], ["system", "s1", [MAIN]], ["system", "s1", [TITLE]], ["system", "s1", [SUMMARY]],
                ["before", "s1", "write"], ["idle", "s1"], ["chat", "s1", TYPED], ["system", "s1", [MAIN]], ["key", "s1"]]
         out = self.run_ops([self.sp(), self.im("autonomous")], ops)
-        self.assertEqual(out[2], [self.TESTED])                                  # v1.2 exactly, as the tested sessions get it
+        self.assertEqual(out[2], [self.TESTED])                                  # v1.3 exactly, as the tested sessions get it
         self.assertEqual(out[3:5], [[TITLE], [SUMMARY]])
         self.assertEqual(out[8], [self.TESTED])
         self.assertEqual(out[9], "autonomous")
@@ -2535,16 +2448,18 @@ class TestModeAndDriver(unittest.TestCase):
 
 
 class TestDefaultSetup(unittest.TestCase):
-    """Kyle 11-28: task driver v4.3-2 + the v1.3 prompt is the default setup for every model, as the lab runs them now;
-    v1.2 + the compaction plugin is the lighter one, offered at each start. An answer saved while another setup was the
-    default no longer counts."""
+    """Kyle 11-28: task driver v4.3-2 + the v1.3 prompt for every model, as the lab runs them now, and nothing else:
+    "we dont need to offer a lighter mode anymore. remove any question that offers it." No setup question, and the
+    answers saved for it (per model, Inkling 2 Mini's included) no longer count and are dropped."""
     SHA = "9dfaad443ce8e9c46cf1a07511625c957010c5dc62052fd642423c88566eb673"   # the lab's task-driver-0.4.3-2.js (its v4.3-2 key)
     PROMPT_SHA = "49c05b46b95c83ba0a547c978b715ac2976a9efb76a4573c4399f118e1d5be38"   # the lab's sysprompts/v1-3.md
 
     def test_the_driver_setup_has_v432_and_v13(self):
         k = kit_json()
-        d = next(s for s in k["setups"] if s.get("default"))
-        self.assertEqual((d["id"], d["name"], k["setup"], k.get("model_setups")), ("task-driver", "task driver v4.3-2 + v1.3 prompt", d["name"], None))
+        self.assertEqual(len(k["setups"]), 1)
+        d = k["setups"][0]
+        self.assertEqual((d["id"], d["name"], d.get("default"), k["setup"], k.get("model_setups"), d.get("ask")),
+                         ("task-driver", "task driver v4.3-2 + v1.3 prompt", True, d["name"], None, None))
         files = [p["file"] for p in d["plugins"]]
         self.assertEqual(files, ["plugins/system-prompt.js", "plugins/opencode-task-driver-0.4.3-2.js", "plugins/interaction-mode.js"])
         sp, drv = d["plugins"][0], d["plugins"][1]
@@ -2558,9 +2473,8 @@ class TestDefaultSetup(unittest.TestCase):
         with open(os.path.join(KIT, "prompts", "v1-3.md"), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), self.PROMPT_SHA)
         for old in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js", "plugins/opencode-task-driver-0.4.2-2.js"):
             self.assertFalse(os.path.exists(os.path.join(KIT, old)), old)              # no longer shipped
-        light = next(s for s in k["setups"] if s["id"] == "standard")
-        self.assertIn("lighter setup, without the task driver", light["ask"])
-        self.assertIn("plugins/compaction-anchor.js", [p["file"] for p in light["plugins"]])
+        for gone in ("plugins/compaction-anchor.js", "prompts/v1-2.md", "tests/fixtures/compaction-anchor-1.0.js"):
+            self.assertFalse(os.path.exists(os.path.join(KIT, gone)), gone)
 
     def test_each_session_gets_the_driver_of_its_mode(self):
         for mode, want in (("autonomous", "0.4.3-2"), (None, "0.4.3-2"), ("plan-first", "0.4.3-2"), ("interactive", "0.4.3-2")):
@@ -2570,83 +2484,58 @@ class TestDefaultSetup(unittest.TestCase):
             self.assertTrue(drivers[0][0].endswith(f"/plugins/opencode-task-driver-{want}.js"), (mode, drivers))
             self.assertEqual([f.rsplit("/", 1)[-1] for f, o in cfg["plugin"]],
                              ["system-prompt.js", f"opencode-task-driver-{want}.js", "interaction-mode.js"])
-        cfg = json.loads(L.session_config({"models": {}}, "standard", "interactive"))
-        self.assertFalse(any("task-driver" in f for f, o in cfg["plugin"]))
+        cfg = json.loads(L.session_config({"models": {}}, None, "interactive"))      # no id given: the one setup
+        self.assertEqual(sum("task-driver" in f for f, o in cfg["plugin"]), 1)
 
     def test_the_printed_setup_line_names_the_driver_used(self):
         self.assertEqual(L.setup_label("task-driver", "autonomous"), "task driver v4.3-2 + v1.3 prompt, autonomous")
         self.assertEqual(L.setup_label("task-driver", "interactive"), "task driver v4.3-2 + v1.3 prompt, interactive (untested)")
-        self.assertEqual(L.setup_label("standard", "plan-first"), "v1.2 prompt + checklist + reinsert, plan first (untested)")
+        self.assertEqual(L.setup_label(None, "plan-first"), "task driver v4.3-2 + v1.3 prompt, plan first (untested)")
 
-    def test_an_answer_from_before_the_switch_no_longer_counts(self):
-        """Per model now (Kyle 11-28): the setup a model gets by default, the other one a yes / no question, the answer
-        remembered for that model; an answer given while that model had another default no longer counts."""
+    def test_no_setup_question_and_old_answers_are_dropped(self):
         class TTY:
             def isatty(self): return True
-        asked, answers, saved = [], [], []
-        def fake_yes(q, default=True):
-            asked.append((q, default)); v = answers.pop(0); return default if v is None else v
         INK, B25 = "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
-        st = {"setup": "task-driver", "setup_default": "task-driver"}         # a kit-wide answer from before: no longer counts
-        with mock.patch.object(L.sys, "stdin", TTY()), mock.patch.object(L, "yes", fake_yes), \
+        st = {"setup": "standard", "setup_default": "task-driver", "mode": "autonomous",
+              "models": {INK: {"setup": "standard", "setup_default": "task-driver", "ctx": 262144},
+                         B25: {"setup": "task-driver", "setup_default": "standard"}}}
+        saved = []
+        with mock.patch.object(L.sys, "stdin", TTY()), mock.patch.object(L, "yes", lambda *a, **k: self.fail("asked: " + str(a))), \
+             mock.patch.object(L, "ask", lambda *a, **k: self.fail("asked: " + str(a))), \
              mock.patch.object(L, "save_state", lambda x: saved.append(json.loads(json.dumps(x)))), mock.patch("builtins.print"):
-            answers[:] = [None]; self.assertEqual(L.choose_setup(st, model=B25), "task-driver")   # Enter: the default, for every model
-            answers[:] = [True]; self.assertEqual(L.choose_setup(st, model=B25), "standard")      # the lighter one turned on for it
-            answers[:] = [None]; self.assertEqual(L.choose_setup(st, model=B25), "standard")      # remembered for that model
-            answers[:] = [None]; self.assertEqual(L.choose_setup(st, model=INK), "task-driver")   # Inkling: its own answer
-        self.assertEqual([d for q, d in asked], [False, False, True, False])
-        self.assertTrue(all("task driver" in q.lower() for q, d in asked))
-        self.assertEqual(saved[-1]["models"][B25], {"setup": "standard", "setup_default": "task-driver"})
-        self.assertEqual(L.choose_setup({}, model=B25), "task-driver")                             # no terminal: the default
-        self.assertEqual(L.choose_setup({"models": {B25: {"setup": "standard", "setup_default": "standard"}}}, model=B25), "task-driver")   # from before: no longer counts
-        self.assertEqual(L.choose_setup({"models": {B25: {"setup": "standard", "setup_default": "task-driver"}}}, model=B25), "standard")
+            self.assertEqual(L.the_setup(st), "task-driver")
+            self.assertEqual(L.the_setup(st), "task-driver")
+        self.assertEqual(st, {"mode": "autonomous", "models": {INK: {"ctx": 262144}, B25: {}}})   # Inkling's old answer is gone too
+        self.assertEqual(len(saved), 1)                                         # saved once, when something was dropped
+        self.assertEqual(L.the_setup({}), "task-driver")
+        self.assertEqual(L.the_setup(), "task-driver")
+        self.assertFalse(hasattr(L, "choose_setup") or hasattr(L, "default_setup_for"))
+        with open(os.path.join(KIT, "llm-launch.py")) as f: src = f.read()
+        self.assertNotIn("lighter setup", src)
+        self.assertNotIn("compaction-anchor", src)
 
 
 class TestSetupPerModel(unittest.TestCase):
-    """Kyle 11-28 (the kit mirrors the lab's runs; pending the lab's paired evidence): the lab runs Inkling 2 Mini on
-    task driver v4.2.1 + v1.2 and every other model on v1.2 + the compaction plugin (checklist + reinsert), no driver:
-    under v4.2.1 the weaker models split single bugs into several tasks. The kit's default setup follows the model, and
-    no session ever runs without the driver or the compaction plugin."""
+    """Kyle 11-28: every model, in every mode, runs the one setup: the task driver (with v1.3 and the mode plugin), never
+    without it, never with the compaction plugin."""
     MODELS = ("Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-Q2_K_XL.gguf", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
               "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf", "Qwen3.8-27B-UD-IQ1_S.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
               "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw", None)
 
-    def test_kit_json_names_the_setup_per_model(self):
-        """Kyle 11-28 (later): the driver for every model, as the lab runs them now; the per-model setting stays in the
-        launcher (model_setups) for a later split, empty today."""
-        k = kit_json()
-        d = next(s for s in k["setups"] if s.get("default"))
-        self.assertEqual((d["id"], k["setup"], k.get("model_setups")), ("task-driver", d["name"], None))
+    def test_every_session_has_the_driver_and_never_the_compaction_plugin(self):
         for m in self.MODELS:
-            self.assertEqual(L.default_setup_for(m), "task-driver", m)
-        self.assertEqual(L.default_setup_for("Inkling-2-Mini-UD-Q3_K_XL.gguf", dict(k, model_setups=[{"prefix": "Inkling-2-Mini", "setup": "standard"}])), "standard")
-
-    def test_every_session_has_the_driver_or_the_compaction_plugin(self):
-        for m in self.MODELS:
+            st = {"models": {m: {"setup": "standard", "setup_default": "task-driver"}}} if m else {}
+            with mock.patch.object(L, "save_state", lambda x: None):
+                sid = L.the_setup(st)
             for mode in L.MODES:
-                cfg = json.loads(L.session_config({"models": {}}, L.choose_setup({}, model=m), mode))
+                cfg = json.loads(L.session_config({"models": {}}, sid, mode))
                 files = [f.rsplit("/", 1)[-1] for f, o in cfg["plugin"]]
-                driver = any("task-driver" in f for f in files)
-                anchor = any(f.endswith("/compaction-anchor.js") and "reinsert" in (o.get("parts") or []) for f, o in cfg["plugin"])
-                self.assertTrue(driver != anchor, (m, mode, files))
-                self.assertTrue(driver, (m, mode))                                   # every model: the driver, never the anchor beside it
+                self.assertEqual(files, ["system-prompt.js", "opencode-task-driver-0.4.3-2.js", "interaction-mode.js"], (m, mode))
 
-    def test_check_kit_refuses_a_model_setup_it_cannot_resolve(self):
-        k = kit_json()
-        self.assertEqual(C.check(k), [])
-        k = json.loads(json.dumps(k)); next(s for s in k["setups"] if s.get("default"))["ask"] = "Use the task driver?"
-        bad = dict(k, model_setups=[{"prefix": "Inkling-2-Mini", "setup": "nope"}])
-        self.assertTrue(any("model_setups" in x and "nope" in x for x in C.check(bad)), C.check(bad))
-        bad = dict(k, model_setups=[{"prefix": "", "setup": "task-driver"}])
-        self.assertTrue(any("model_setups" in x for x in C.check(bad)))
-        noask = json.loads(json.dumps(dict(k, model_setups=[{"prefix": "Inkling-2-Mini", "setup": "standard"}])))
-        next(s for s in noask["setups"] if s.get("default")).pop("ask", None)
-        self.assertTrue(any("ask" in x for x in C.check(noask)))                                 # each setup is some model's other choice
-
-    def test_the_launcher_and_attach_pass_the_model(self):
+    def test_the_launcher_and_attach_use_the_one_setup(self):
         import inspect
-        self.assertIn('choose_setup(st, model=model["name"])', inspect.getsource(L.main))
-        self.assertIn("choose_setup(st, model=name)", inspect.getsource(L.attach))
+        self.assertIn("sid = the_setup(st)", inspect.getsource(L.main))
+        self.assertIn("sid = the_setup(st)", inspect.getsource(L.attach))
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -2678,7 +2567,6 @@ class TestSwitchWarning(unittest.TestCase):
         self.assertEqual(opts("task-driver", "autonomous"), {"default": "autonomous"})       # v4.2.1 takes answers in every mode
         self.assertEqual(opts("task-driver", "interactive"), {"default": "interactive"})
         self.assertEqual(opts("task-driver", "plan-first"), {"default": "plan-first"})
-        self.assertEqual(opts("standard", "autonomous"), {"default": "autonomous"})
 
 
 class TestLauncherMode(unittest.TestCase):
@@ -2691,7 +2579,7 @@ class TestLauncherMode(unittest.TestCase):
         return [{k: v for k, v in o.items() if k != "answersAsRequests"} for f, o in cfg["plugin"] if f.endswith("/plugins/interaction-mode.js")]
 
     def test_every_setup_gets_the_plugin_with_the_chosen_mode(self):
-        for sid in ("standard", "task-driver"):
+        for sid in ("task-driver",):
             for mode in ("autonomous", "plan-first", "interactive"):
                 self.assertEqual(self.plugin_opts(sid, mode), [{"default": mode}], (sid, mode))
             self.assertEqual(self.plugin_opts(sid, None), [{"default": "autonomous"}])    # no answer: kit.json's default
