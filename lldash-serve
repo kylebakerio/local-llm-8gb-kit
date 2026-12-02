@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """lldash-serve: start one of this kit's PolyStrata or EXL3 models for LL-Dash, exactly as llm-launch starts it, with no
-questions (2026-12-02, Kyle: LL-Dash's Simple launcher must start her models -- Inkling 2 Mini on PolyStrata among them).
+questions (2026-12-02, Kyle: LL-Dash's Simple launcher must start the kit's engine models too -- Inkling 2 Mini on PolyStrata
+among them).
 
     lldash-serve --model PATH --ctx N --port P [--draft on|off] [--thinking LEVEL] [--small-card] [--check]
 
