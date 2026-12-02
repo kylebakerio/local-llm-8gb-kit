@@ -287,7 +287,7 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 
 **Measuring them on this laptop:** `llm-tune` checks each PolyStrata model with the settings the launcher gives it. PolyStrata starts at any context and only fails when a request grows past what fits, so the check fills the context with one long prompt, then sends two shorter requests, and the context holds only if all three are answered. It checks the model's default context, 131,072 tokens, then 65,536 only if that does not hold. At 131,072 the long prompt takes about 7 minutes of reading at the lab's speed (about 330 tokens a second; this laptop may differ), and it shows how long it has run. It asks first whether to check the larger contexts too (*Also measure up to 262,144 tokens?*: 262,144, then 196,608, 131,072 and 65,536, stopping at the first that holds; about 13 minutes for 262,144), and it checks them anyway for a model where you answered yes to *Use up to 262,144 tokens?* in the launcher. It also measures writing speed for a short prompt and after about 24,000 tokens. The launcher then proposes 131,072, or less if only less held here (and says so), and offers the larger context where it held.
 
-**Not covered yet:** LL-Dash does not start these models, `llm-launch --attach` does not work with them, and images are not offered for them.
+**In LL-Dash:** its Simple launcher starts these models too, through this kit's `lldash-serve`, which starts them exactly as the launcher does (the same run config, RAM budget and checks; Inkling's thinking level from the same five, balanced by default). **Not covered yet:** `llm-launch --attach` does not work with them, and images are not offered for them.
 
 ### EXL3 models (experimental)
 
@@ -313,7 +313,8 @@ EXL3 is a different way of packing a model into fewer bits, run by a different e
   - The K/V cache is 8-bit where it holds the context: estimated up to about 22,500 tokens with MTP off and 13,300 with it on, since only the 4-bit cache has been measured. Above that it is 4-bit.
   - Sampling is set in TabbyAPI's model settings: temperature 1.0, top-p 0.95, top-k 20, min-p 0, presence penalty 0.
   - If the context does not fit, the launcher shows TabbyAPI's error. Try a smaller one.
-- **Not covered yet:** `llm-tune` measures llama.cpp models only, LL-Dash has no profiles for EXL3, and `llm-launch --attach` does not work with it.
+- **In LL-Dash:** the tested EXL3 model gets profiles too (MTP off and on), started through `lldash-serve` as the launcher starts it.
+- **Not covered yet:** `llm-tune` measures llama.cpp models only, and `llm-launch --attach` does not work with it.
 
 ## Measure your own card: llm-tune
 
@@ -391,12 +392,14 @@ The installer:
 - downloads the dashboard from this repo's release and checks it;
 - installs it in `~/llm-lab`;
 - sets it to listen on `127.0.0.1:3000` only, so nothing else on the network can reach it;
-- writes one launch profile for each tested model it finds, with the same settings as the launcher (the K/V cache it would use at that context, and the sampling in full);
+- writes one launch profile for each tested model it finds, with the same settings as the launcher (the K/V cache it would use at that context, and the sampling in full), the PolyStrata and EXL3 models included (LL-Dash starts those through `lldash-serve`, as the launcher would);
+- tells the dashboard where this kit is (`launcher.kit`), so its Simple launcher uses the kit's opencode setup;
 - adds these commands to `~/.local/bin`:
 
 | Command | What it does |
 |---|---|
-| `lldash` | Start the dashboard, then open http://127.0.0.1:3000 and launch a model from the left panel |
+| `lldash` | Start the dashboard, then open http://127.0.0.1:3000 and launch a model from the left panel (Simple: the tested setups, like the launcher; Advanced: every setting) |
+| `lldash-cli launch` | The launcher's questions in LL-Dash: a model, its context, its thinking level, how the agent works; then opencode, and "Stop the model server?" after |
 | `lldash-cli start bonsai2.5-27b-97k` | Start a profile by its name, or the start of it if that is unique, and wait until it is ready |
 | `lldash-cli stop` | Stop it |
 | `lldash-cli profile list` | List the launch profiles: `<model>[-mtp]-<context>k`, for example `bonsai2.5-27b-97k`, `bonsai2.5-27b-mtp-50k`, `ornith1.5-9b-249k` |

@@ -6,12 +6,18 @@ after downloading another model).
 
   - <lab>/dashboard/dashboard.config.json, when there is none: the PrismML llama-server at ~/llama-prism, ~/models,
     the dashboard on 127.0.0.1:3000 only (its API can start programs; nothing else on the network should reach it).
+    Always: "launcher": {"kit": <this folder>} (added to a config that has none), so LL-Dash finds the kit -- its agent
+    setup for opencode and its lldash-serve, which starts the PolyStrata / EXL3 models.
   - <lab>/logs/profiles.json: one profile per tested model file found (Hugging Face downloads and ~/models), with MTP
     on and off where the file has an MTP head, each at the context tested to fit in 8 GB, the K/V cache llm-launch
     would use there (q8_0 where it holds that context, q4_0 where it does not; never f16), the model's own recommended
-    sampling written out in full, and the image projector (when it is next to the model) on the CPU. Profiles you made
-    yourself are kept; ones this script made before are updated. (The mixture-of-experts models run on PolyStrata,
-    which LL-Dash does not start.)
+    sampling written out in full, and the image projector (when it is next to the model) on the CPU. The one llm-launch
+    proposes is marked kitDefault (its MTP default). Profiles you made yourself are kept; ones this script made before
+    are updated.
+  - the mixture-of-experts models the kit runs on PolyStrata (2026-12-02), and the tested EXL3 model: LL-Dash starts
+    them through this kit's lldash-serve (engine "kit"), as llm-launch would -- the default context (kitDefault) and the
+    larger one the lab saw hold, drafting as llm-launch proposes it; for Inkling 2 Mini the thinking level (balanced,
+    0.4, unless LL-Dash's Simple launcher is told another).
 The numbers and settings come from llm-launch.py (the same folder), so the launcher and the dashboard agree."""
 import importlib.util, json, os, re, sys, time
 
@@ -57,6 +63,9 @@ def profiles_for(model):
     fields, rest = sampling_fields(model)
     tuned = L.load_tuned()
     out = {}
+    # the MTP choice llm-launch proposes (choose(): the entry's mtp_default, else on unless MTP leaves no room)
+    tight = bool(rec.get("mtp_off")) and "mtp_on" in rec and not rec["mtp_on"]
+    mtp_default = bool(rec.get("mtp_default", not tight)) and has_mtp
     for mtp in ([True, False] if has_mtp else [False]):
         ctx = rec.get("mtp_on" if mtp else "mtp_off")
         if not ctx: continue
@@ -64,7 +73,7 @@ def profiles_for(model):
         cfg = {"modelPath": model["path"], "build": "prism", "ctx": ctx, "ngl": 999, "port": 8080, "devices": [],
                "fa": True, "cacheK": kv, "cacheV": kv, "jinja": True, "verbosity": 3,
                "argString": " ".join(["-np", "1", "-fit", "off"] + rest),
-               "note": TAG, **fields}
+               "note": TAG, "kitDefault": mtp == mtp_default, **fields}
         if mtp:
             n = next((v for k, v in L.DRAFT_N.items() if model["name"].startswith(k)), 2)
             cfg.update(specType="draft-mtp", specDraftNMax=n, specDraftNMin=0)
@@ -76,6 +85,43 @@ def profiles_for(model):
     return out
 
 
+def kit_engine_profiles(model, st=None):
+    """Profiles LL-Dash starts through lldash-serve (engine "kit"): a PolyStrata model at its default context (the one
+    llm-launch proposes) and the larger one the lab saw hold, drafting as llm-launch proposes it, Inkling's thinking level
+    balanced; the tested EXL3 model with MTP off and on at the contexts the lab measured. {} for anything else."""
+    st = st if st is not None else L.load_state()
+    out = {}
+    if model.get("engine") == "exl3":
+        rec = L.EXL3_RECOMMENDED.get(model["exl3"]["sig"])
+        if not rec: return {}
+        has = bool(model["exl3"]["mtp"]); dflt = bool(rec.get("mtp_default", True)) and has
+        for mtp in ([False, True] if has else [False]):
+            ctx = (rec.get("ctx") or {}).get("mtp_on" if mtp else "mtp_off")
+            if not ctx: continue
+            out[f"{L.model_id(model['name'])}{'-mtp' if mtp else ''}-{ctx // 1000}k"] = {
+                "engine": "kit", "kitEngine": "exl3", "modelPath": model["path"], "ctx": ctx, "draft": mtp, "port": 8080,
+                "note": TAG, "kitDefault": mtp == dflt}
+        return out
+    info = L.POLY.get(model["name"])
+    if not info: return {}
+    c = L.poly_default_config(st, model)
+    base = L.poly_default_ctx(model, {"mtp": c["mtp"]})
+    more = L.poly_larger_ctx(model, {"mtp": c["mtp"]})
+    for ctx, dflt in [(base, True)] + ([(more, False)] if more else []):
+        cfg = {"engine": "kit", "kitEngine": "polystrata", "modelPath": model["path"], "ctx": ctx, "draft": bool(c["mtp"]),
+               "port": 8080, "kv": info["kv"], "note": TAG, "kitDefault": dflt}
+        if info.get("thinking"): cfg["thinking"] = L.THINKING_DEFAULT
+        out[f"{L.model_id(model['name'])}-{ctx // 1000}k"] = cfg
+    return out
+
+
+def kit_launcher(cfg):
+    """dashboard.config.json with "launcher": {"kit": <this folder>} where it names none (its other keys as they are)."""
+    lau = cfg.get("launcher") if isinstance(cfg.get("launcher"), dict) else {}
+    if lau.get("kit") is not None: return cfg, False
+    return dict(cfg, launcher=dict(lau, kit=HERE)), True
+
+
 def main():
     lab = os.path.expanduser(sys.argv[sys.argv.index("--lab") + 1] if "--lab" in sys.argv else "~/llm-lab")
     dash, logs = os.path.join(lab, "dashboard"), os.path.join(lab, "logs")
@@ -84,9 +130,19 @@ def main():
     if not os.path.exists(cfg_file):
         server = L.find_server(L.load_state())
         cfg = {"listenHost": "127.0.0.1", "port": 3000, "modelsRoot": "~/models",
-               "llamaServerBuilds": [{"id": "prism", "label": "PrismML llama.cpp", "path": server}]}
+               "llamaServerBuilds": [{"id": "prism", "label": "PrismML llama.cpp", "path": server}], "launcher": {"kit": HERE}}
         with open(cfg_file, "w") as f: json.dump(cfg, f, indent=2)
         print(f"wrote {cfg_file} (llama-server: {server})")
+    else:
+        try:
+            with open(cfg_file) as f: cfg = json.load(f)
+        except (OSError, ValueError): cfg = None
+        if isinstance(cfg, dict):
+            cfg, changed = kit_launcher(cfg)
+            if changed:
+                with open(cfg_file + ".tmp", "w") as f: json.dump(cfg, f, indent=2)
+                os.replace(cfg_file + ".tmp", cfg_file)
+                print(f"{cfg_file}: launcher.kit = {HERE} (LL-Dash finds the kit's agent setup and its lldash-serve there)")
     pf = os.path.join(logs, "profiles.json")
     try: doc = json.load(open(pf))
     except (OSError, ValueError): doc = {"version": 3, "profiles": {}}
@@ -94,8 +150,9 @@ def main():
     for k in [k for k, v in profs.items() if (v.get("config") or {}).get("note") == TAG]: del profs[k]
     now = int(time.time() * 1000); made = []
     chosen = {}
-    for m in L.scan_models(L.load_state()):
-        for label, c in profiles_for(m).items():
+    st = L.load_state()
+    for m in L.scan_models(st):
+        for label, c in {**profiles_for(m), **kit_engine_profiles(m, st)}.items():
             # one profile per model and MTP choice: a file with an MTP head run with MTP off is the same as the plain file
             # (and a tested file wins over an inferred one: PTQ1_0 over PQ2_0 / Q2_0 for Bonsai 2 9B)
             if label in chosen:

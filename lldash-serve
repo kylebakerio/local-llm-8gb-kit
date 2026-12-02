@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""lldash-serve: start one of this kit's PolyStrata or EXL3 models for LL-Dash, exactly as llm-launch starts it, with no
+questions (2026-12-02, Kyle: LL-Dash's Simple launcher must start her models -- Inkling 2 Mini on PolyStrata among them).
+
+    lldash-serve --model PATH --ctx N --port P [--draft on|off] [--thinking LEVEL] [--small-card] [--check]
+
+LL-Dash runs this file (its /api/start allows it by its exact path, found through the kit) for a launch profile whose
+engine is "kit"; make-profiles.py writes those profiles. It uses llm-launch.py's own pieces: the model's PolyStrata run
+config (poly_default_config + poly_config: the RAM budget you chose in llm-launch, the K/V cache, the maker's sampling,
+drafting, the thinking level as a number) or TabbyAPI's config.yml (exl3_config), the same start (start_poly /
+start_exl3, the log in ~/.cache/llm-launch/), the same checks (it answers, it loaded, PolyStrata put some of the model on
+the GPU -- never run on the CPU -- and a warm-up request), and the same stop. What it prints is for LL-Dash's log view:
+"load_model: loading model ..." when it starts, "ready: http://127.0.0.1:<port>" once the model answers, and on a failure
+llm-launch's explanation with a last "error: ..." line. SIGTERM (LL-Dash's Stop) stops the engine and everything it started.
+
+Only the kit's models: a .gguf the kit runs on PolyStrata (llm-launch.py POLY), or an EXL3 model folder. A llama.cpp
+model is started by LL-Dash itself. --thinking only for a model whose template takes a level (Inkling 2 Mini): low 0.2,
+balanced 0.4 (the default, as tested; always sent as a number), medium 0.7, high 0.9, max 0.99. --check prints what
+would run and starts nothing. Python 3.8+, standard library only."""
+import argparse, importlib.util, json, os, signal, sys, threading, time
+
+KIT = os.path.dirname(os.path.realpath(__file__))
+spec = importlib.util.spec_from_file_location("llm_launch", os.path.join(KIT, "llm-launch.py"))
+L = importlib.util.module_from_spec(spec); spec.loader.exec_module(L)
+
+STOP_WAIT_S = 2.5          # LL-Dash escalates to SIGKILL after 3 s: the engine's group is stopped well inside that
+
+
+def fail(msg, code=2):
+    print(f"error: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def model_of(path):
+    """llm-launch's model record for a path (scan_models' shape), with its engine: 'polystrata' or 'exl3'."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if os.path.isdir(path):
+        info = L.exl3_info(path)
+        if not info: fail(f"{path} is not an EXL3 model folder (its config.json says no quant_method exl3)")
+        return {"path": path, "name": os.path.basename(path.rstrip("/")), "repo": "", "size": info["size"], "dir": path, "engine": "exl3", "exl3": info}
+    if not os.path.isfile(path): fail(f"no model file at {path}")
+    name = os.path.basename(path)
+    if name not in L.POLY:
+        fail(f"{name} is not one of the kit's PolyStrata models (llm-launch.py POLY); LL-Dash starts llama.cpp models itself")
+    return {"path": path, "name": name, "repo": "", "size": os.path.getsize(path), "dir": os.path.dirname(path)}
+
+
+def on_off(v):
+    if v is None: return None
+    if v in ("on", "yes", "true", "1"): return True
+    if v in ("off", "no", "false", "0"): return False
+    fail(f"--draft {v}: on or off")
+
+
+def poly_launch_config(model, ctx, draft, thinking, small):
+    """llm-launch's PolyStrata config for this model, as choose_poly would leave it with these answers."""
+    info = L.POLY[model["name"]]
+    c = L.poly_default_config(L.load_state(), model)
+    if draft is not None:
+        path = L.poly_draft_file(model)
+        if draft and info["draft_kind"] == "file" and not path:
+            fail(f"its draft model file, {info['draft_file'][0]}, is not next to it: drafting on needs it (llm-launch --download)")
+        c["mtp"], c["draft_path"] = draft, (path if draft else None)
+    if small and not info.get("small_card"): fail("this model has no small-card settings")
+    c["small_card"] = bool(small)
+    c["key"] = L.poly_tune_key(c["mtp"], c["small_card"])
+    native = L.gguf_meta(model["path"]).get("context_length")
+    c["ctx"] = min(ctx, native) if native else ctx
+    if info.get("thinking"):
+        c["thinking"] = L.thinking_level(thinking) if thinking is not None else L.THINKING_DEFAULT
+        if not c["thinking"]: fail(f"--thinking {thinking}: " + ", ".join(n for n, _, _ in L.THINKING))
+    elif thinking is not None:
+        fail(f"{info['family']} takes no thinking level")
+    return c
+
+
+def exl3_launch_config(model, ctx, draft):
+    """llm-launch's EXL3 config (choose_exl3's rules): MTP where the model has a head (the entry's default), the context a
+    multiple of 256, the 8-bit cache where it holds the context, else the entry's 4,4."""
+    info = model["exl3"]; rec = L.EXL3_RECOMMENDED.get(info["sig"]) or {}
+    mtp = bool(info["mtp"]) and (draft if draft is not None else rec.get("mtp_default", True))
+    if draft and not info["mtp"]: fail("this EXL3 model has no MTP head")
+    native = info.get("native")
+    ctx = (min(ctx, native) if native else ctx) // 256 * 256
+    lim8 = (rec.get("ctx8") or {}).get("mtp_on" if mtp else "mtp_off")
+    cache_mode = L.EXL3_CACHE_HI if (not rec or (lim8 and ctx <= lim8)) else rec.get("cache_mode", "4,4")
+    return {"mtp": mtp, "proj": None, "proj_gpu": False, "ctx": ctx, "key": f"engine=exl3,mtp={'on' if mtp else 'off'}",
+            "draft_n": rec.get("draft_n", 2), "cache_mode": cache_mode, "engine": "exl3"}
+
+
+def describe(model, c, exl):
+    if exl:
+        return f"EXL3 (TabbyAPI): {model['name']}, {c['ctx']:,} tokens, MTP {'on' if c['mtp'] else 'off'}, K/V {c['cache_mode']} bits"
+    info = L.POLY[model["name"]]
+    eff = L.thinking_effort(model["name"], c)
+    return (f"PolyStrata: {info['family']} {info['size']}, {c['ctx']:,} tokens, drafting {'on' if c['mtp'] else 'off'}, K/V {info['kv']}"
+            + (", small-card settings" if c.get("small_card") else "") + (f", thinking {c['thinking']} ({eff})" if eff is not None else ""))
+
+
+class Follow(threading.Thread):
+    """Copies what the engine writes to its log files onto stdout, as it is written (LL-Dash's log view reads stdout)."""
+    def __init__(self, files):
+        super().__init__(daemon=True)
+        self.files, self.pos, self.done = list(files), {}, threading.Event()
+
+    def pump(self):
+        for f in self.files:
+            if not f: continue
+            try:
+                with open(f, errors="replace") as fh:
+                    fh.seek(self.pos.get(f, 0)); text = fh.read(); self.pos[f] = fh.tell()
+            except OSError: continue
+            if text: sys.stdout.write(text); sys.stdout.flush()
+
+    def run(self):
+        while not self.done.is_set():
+            self.pump(); time.sleep(0.25)
+        self.pump()
+
+
+def stop(p):
+    """The engine and everything it started (its own process group, as llm-launch starts it), quickly."""
+    if p is None or p.poll() is not None: return
+    try: os.killpg(p.pid, signal.SIGTERM)
+    except Exception: return
+    t0 = time.time()
+    while p.poll() is None and time.time() - t0 < STOP_WAIT_S: time.sleep(0.1)
+    if p.poll() is None:
+        try: os.killpg(p.pid, signal.SIGKILL)
+        except Exception: pass
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="lldash-serve", description="Start one of the kit's PolyStrata / EXL3 models for LL-Dash, as llm-launch does.")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--ctx", required=True, type=int)
+    ap.add_argument("--port", required=True, type=int)
+    ap.add_argument("--draft", choices=["on", "off"], default=None)
+    ap.add_argument("--thinking", default=None)
+    ap.add_argument("--small-card", action="store_true")
+    ap.add_argument("--check", action="store_true")
+    a = ap.parse_args(argv)
+    try: sys.stdout.reconfigure(line_buffering=True)
+    except Exception: pass
+    if a.ctx < 2048: fail("--ctx: 2048 or more")
+    if not (1024 <= a.port <= 65535): fail("--port: 1024 to 65535")
+    model = model_of(a.model)
+    exl = model.get("engine") == "exl3"
+    if exl and a.thinking is not None: fail("an EXL3 model takes no thinking level here")
+    if exl and a.small_card: fail("an EXL3 model has no small-card settings")
+    c = exl3_launch_config(model, a.ctx, on_off(a.draft)) if exl else poly_launch_config(model, a.ctx, on_off(a.draft), a.thinking, a.small_card)
+    if a.check:
+        print(describe(model, c, exl))
+        print(json.dumps(L.exl3_config(model, c["ctx"], c["mtp"], c["draft_n"], c["cache_mode"], a.port) if exl
+                         else L.poly_config(model, c, a.port, "<the model's tokenizer pack>", "<engine.log>"), indent=1))
+        return 0
+    if exl and not L.exl3_installed(): fail(f"the EXL3 engine is not installed: bash {os.path.join(KIT, 'install-exl3.sh')}")
+    if not exl and not L.poly_installed(): fail(f"PolyStrata is not installed: bash {os.path.join(KIT, 'install-polystrata.sh')}")
+
+    os.makedirs(L.LOG_DIR, exist_ok=True)
+    log = os.path.join(L.LOG_DIR, f"{'tabbyapi' if exl else 'polystrata'}-{time.strftime('%Y%m%d-%H%M%S')}.log")
+    print(f"load_model: loading model '{model['path']}'")
+    print(describe(model, c, exl) + f" (port {a.port}; log: {log})")
+    p = [None]
+    def on_signal(signum, _frame):
+        stop(p[0]); sys.exit(128 + signum)
+    for sg in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP): signal.signal(sg, on_signal)
+    p[0], _ = L.start_exl3(model, c, a.port, log) if exl else L.start_poly(model, c, a.port, log)
+    if p[0] is None: fail("PolyStrata could not prepare the model (its tokenizer, from the model file)", 1)
+    follow = Follow([log, getattr(p[0], "engine_log", None)]); follow.start()
+    up = L.server_up(p[0], a.port, c, exl, not exl)
+    if up != "ok":
+        follow.done.set(); follow.join(2)
+        stop(p[0])
+        if up == "failed": (L.explain_exl3_failure if exl else L.explain_poly_failure)(log, c)
+        try: errs = [l for l in open(log, errors="replace").read().splitlines() if L.ERR.search(l)]
+        except OSError: errs = []
+        why = "it loaded without the graphics card" if up == "no-gpu" else (errs[-1].strip()[-200:] if errs else "see the log above")
+        print(f"error: {'the EXL3 engine' if exl else 'PolyStrata'} did not start: {why}", file=sys.stderr, flush=True)
+        return 1
+    print(f"ready: http://127.0.0.1:{a.port}", flush=True)
+    rc = p[0].wait()
+    follow.done.set(); follow.join(2)
+    print(f"error: the engine stopped (exit {rc}); its log: {log}", file=sys.stderr, flush=True)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

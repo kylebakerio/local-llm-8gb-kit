@@ -3149,3 +3149,115 @@ class TestLauncherMode(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLldashServe(unittest.TestCase):
+    """lldash-serve (2026-12-02): LL-Dash's Simple launcher starts the kit's PolyStrata / EXL3 models through it, exactly
+    as llm-launch starts them -- the same run config (RAM budget, K/V, sampling, drafting, the thinking level as a number:
+    balanced 0.4 unless told another), the same start and checks, no questions. And make-profiles.py writes the profiles
+    LL-Dash starts that way, plus "launcher": {"kit": ...} so LL-Dash finds the kit."""
+    INK = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+
+    def setUp(self):
+        import importlib.machinery
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+        loader = importlib.machinery.SourceFileLoader("lldash_serve", os.path.join(KIT, "lldash-serve"))
+        spec = importlib.util.spec_from_loader("lldash_serve", loader)
+        self.S = importlib.util.module_from_spec(spec); loader.exec_module(self.S)
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def model(self, name=INK, native=262144):
+        return write_gguf(os.path.join(self.t, name), {"token_embd.weight": MIB}, {"general.architecture": "x", "x.context_length": native})
+
+    def run_main(self, argv):
+        import io, contextlib
+        out, err = io.StringIO(), io.StringIO()
+        code = None
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+             mock.patch.object(self.S.L, "load_state", lambda: {"ram_budget_mib": 12032}), \
+             mock.patch.object(self.S.L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            try: code = self.S.main(argv)
+            except SystemExit as e: code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_check_writes_llm_launchs_run_config_with_the_thinking_level_as_a_number(self):
+        p = self.model()
+        code, out, _ = self.run_main(["--model", p, "--ctx", "131072", "--port", "8190", "--check"])
+        self.assertEqual(code, 0)
+        cfg = json.loads(out[out.index("{"):])
+        self.assertEqual(cfg["reasoning_effort"], 0.4)                       # balanced, sent explicitly
+        self.assertNotIn("--draft-model", cfg["args"])                       # drafting off: llm-launch's default for Inkling
+        self.assertEqual(cfg["args"][cfg["args"].index("--max-context") + 1], "131072")
+        self.assertEqual((cfg["port"], cfg["host"], cfg["answer_room"]), (8190, "127.0.0.1", False))
+        self.assertIn("thinking balanced (0.4)", out)
+        for level, want in (("low", 0.2), ("medium", 0.7), ("high", 0.9), ("max", 0.99)):
+            code, out, _ = self.run_main(["--model", p, "--ctx", "131072", "--port", "8190", "--thinking", level, "--check"])
+            self.assertEqual(json.loads(out[out.index("{"):])["reasoning_effort"], want, level)
+        code, _, err = self.run_main(["--model", p, "--ctx", "131072", "--port", "8190", "--thinking", "huge", "--check"])
+        self.assertEqual(code, 2); self.assertIn("low, balanced, medium, high, max", err)
+
+    def test_only_the_kits_engine_models(self):
+        bonsai = write_gguf(os.path.join(self.t, "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"), {"token_embd.weight": MIB}, {"general.architecture": "qwen3"})
+        code, _, err = self.run_main(["--model", bonsai, "--ctx", "65536", "--port", "8190", "--check"])
+        self.assertEqual(code, 2); self.assertIn("LL-Dash starts llama.cpp models itself", err)
+        code, _, err = self.run_main(["--model", os.path.join(self.t, "nothing.gguf"), "--ctx", "65536", "--port", "8190", "--check"])
+        self.assertEqual(code, 2); self.assertIn("no model file", err)
+        q = self.model("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf")
+        code, _, err = self.run_main(["--model", q, "--ctx", "65536", "--port", "8190", "--thinking", "high", "--check"])
+        self.assertEqual(code, 2); self.assertIn("takes no thinking level", err)
+        code, _, err = self.run_main(["--model", self.model(), "--ctx", "131072", "--port", "8190"])
+        self.assertEqual(code, 2); self.assertIn("PolyStrata is not installed", err)      # nothing started without it
+
+    def test_a_start_says_loading_then_ready_on_its_port_and_a_failure_ends_with_one_error_line(self):
+        p = self.model()
+        class FakeP:
+            pid, engine_log = 999999, None
+            def poll(self): return 0
+            def wait(self): return 0
+        started, stopped = [], []
+        def start_poly(model, c, port, log):
+            started.append((model["name"], c["ctx"], c["thinking"], port)); return FakeP(), ["argv"]
+        for up, code_want in (("ok", 1), ("failed", 1)):
+            with mock.patch.object(self.S.L, "poly_installed", lambda: True), mock.patch.object(self.S.L, "start_poly", start_poly), \
+                 mock.patch.object(self.S.L, "server_up", lambda *a, **k: up), mock.patch.object(self.S.L, "LOG_DIR", self.t), \
+                 mock.patch.object(self.S.L, "explain_poly_failure", lambda log, c: print("PolyStrata did not start. (explained)")), \
+                 mock.patch.object(self.S, "stop", lambda q: stopped.append(up)):
+                code, out, err = self.run_main(["--model", p, "--ctx", "131072", "--port", "8191", "--thinking", "high"])
+            self.assertEqual(code, code_want)
+            self.assertTrue(out.startswith(f"load_model: loading model '{p}'"))
+            if up == "ok":
+                self.assertIn("ready: http://127.0.0.1:8191\n", out)
+                self.assertIn("error: the engine stopped", err)               # it ended on its own: said so
+            else:
+                self.assertNotIn("ready:", out)
+                self.assertEqual(err.strip().splitlines()[-1], "error: PolyStrata did not start: see the log above")
+                self.assertEqual(stopped[-1], "failed")
+        self.assertEqual(started[0], (self.INK, 131072, "high", 8191))
+
+    def test_stop_ends_the_engines_whole_group_inside_three_seconds(self):
+        q = subprocess.Popen(["sh", "-c", "trap '' TERM; sleep 30 & sleep 30"], start_new_session=True)
+        t0 = __import__("time").time()
+        self.S.stop(q)
+        self.assertIsNotNone(q.poll())
+        self.assertLess(__import__("time").time() - t0, 3.0)
+
+    def test_make_profiles_writes_the_kit_engine_profiles_and_launcher_kit(self):
+        P = load("make_profiles", "make-profiles.py")
+        p = self.model()
+        with mock.patch.object(P.L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            profs = P.kit_engine_profiles({"path": p, "name": self.INK, "dir": self.t}, {"ram_budget_mib": 12032})
+        self.assertEqual({k: (v["engine"], v["kitEngine"], v["ctx"], v["draft"], v["kitDefault"], v.get("thinking")) for k, v in profs.items()},
+                         {"inkling-2-mini-ud-q3-k-xl-131k": ("kit", "polystrata", 131072, False, True, "balanced"),
+                          "inkling-2-mini-ud-q3-k-xl-262k": ("kit", "polystrata", 262144, False, False, "balanced")})
+        self.assertEqual(P.kit_engine_profiles({"path": "/x/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "dir": "/x"}, {}), {})
+        cfg, changed = P.kit_launcher({"port": 3000, "launcher": {"default": "simple"}})
+        self.assertTrue(changed)
+        self.assertEqual(cfg, {"port": 3000, "launcher": {"default": "simple", "kit": KIT}})
+        self.assertEqual(P.kit_launcher(cfg), (cfg, False))                 # already named: left as it is
+        # the llama.cpp presets: the one llm-launch proposes is marked
+        for name in ("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",):
+            q = write_gguf(os.path.join(self.t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen3", "qwen3.nextn_predict_layers": 1})
+            with mock.patch.object(P.L, "load_tuned", lambda: {}), mock.patch.object(P.L, "load_state", lambda: {}):
+                lp = P.profiles_for({"path": q, "name": name, "dir": self.t})
+        self.assertEqual({k: v["kitDefault"] for k, v in lp.items()}, {"bonsai2.5-27b-mtp-50k": False, "bonsai2.5-27b-97k": True})
