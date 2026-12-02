@@ -7,9 +7,9 @@
 set -euo pipefail
 KIT=$(cd "$(dirname "$0")" && pwd)
 LAB=${LLDASH_HOME:-$HOME/llm-lab}
-REL=lldash-20261124
-BUNDLE=lldash-dashboard-20261124.tar.gz
-SHA=17633880f96f5e7278fba585310ba072b87f1eea7be416ce194fbf011144aad4
+REL=lldash-20261202
+BUNDLE=lldash-dashboard-20261202.tar.gz
+SHA=7fd5880f9e4a50b72279cbe12fdc527f7270e055aeb1cb5acc5227088723ba3c
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
@@ -60,6 +60,8 @@ cat <<EOF
   lldash                      start the dashboard, then open http://127.0.0.1:3000 (launch models from its left panel)
   lldash-cli start bonsai2.5-27b-97k   start a profile (name or unique start of it), wait until ready; lldash-cli stop
   lldash-cli profile list     the launch profiles
+  lldash-cli setup            a password, use from your phone or another computer (Tailscale or Cloudflare), agent chats
+                              (or open http://127.0.0.1:3000/setup on this computer); guide: $LAB/dashboard/docs/REMOTE-ACCESS-AND-AGENTS.md
   llm-launch --attach         open opencode on the model the dashboard is serving (same opencode setup as llm-launch)
   llm-launch                  the launcher on its own, no dashboard needed
 After downloading another model: python3 $KIT/make-profiles.py   (adds its profile)

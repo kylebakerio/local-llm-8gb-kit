@@ -404,6 +404,14 @@ The installer:
 
 After downloading another tested model, run `python3 ~/local-llm-8gb-kit/make-profiles.py` to add its profile.
 
+**Using it from your phone or another computer, and agent chats.** Run `lldash-cli setup` (or open
+http://127.0.0.1:3000/setup on this computer). It asks a few questions: it sets a password for the dashboard, lets you
+reach it from your other devices with Tailscale (no domain needed; it then checks the dashboard answers there and asks
+for its password), and turns on agent chats (an AI agent working in folders you choose, from the dashboard's chat). The
+step-by-step guide: `~/llm-lab/dashboard/docs/REMOTE-ACCESS-AND-AGENTS.md`. A web address on your own domain
+(Cloudflare) is optional and advanced: its section 4, by hand. Until you set it up, the dashboard stays on this
+computer only.
+
 ## What was measured (8 GB, q4_0 K/V cache, PrismML llama.cpp)
 
 The test GPU (an RTX 3060, the same Ampere generation as the 3070 Laptop) was held to what the laptop's 8 GB card has free. Since 11-27 that limit is calibrated to the laptop: 7,790 MiB on the 3060, where `llm-tune` reproduces what the laptop itself measured for Bonsai 2.5 27B (held 100,352, suggested 97,280, MTP off). Bonsai 2.5 27B, its Uncensored edit and the Qwen3.8-27B 1-bit files were measured in that limit, with prism-b12232. Ornith 1.5 9B and Bonsai 2 9B were measured earlier, under a tighter limit (an 8 GB card less a 200 MB safety margin, prism-b12178), so their numbers are on the low side.
