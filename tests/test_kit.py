@@ -1282,9 +1282,10 @@ class TestPolyStrata(unittest.TestCase):
 
 class TestThinkingLevel(unittest.TestCase):
     """Kyle 12-01: "enable selecting thinking level for inkling". Inkling 2 Mini (stock and Uncensored) gets a question
-    and a flag: low 0.2, balanced 0.4 (default, as tested: the kit writes nothing, as before), medium 0.7, high 0.9 (the
-    model's own default), max 0.99. The level goes into PolyStrata's run config as a number ("reasoning_effort"); no
-    other model is asked, and none gets it, whatever was saved."""
+    and a flag: low 0.2, balanced 0.4 (default, as tested), medium 0.7, high 0.9 (the model's own default), max 0.99.
+    The level always goes into PolyStrata's run config as a number ("reasoning_effort"), balanced too (Kyle 12-01: 0.4
+    on every file, not PolyStrata's per-file default); no other model is asked, and none gets it, whatever was saved.
+    llm-launch --thinking LEVEL is used for that start and kept as the default; the question pre-selects it."""
     setUp, tearDown, install, model = TestPolyStrata.setUp, TestPolyStrata.tearDown, TestPolyStrata.install, TestPolyStrata.model
     INK = ("Inkling-2-Mini-UD-Q2_K_XL.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-Q4_K_XL.gguf", "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf")
     C = {"ctx": 131072, "experts_mib": None, "small_card": False, "mtp": False, "draft_path": None}
@@ -1317,21 +1318,23 @@ class TestThinkingLevel(unittest.TestCase):
         self.install()
         for name in self.INK:
             m = self.model(name)
-            before = L.poly_config(m, self.C, 8090, "/p/pack", "/p/engine.log")             # no level at all: as the kit wrote it before
-            self.assertNotIn("reasoning_effort", before)
+            before = L.poly_config(m, self.C, 8090, "/p/pack", "/p/engine.log")             # no level at all: balanced
+            self.assertEqual(before["reasoning_effort"], 0.4, name)
             for level, val, _ in L.THINKING:
                 cfg = L.poly_config(m, dict(self.C, thinking=level), 8090, "/p/pack", "/p/engine.log")
-                if level == "balanced":
-                    self.assertEqual(cfg, before, name)                                   # balanced: PolyStrata's own default, as tested
-                    continue
+                if level == "balanced": self.assertEqual(cfg, before, name)               # 0.4 written, on every file
                 self.assertEqual(cfg["reasoning_effort"], val, (name, level))
                 self.assertIs(type(cfg["reasoning_effort"]), float)                       # a number, never a name PolyStrata could remap
                 self.assertIn(f'"reasoning_effort": {val}', json.dumps(cfg))
-                self.assertEqual({k: v for k, v in cfg.items() if k != "reasoning_effort"}, before, (name, level))   # nothing else changes
+                rest = lambda x: {k: v for k, v in x.items() if k != "reasoning_effort"}
+                self.assertEqual(rest(cfg), rest(before), (name, level))                  # nothing else changes
                 self.assertIs(cfg["answer_room"], False)
-        c = L.poly_default_config({"ram_budget_mib": 12032}, self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"))   # llm-tune's: as before
+        c = L.poly_default_config({"ram_budget_mib": 12032}, self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"))   # llm-tune's: balanced
         self.assertNotIn("thinking", c)
-        self.assertNotIn("reasoning_effort", L.poly_config(self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"), dict(c, ctx=131072), 8090, "/p", "/p/l"))
+        self.assertEqual(L.poly_config(self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"), dict(c, ctx=131072), 8090, "/p", "/p/l")["reasoning_effort"], 0.4)
+        for name, info in L.POLY.items():                                                    # the other models: never written
+            if not info.get("thinking"):
+                self.assertNotIn("reasoning_effort", L.poly_config(self.model(name), self.C, 8090, "/p", "/p/l"), name)
         self.assertNotIn("thinking", L.poly_tune_key(False) + L.poly_tune_key(True, True))    # saved contexts and measurements keep their keys
 
     def test_only_inkling_is_asked_and_only_inkling_gets_it(self):
@@ -1360,7 +1363,7 @@ class TestThinkingLevel(unittest.TestCase):
         st = {"ram_budget_mib": self.budget}
         c, asked, printed = self.choose(st, m)
         self.assertEqual((c["thinking"], st["thinking"], [d for q, d in asked if q == "Thinking"]), ("balanced", "balanced", ["balanced"]))   # fresh: balanced
-        self.assertNotIn("reasoning_effort", L.poly_config(m, c, 8090, "/p/pack", "/p/log"))
+        self.assertEqual(L.poly_config(m, c, 8090, "/p/pack", "/p/log")["reasoning_effort"], 0.4)
         text = "\n".join(printed)
         for i, line in enumerate(("low 0.2", "balanced 0.4 (default, as tested)", "medium 0.7", "high 0.9 (the model's own default)",
                                   "max 0.99 (slowest, most tokens)"), 1):
@@ -1374,24 +1377,34 @@ class TestThinkingLevel(unittest.TestCase):
         c, asked, printed = self.choose(st, m)                                             # remembered: the next default
         self.assertEqual([d for q, d in asked if q == "Thinking"], ["high"])
 
-    def test_the_flag(self):
+    def test_the_flag_starts_with_the_level_and_keeps_it(self):
+        class GoesOn(Exception): pass
+        def goes_on(*a, **k): raise GoesOn()
         with tempfile.TemporaryDirectory() as t, mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "STATE_FILE", os.path.join(t, "state.json")), \
-             mock.patch("builtins.print"):
+             mock.patch.object(L, "post_update", goes_on), mock.patch("builtins.print"):
             def run(*args):
                 with mock.patch.object(L.sys, "argv", ["llm-launch", *args]), mock.patch.object(L.signal, "signal", lambda *a: None):
                     return L.main()
             L.save_state({"mode": "autonomous", "sidebar": False})
-            self.assertEqual(run("--thinking", "high"), 0)
+            with self.assertRaises(GoesOn): run("--thinking", "high")                          # saved, then the launch goes on
             self.assertEqual(L.load_state(), {"mode": "autonomous", "sidebar": False, "thinking": "high"})   # the other choices are kept
-            self.assertEqual(run("--thinking", "0.99"), 0)
+            with self.assertRaises(GoesOn): run("--thinking", "0.99")
             self.assertEqual(L.load_state()["thinking"], "max")
-            self.assertEqual(run("--thinking", "balanced"), 0)
+            with self.assertRaises(GoesOn): run("--thinking", "balanced")
             self.assertEqual(L.load_state()["thinking"], "balanced")
             for bad in (("--thinking",), ("--thinking", "extreme"), ("--thinking", "0.5")):
-                self.assertEqual(run(*bad), 1, bad)
+                self.assertEqual(run(*bad), 1, bad)                                           # a wrong level: stops before anything starts
                 self.assertEqual(L.load_state()["thinking"], "balanced")
+            # this start: the question pre-selects the flag's level, so Enter keeps it
+            with self.assertRaises(GoesOn): run("--thinking", "medium")
+            self.install()
+            m = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf")
+            c, asked, printed = self.choose(dict(L.load_state(), ram_budget_mib=self.budget), m)
+        self.assertEqual(([d for q, d in asked if q == "Thinking"], c["thinking"]), (["medium"], "medium"))
+        self.assertEqual(L.poly_config(m, c, 8090, "/p/pack", "/p/log")["reasoning_effort"], 0.7)
         import inspect
         src = inspect.getsource(L.main)
+        self.assertLess(src.index('"--thinking" in sys.argv'), src.index("post_update()"))      # before the launch, which then goes on
         self.assertIn('thinking {thinking_label(c[\'thinking\'])}', src)                   # the start line says the level
         self.assertIn("--thinking high", L.__doc__)
 
@@ -1399,7 +1412,8 @@ class TestThinkingLevel(unittest.TestCase):
         with open(os.path.join(KIT, "README.md")) as f: r = f.read()
         self.assertIn("low 0.2, balanced 0.4 (default, as tested), medium 0.7, high 0.9 (the model's own default) or max 0.99 (slowest, most tokens)", r)
         self.assertEqual(r.count("Higher levels took several times more tokens for little or no gain in our tests."), 2)
-        self.assertIn("`llm-launch --thinking LEVEL` sets it", r)
+        self.assertIn("`llm-launch --thinking LEVEL` starts with that level and keeps it as the default", r)
+        self.assertIn("so balanced means 0.4 on every file", r)
         self.assertIn("Other models have no such setting and are not asked.", r)
 
 

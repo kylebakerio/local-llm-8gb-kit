@@ -12,7 +12,8 @@
                                            time such a model is chosen; this asks again)
     python3 llm-launch.py --sidebar off    no task list in opencode's sidebar (on brings it back)
     python3 llm-launch.py --thinking high  how much Inkling 2 Mini thinks before it answers: low, balanced (the default),
-                                           medium, high or max (asked when you choose Inkling; this sets the answer)
+                                           medium, high or max. This start uses it and keeps it as the default (the
+                                           question still comes when you choose Inkling, with it pre-selected)
     python3 llm-launch.py --inventory      find the models this kit tested anywhere in your home folder, say what is known
                                            about each, and add their folders to the search path (setup.sh runs this)
     python3 llm-launch.py --attach [--port 8080]
@@ -322,11 +323,12 @@ _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_f
         "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}, "thinking": True}
 # The thinking level (Kyle 12-01), for the models whose chat template takes a reasoning effort ("thinking": True above:
 # Inkling 2 Mini, stock and Uncensored; its template's scale is 0 to 0.99, its own default 0.9). PolyStrata applies the
-# run config's "reasoning_effort" to every request that brings none (opencode sends none). It is written as a number,
-# never a name (PolyStrata reads some level names as other numbers). "balanced" writes none, as the kit did before 12-01:
-# PolyStrata's own default then applies, 0.4 for the files the lab ran, which is how every test of Inkling in this kit's
-# setup ran. The highest levels took several times more tokens, for little or no gain, in the lab's tests. The choice is
-# saved as "thinking" in state.json (llm-launch --thinking LEVEL sets it).
+# run config's "reasoning_effort" to every request that brings none (opencode sends none). It is always written, as a
+# number, never a name (PolyStrata reads some level names as other numbers): "balanced" writes 0.4 (Kyle 12-01), so it
+# means 0.4 on every file, whatever PolyStrata's own default for that file is; 0.4 is what every test of Inkling in this
+# kit's setup ran (UD-Q3_K_XL / UD-Q4_K_XL, PolyStrata's default there). A launch config without a level (llm-tune's)
+# gets balanced. The highest levels took several times more tokens, for little or no gain, in the lab's tests. The choice
+# is saved as "thinking" in state.json (llm-launch --thinking LEVEL: used for that start and kept as the default).
 THINKING = [("low", 0.2, ""), ("balanced", 0.4, "default, as tested"), ("medium", 0.7, ""),
             ("high", 0.9, "the model's own default"), ("max", 0.99, "slowest, most tokens")]
 THINKING_DEFAULT = "balanced"
@@ -1146,10 +1148,10 @@ def thinking_label(name):
 
 
 def thinking_effort(model_name, c):
-    """The reasoning effort to write into PolyStrata's run config for this model and launch config, or None: none for a
-    model whose template takes none, and none for "balanced" (PolyStrata's own default, as before)."""
-    name = thinking_level((c or {}).get("thinking"))
-    if not (POLY.get(model_name) or {}).get("thinking") or not name or name == THINKING_DEFAULT: return None
+    """The reasoning effort to write into PolyStrata's run config for this model and launch config: the level's number
+    (balanced when the config has none: 0.4), or None for a model whose template takes none."""
+    if not (POLY.get(model_name) or {}).get("thinking"): return None
+    name = thinking_level((c or {}).get("thinking")) or THINKING_DEFAULT
     return next(val for n, val, _ in THINKING if n == name)
 
 
@@ -1261,7 +1263,7 @@ def poly_config(model, c, port, pack, log):
     """PolyStrata's run config for one model (its server reads it): the engine and its arguments (--ram-experts-mib only
     when the RAM budget caps what PolyStrata would hold: poly_ram_flag), the tokenizer pack, the CUDA libraries, the
     maker's sampling in full, "answer_room": false, full quality unless the small-card settings were chosen, and the
-    thinking level as "reasoning_effort" where the model takes one and it is not "balanced" (thinking_effort)."""
+    thinking level as "reasoning_effort" where the model takes one (thinking_effort; 0.4 for balanced or no level)."""
     info = POLY[model["name"]]
     args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
             "--kv", info["kv"]] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
@@ -1274,7 +1276,7 @@ def poly_config(model, c, port, pack, log):
     if not c.get("small_card"): cfg["env"] = {"STRATA_ROUTE_TAIL_SKIP": "0"}      # the tail skip off, whatever else says otherwise
     if not c.get("mtp"): cfg["mtp"] = False
     effort = thinking_effort(model["name"], c)
-    if effort is not None: cfg["reasoning_effort"] = effort                       # a number: the requests bring none
+    if effort is not None: cfg["reasoning_effort"] = effort                       # always a number: the requests bring none
     return cfg
 
 
@@ -2751,12 +2753,11 @@ def main():
         if v not in ("on", "off"): print("llm-launch --sidebar on | off"); return 1
         st = load_state(); st["sidebar"] = v == "on"; save_state(st)
         print("   the task list in opencode's sidebar is " + ("on" if v == "on" else "off (opencode's own Todo panel is back)") + " from the next start"); return 0
-    if "--thinking" in sys.argv:
+    if "--thinking" in sys.argv:                   # used for this start and kept as the default; the launch goes on
         name = thinking_level((sys.argv + [""])[sys.argv.index("--thinking") + 1])
         if not name: print("llm-launch --thinking " + " | ".join(n for n, _, _ in THINKING)); return 1
         st = load_state(); st["thinking"] = name; save_state(st)
-        print(f"   thinking: {thinking_label(name)}, for Inkling 2 Mini from the next start (the launcher asks again then;"
-              f" this is its default)"); return 0
+        print(f"   thinking for Inkling 2 Mini: {thinking_label(name)}, from this start on (the question pre-selects it)")
     if "--add-dir" in sys.argv:
         st = load_state()
         return 0 if add_dir(st, sys.argv[sys.argv.index("--add-dir") + 1]) else 1
