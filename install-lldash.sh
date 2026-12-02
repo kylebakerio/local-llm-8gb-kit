@@ -8,8 +8,8 @@ set -euo pipefail
 KIT=$(cd "$(dirname "$0")" && pwd)
 LAB=${LLDASH_HOME:-$HOME/llm-lab}
 REL=lldash-20261202
-BUNDLE=lldash-dashboard-20261202.tar.gz
-SHA=7fd5880f9e4a50b72279cbe12fdc527f7270e055aeb1cb5acc5227088723ba3c
+BUNDLE=lldash-dashboard-20261202b.tar.gz
+SHA=2adabee5e23282617aaf066c6c22e2ac685dc97ef01173149334ef9d907eb93f
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
@@ -57,7 +57,10 @@ chmod +x "$HOME/.local/bin/lldash" "$HOME/.local/bin/lldash-cli" "$HOME/.local/b
 
 say "Done."
 cat <<EOF
-  lldash                      start the dashboard, then open http://127.0.0.1:3000 (launch models from its left panel)
+  lldash                      start the dashboard, then open http://127.0.0.1:3000 (launch models from its left panel:
+                              Simple = the tested setups, Inkling on PolyStrata too; Advanced = every setting)
+  lldash-cli launch           the launcher's questions in the terminal: a model, its context, its thinking level, how
+                              the agent works; then opencode on it, and "Stop the model server?" after
   lldash-cli start bonsai2.5-27b-97k   start a profile (name or unique start of it), wait until ready; lldash-cli stop
   lldash-cli profile list     the launch profiles
   lldash-cli setup            a password, use from your phone or another computer (Tailscale or Cloudflare), agent chats
