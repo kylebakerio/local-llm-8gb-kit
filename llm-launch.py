@@ -11,6 +11,8 @@
     python3 llm-launch.py --ram            how much system RAM a model that runs partly from RAM may use (asked the first
                                            time such a model is chosen; this asks again)
     python3 llm-launch.py --sidebar off    no task list in opencode's sidebar (on brings it back)
+    python3 llm-launch.py --thinking high  how much Inkling 2 Mini thinks before it answers: low, balanced (the default),
+                                           medium, high or max (asked when you choose Inkling; this sets the answer)
     python3 llm-launch.py --inventory      find the models this kit tested anywhere in your home folder, say what is known
                                            about each, and add their folders to the search path (setup.sh runs this)
     python3 llm-launch.py --attach [--port 8080]
@@ -31,13 +33,13 @@ own recommended sampling written out in full; the K/V cache q8_0 where it holds 
 not (never f16).
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups": one, for every
 model, with no question offering another; Kyle 11-28):
-  - task driver: the v1.3 system prompt in place of opencode's own
-    instructions (plugins/system-prompt.js + prompts/v1-3.md; your project's AGENTS.md is kept) with task driver v4.3-2
-    (opencode-task-driver 0.4.3-2, the build the lab's v4.3-2 runs use) in focus mode, every option at its default
-    (first a choice, start_multi_task or start_single_task; several separate tasks are filed as a task list and worked
-    one task at a time; one task gets a todo list first and an end check; it handles the turn after a summary and, in
-    the TUI, sends its own follow-ups). It reads the interaction mode: in plan-first and interactive a typed answer
-    joins the request or becomes a note on the current task.
+  - task driver 0.4.4-cb2 (B2): its system prompt, v1.3 less one sentence, in place of opencode's own instructions
+    (plugins/system-prompt.js + prompts/v1-3-b2.md; your project's AGENTS.md is kept), with opencode-task-driver
+    0.4.4-cb2 in focus mode, every option at its default (first a choice, start_multi_task or start_single_task; several
+    separate tasks are filed as a task list, worked one task at a time and closed by one short message; one task is
+    worked as it is, with no todo list; it handles the turn after a summary and, in the TUI, sends its own follow-ups).
+    It reads the interaction mode: in plan-first and interactive a typed answer joins the request or becomes a note on
+    the current task.
   - plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
     (the tested mode and the default: the prompt exactly as tested), plan first (it asks its questions up front, then
     works on its own; untested) or interactive (it asks its questions up front and as they come up; untested).
@@ -317,7 +319,17 @@ _GEM = {"family": "Gemma 4 26B-A4B", "kv": "int8", "draft_kind": "file", "draft_
 _INK = {"family": "Inkling 2 Mini", "kv": "q8_0", "draft_kind": "file", "draft_file": ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560),
         "small_card": ["--attn-requant", "q5_k", "--loop-bf16", "--tail-skip", "4"],
         "draft_default": False, "draft_note": "measured about 8% slower with it on; up to 131,072 tokens fit with it, 262,144 does not fit with it",
-        "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}}
+        "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0, "presence_penalty": 0.0}, "thinking": True}
+# The thinking level (Kyle 12-01), for the models whose chat template takes a reasoning effort ("thinking": True above:
+# Inkling 2 Mini, stock and Uncensored; its template's scale is 0 to 0.99, its own default 0.9). PolyStrata applies the
+# run config's "reasoning_effort" to every request that brings none (opencode sends none). It is written as a number,
+# never a name (PolyStrata reads some level names as other numbers). "balanced" writes none, as the kit did before 12-01:
+# PolyStrata's own default then applies, 0.4 for the files the lab ran, which is how every test of Inkling in this kit's
+# setup ran. The highest levels took several times more tokens, for little or no gain, in the lab's tests. The choice is
+# saved as "thinking" in state.json (llm-launch --thinking LEVEL sets it).
+THINKING = [("low", 0.2, ""), ("balanced", 0.4, "default, as tested"), ("medium", 0.7, ""),
+            ("high", 0.9, "the model's own default"), ("max", 0.99, "slowest, most tokens")]
+THINKING_DEFAULT = "balanced"
 POLY = {
     "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": dict(_Q36, size="UD-Q2_K_XL", rank=2, arena_gb=10.8, beside_gb=4.2, ctx=POLY_DEFAULT, ctx_src="measured", ctx_max=262144),
     "Qwen3.6-35B-A3B-UD-Q3_K_M.gguf": dict(_Q36, size="UD-Q3_K_M", rank=3, arena_gb=14.6, beside_gb=4.8, ctx=POLY_DEFAULT, ctx_src="measured", ctx_max=262144),
@@ -371,7 +383,7 @@ EXL3_RECOMMENDED = {
                                                                   "context instead of 43,008", "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
-# (the system prompt is prompts/v1-3.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
+# (the system prompt is prompts/v1-3-b2.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
 
 B = "\033[1m" if sys.stdout.isatty() else ""
 D = "\033[2m" if sys.stdout.isatty() else ""
@@ -1118,9 +1130,47 @@ def poly_default_config(st, model):
             "ctx": None, "key": poly_tune_key(draft), "kv": info["kv"], "small_card": False, "experts_mib": flag, "draft_n": 0}
 
 
+def thinking_level(v):
+    """A thinking level's name from what was typed or saved: its name, its number (0.9) or its place in the menu (1-5);
+    None when it is none of them."""
+    v = str(v if v is not None else "").strip().lower()
+    for i, (name, val, _) in enumerate(THINKING, 1):
+        if v in (name, str(i), str(val)): return name
+    return None
+
+
+def thinking_label(name):
+    """'high 0.9 (the model's own default)'."""
+    _, val, note = next(t for t in THINKING if t[0] == name)
+    return f"{name} {val}" + (f" ({note})" if note else "")
+
+
+def thinking_effort(model_name, c):
+    """The reasoning effort to write into PolyStrata's run config for this model and launch config, or None: none for a
+    model whose template takes none, and none for "balanced" (PolyStrata's own default, as before)."""
+    name = thinking_level((c or {}).get("thinking"))
+    if not (POLY.get(model_name) or {}).get("thinking") or not name or name == THINKING_DEFAULT: return None
+    return next(val for n, val, _ in THINKING if n == name)
+
+
+def choose_thinking(st):
+    """How much the model thinks before it answers (Inkling 2 Mini), asked at each start; the saved choice is the default."""
+    cur = thinking_level(st.get("thinking")) or THINKING_DEFAULT
+    print(f"\n{B}Thinking{N} (how much the model thinks before it answers). Higher levels write several times more tokens,"
+          f" so each answer takes longer; in our tests that brought little or no gain.")
+    for i, (name, _, _) in enumerate(THINKING, 1): print(f"   {i}) {thinking_label(name)}")
+    while True:
+        got = thinking_level(ask("Thinking", default=cur))
+        if got: break
+        print("   Type a name (" + ", ".join(n for n, _, _ in THINKING) + ") or a number from 1 to 5.")
+    st["thinking"] = got
+    return got
+
+
 def choose_poly(st, model):
     """The RAM budget (asked once), the small-card settings (where PolyStrata has them: faster, lower quality, not the
-    default) and the context, for a model that runs on PolyStrata."""
+    default), the context and, for a model whose template takes one, the thinking level, for a model that runs on
+    PolyStrata."""
     info = POLY[model["name"]]
     mem = st.setdefault("models", {}).setdefault(model["name"], {})
     print(f"\n{B}PolyStrata{N} ({R}experimental{N}): {info['family']} {info['size']}. It runs the experts the GPU has no room for from"
@@ -1202,14 +1252,16 @@ def choose_poly(st, model):
             if native and ctx > native: ctx = native
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
+    thinking = choose_thinking(st) if info.get("thinking") else None     # only where the model's template takes one
     return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False, "ctx": ctx,
-            "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0}
+            "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0, "thinking": thinking}
 
 
 def poly_config(model, c, port, pack, log):
     """PolyStrata's run config for one model (its server reads it): the engine and its arguments (--ram-experts-mib only
     when the RAM budget caps what PolyStrata would hold: poly_ram_flag), the tokenizer pack, the CUDA libraries, the
-    maker's sampling in full, "answer_room": false, and full quality unless the small-card settings were chosen."""
+    maker's sampling in full, "answer_room": false, full quality unless the small-card settings were chosen, and the
+    thinking level as "reasoning_effort" where the model takes one and it is not "balanced" (thinking_effort)."""
     info = POLY[model["name"]]
     args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
             "--kv", info["kv"]] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
@@ -1221,6 +1273,8 @@ def poly_config(model, c, port, pack, log):
            "lib_dirs": poly_lib_dirs(), "port": port, "host": "127.0.0.1", "sampling": dict(info["sampling"]), "answer_room": False}
     if not c.get("small_card"): cfg["env"] = {"STRATA_ROUTE_TAIL_SKIP": "0"}      # the tail skip off, whatever else says otherwise
     if not c.get("mtp"): cfg["mtp"] = False
+    effort = thinking_effort(model["name"], c)
+    if effort is not None: cfg["reasoning_effort"] = effort                       # a number: the requests bring none
     return cfg
 
 
@@ -1551,7 +1605,7 @@ def _keeper(p):
 
 def setup_plugins(setup, mode=None):
     """The plugins of one kit.json setup for a session in this interaction mode: a task driver entry with "modes" is only
-    for those modes (today one v4.3-2 entry serves every mode).
+    for those modes (today one 0.4.4-cb2 entry serves every mode).
     No mode (a kit without the mode plugin): autonomous."""
     mode = mode if mode in MODES else "autonomous"
     return [p for p in setup.get("plugins", []) if "modes" not in p or mode in (p.get("modes") or [])]
@@ -1564,7 +1618,7 @@ def _driver_takes_answers(plugins):
 
 
 def setup_label(setup_id=None, mode=None, kit=None):
-    """'task driver v4.3-2 + v1.3 prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
+    """'task driver 0.4.4-cb2 (B2), interactive (untested)', or with a mode's own driver ', with <its label>': the
     setup's name, the mode, and the driver entry's label when this mode has a driver of its own."""
     s = setup_of(setup_id, kit)
     extra = [p["label"] for p in setup_plugins(s, mode) if "modes" in p and p.get("label") and mode in MODES and mode != "autonomous"]
@@ -1585,8 +1639,8 @@ def usable_setup(setup_id, kit=None, mode=None):
 
 def session_config(prov, setup_id=None, mode=None):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
-    kit.json's one setup (today: the v1.3 system prompt in place of opencode's own instructions, your project's AGENTS.md
-    kept, and task driver v4.3-2, which handles typed answers by the interaction mode; the interaction-mode plugin,
+    kit.json's one setup (today: B2's system prompt in place of opencode's own instructions, your project's AGENTS.md
+    kept, and task driver 0.4.4-cb2, which handles typed answers by the interaction mode; the interaction-mode plugin,
     started in `mode` when given, and told when this session's driver takes a typed answer for a new request, so
     /interactive can warn),
     kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
@@ -2697,6 +2751,12 @@ def main():
         if v not in ("on", "off"): print("llm-launch --sidebar on | off"); return 1
         st = load_state(); st["sidebar"] = v == "on"; save_state(st)
         print("   the task list in opencode's sidebar is " + ("on" if v == "on" else "off (opencode's own Todo panel is back)") + " from the next start"); return 0
+    if "--thinking" in sys.argv:
+        name = thinking_level((sys.argv + [""])[sys.argv.index("--thinking") + 1])
+        if not name: print("llm-launch --thinking " + " | ".join(n for n, _, _ in THINKING)); return 1
+        st = load_state(); st["thinking"] = name; save_state(st)
+        print(f"   thinking: {thinking_label(name)}, for Inkling 2 Mini from the next start (the launcher asks again then;"
+              f" this is its default)"); return 0
     if "--add-dir" in sys.argv:
         st = load_state()
         return 0 if add_dir(st, sys.argv[sys.argv.index("--add-dir") + 1]) else 1
@@ -2754,7 +2814,8 @@ def main():
         mid = model_id(model["name"])
         print(f"\nStarting {'the EXL3 engine (TabbyAPI)' if exl else 'PolyStrata' if poly else 'llama-server'}: {model['name']}, {c['ctx']:,} tokens, "
               + (f"drafting {'on' if c['mtp'] else 'off'}" if poly else f"MTP {'on' if c['mtp'] else 'off'}")
-              + (f", images on the {'GPU' if c['proj_gpu'] else 'CPU'}" if c["proj"] else "") + f" (port {port})")
+              + (f", images on the {'GPU' if c['proj_gpu'] else 'CPU'}" if c["proj"] else "")
+              + (f", thinking {thinking_label(c['thinking'])}" if c.get("thinking") else "") + f" (port {port})")
         if exl: p, argv = start_exl3(model, c, port, log)
         elif poly:
             p, argv = start_poly(model, c, port, log)

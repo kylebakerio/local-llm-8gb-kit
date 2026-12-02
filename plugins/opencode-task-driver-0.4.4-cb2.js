@@ -1,4 +1,4 @@
-// opencode-task-driver 0.4.3-2 -- built from src/core.js + src/plugin.js (source sha256 ce533204dd9d2976). Do not edit; run `npm run build`.
+// opencode-task-driver 0.4.4-cb2 -- built from src/core.js + src/plugin.js (source sha256 b720b2e054874a0f). Do not edit; run `npm run build`.
 // opencode-task-driver: the opencode adapter. Wires src/core.js into opencode's plugin hooks.
 // See README.md for the design. Tested against opencode 1.18.34.
 //
@@ -40,6 +40,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 const core = (() => {
 // opencode-task-driver: the state machine. Pure functions over a plain JSON state object (no I/O, no opencode APIs),
 // so every decision the plugin makes can be unit-tested. src/plugin.js is the opencode adapter around it.
@@ -47,7 +48,7 @@ const core = (() => {
 // Every string in this file that starts with a capital letter and ends up in a tool result, the system prompt or a
 // follow-up prompt is visible to the model. Keep it plain workflow language.
 
-const VERSION = "0.4.3-2";
+const VERSION = "0.4.4-cb2";
 
 const DEFAULTS = Object.freeze({
   maxNudgesPerTask: 2,   // follow-up prompts for one task before it is set aside as unfinished
@@ -120,17 +121,26 @@ const V422_KEYS = ["final_report"];
 const V431_KEYS = ["choice_gate", "single_todo_first", "single_todo_end_check"];
 // 0.4.3-2 (v4.3-2): kept only when on, so with it off the state (and everything shown) is 0.4.3-1's
 const V432_KEYS = ["choice_one_task"];
+// 0.4.4-c1: kept only when on, so at 0.4.3-2's values the state (and everything shown) is 0.4.3-2's. todo_off: the todo option is off
+const C1_KEYS = ["todo_off", "hide_tools", "single_inert", "short_bash"];
+// 0.4.4-c2: kept only when on, so with it off the state (and everything shown) is 0.4.4-c1's
+const C2_KEYS = ["two_step_close"];
+// 0.4.4-cb: kept only when on, so with the three off the state (and everything shown) is 0.4.4-c2's
+const CB_KEYS = ["plan_line", "short_close", "single_check"];
 function setFeatures(state, features) {
   const on = (k) => !!(features && features[k]);
   const f = { file_map: on("file_map"), test_rule: on("test_rule"), requirements_check: on("requirements_check") };
   const v4 = { implicit_tasks: on("implicit_tasks"), compaction_anchor: on("compaction_anchor"), step_lists: on("step_lists"), request_words: on("request_words") };
-  if (Object.values(v4).some(Boolean) || on("planner_notes") || V42_KEYS.some(on) || V421_KEYS.some(on) || V422_KEYS.some(on) || V431_KEYS.some(on) || V432_KEYS.some(on)) Object.assign(f, v4);
+  if (Object.values(v4).some(Boolean) || on("planner_notes") || V42_KEYS.some(on) || V421_KEYS.some(on) || V422_KEYS.some(on) || V431_KEYS.some(on) || V432_KEYS.some(on) || C1_KEYS.some(on) || C2_KEYS.some(on) || CB_KEYS.some(on)) Object.assign(f, v4);
   if (on("planner_notes")) f.planner_notes = true;
   for (const k of V42_KEYS) if (on(k)) f[k] = true;
   for (const k of V421_KEYS) if (on(k)) f[k] = true;
   for (const k of V422_KEYS) if (on(k)) f[k] = true;
   for (const k of V431_KEYS) if (on(k)) f[k] = true;
   for (const k of V432_KEYS) if (on(k)) f[k] = true;
+  for (const k of C1_KEYS) if (on(k)) f[k] = true;
+  for (const k of C2_KEYS) if (on(k)) f[k] = true;
+  for (const k of CB_KEYS) if (on(k)) f[k] = true;
   if (state.mode === "focus" && Object.values(f).some(Boolean)) state.features = f;
   else delete state.features;
   return state;
@@ -145,7 +155,13 @@ const requirementsCheckOn = (state) => featureOn(state, "requirements_check");
 // tool definitions; the planning block stays 0.3.2's)
 const implicitOn = (state) => featureOn(state, "implicit_tasks");
 const anchorOn = (state) => featureOn(state, "compaction_anchor");
-const stepsOn = (state) => featureOn(state, "step_lists");
+// 0.4.4-c1: THE TODO SEAM. Every text and hook about opencode's todo list asks todoOn first (stepsOn, todoFirstOn, todoEndOn, the
+// single reply, the post-summary ask; the adapter hides todowrite). Off by default (the adapter's `todo` option); docs/todo-mode.md
+// says what a later todo mode should be. On: 0.4.3-2's todo behaviour.
+const todoOn = (state) => !featureOn(state, "todo_off");
+// 0.4.4-c1 (single_inert): the six task-list tools do nothing outside a task list, and a one-task request never gets the closing request
+const inertOn = (state) => choiceOn(state) && featureOn(state, "single_inert");
+const stepsOn = (state) => featureOn(state, "step_lists") && todoOn(state);
 const hasFiled = (state) => state.tasks.some((t) => !t.implicit);
 // v4.1 (0.4.1): planner_notes -- a filed task may carry the model's notes from a first look at the code (file_tasks'
 // optional `notes`), kept apart from its text and shown, labelled as not verified, in that task's context only
@@ -196,8 +212,8 @@ const choiceOn = (state) => featureOn(state, "choice_gate") && featureOn(state, 
 // per step; the CHOICE_LIMIT-th strike lets it go on ("todo_skipped"). single_todo_end_check -- a stop on a one-task request
 // (single or no_choice) while its todo list has items not completed gets a follow-up naming them, at most TODO_CHECKS per
 // session (it replaces the v4 step-list follow-up there). The multi path has neither: its tasks have their own flow.
-const todoFirstOn = (state) => choiceOn(state) && featureOn(state, "single_todo_first");
-const todoEndOn = (state) => choiceOn(state) && featureOn(state, "single_todo_end_check") && featureOn(state, "step_lists");
+const todoFirstOn = (state) => choiceOn(state) && featureOn(state, "single_todo_first") && todoOn(state);
+const todoEndOn = (state) => choiceOn(state) && featureOn(state, "single_todo_end_check") && stepsOn(state);
 // v4.2: the model has started a task list (start_task_list, file_tasks or add_task), or filed one
 function listStarted(state) { return !!(state && (state.started || hasFiled(state))); }
 
@@ -571,7 +587,11 @@ function compactionContext(state) {
 
 // v4.2.2 (final_report): the closing request's last line, in place of "Then stop."
 const FINAL_SUMMARY = "Then end with your final summary for the user: build it from the tasks' reports in the task context, brought up to date with anything this last step found or changed.";
+// 0.4.4-cb (short_close; Kyle 12-01): the closing request of a filed list is this one message (both routes)
+const SHORT_CLOSE = "Run the project's tests once and fix what your changes broke. Then give your final summary, built from the tasks' reports.";
+const shortCloseOn = (state) => featureOn(state, "short_close") && requirementsCheckOn(state) && reportOn(state);
 function finalPassText(state) {
+  if (shortCloseOn(state)) return `${closing1(state).split("\n")[0]}\n${SHORT_CLOSE}`;
   const text = finalPassBase(state);
   return reportOn(state) ? text.replace(/ Then stop\.$/, ` ${FINAL_SUMMARY}`) : text;
 }
@@ -597,11 +617,42 @@ function finalPassBase(state) {
 
 function err(msg) { return { output: `Error: ${msg}`, event: { event: "tool-error", error: msg } }; }
 
+// 0.4.4-c2 (two_step_close; Kyle 11-30): the closing request is two turns. Step 1 (check the request against the changes) as the last
+// task closes, or as a follow-up when the last open task is set aside; step 2 (the tests, then the summary) is a follow-up of its
+// own, decided once, at the first normal stop after step 1 reached the model. opts.followups false (a session whose idle gets no
+// follow-up: the user is there): the one message. state.closing {step, via, at, delivered, shown, at2}: in the state file, so a
+// compaction or another process between the steps changes nothing; a step that is not delivered is never decided again.
+const CLOSING_2 = "Run the project's full test suite (and any build or lint step, or the closest equivalent) once, and fix anything the changes broke. Then give your final summary for the user: build it from the tasks' reports in the task context, brought up to date with anything found or changed since.";
+const twoStepOn = (state, opts) => featureOn(state, "two_step_close") && requirementsCheckOn(state) && reportOn(state) && !(opts && opts.followups === false);
+function closing1(state) {
+  const c = (s) => state.tasks.filter((t) => t.status === s).length;
+  const parts = [`${c("done")} done`, ...(c("given_up") ? [`${c("given_up")} given up`] : []), ...(c("unfinished") ? [`${c("unfinished")} set aside unfinished`] : [])];
+  return `All tasks are closed (${parts.join(", ")}).\nWhich requirement or example of the original request is not covered yet? Re-read the request${state.request ? " (it is in the task context)" : ""}, check each one against the changes, and fix any gap you find. If there is none, answer "none".`;
+}
+const CAPPED = Object.freeze(["length", "content-filter", "error"]);   // how a reply ended other than by the model stopping
+function closing2(state, opts) {
+  const c = state.closing;
+  if (!c || c.step !== 1 || !c.delivered || currentTask(state) || closesOneTask(state)) return null;
+  if (CAPPED.includes(opts.finish)) { c.wait = opts.finish; return null; }
+  if (capReached(state, opts)) return null;
+  state.prompts += 1; c.step = 2; c.at2 = Date.now();
+  return { kind: "closing-2", text: CLOSING_2, after_ms: c.at2 - c.at };
+}
+// the closing-step-1 event of the tool call that just closed the last task (once)
+function closingOpened(state) {
+  const c = state.closing;
+  if (!c || !c.fresh) return [];
+  delete c.fresh;
+  return [{ event: "closing-step-1", via: "tool", chars: closing1(state).length }];
+}
+
 function nextAfterClose(state, opts) {
   const cur = currentTask(state);
   if (cur) return `${taskText(state, cur, "Next: task")}\n\nWork on this task now. ${workRules(state)}`;
+  if (closesOneTask(state)) return "Continue with the request.";
   if (state.final_pass == null && { ...DEFAULTS, ...opts }.finalPass) {
     state.final_pass = "tool";
+    if (twoStepOn(state, opts)) { state.closing = { step: 1, via: "tool", at: Date.now(), delivered: true, shown: false, at2: null, fresh: true }; return closing1(state); }
     return finalPassText(state);
   }
   return "All tasks are closed.";
@@ -727,6 +778,29 @@ function startTaskList(state, at = Date.now(), via = "start_task_list") {
   return { output: [again ? "The task list is already started." : "Task list started.", ...startLines(state)].join("\n"), event: { event: again ? "start-again" : "started", via } };
 }
 
+// 0.4.4-c1 (short_bash): opencode's bash described in 900 to 1,000 characters, with the values opencode 1.18.34 wrote into its own text
+// (shell, OS, timeout, output limits, scratch directory). Checked on the real binary: a background command without both streams sent
+// to a file holds the call until it ends; with them the call returns at once and the process lives on. null: a text this does not
+// know (another opencode, another shell family): the caller leaves the description as it is.
+function shortBash(text) {
+  const t = String(text || "");
+  const os = t.match(/^Be aware: OS: ([^,\n]+), Shell: ([^\n]+)$/m), time = t.match(/will time out after (\d+)ms\./);
+  const out = t.match(/If the output exceeds (\d+) lines or (\d+) bytes, it will be truncated and the full output will be written to a file\./);
+  const tmp = t.match(/^Use `([^`\n]+)` for temporary work outside the workspace\./m);
+  if (!/^Executes a given bash command /.test(t) || !/^All commands run in the current working directory by default\. Use the `workdir` parameter/m.test(t) || !os || !time || !out || !tmp) return null;
+  return [
+    `Runs a command in ${os[2].trim()} on ${os[1].trim()}, in the project's working directory. To run it in another directory, set \`workdir\` (no \`cd\`).`,
+    `A command is stopped after ${time[1]} ms; for one that needs longer, set \`timeout\` (in milliseconds).`,
+    `Run a server, a watcher or a long job in the background with all its output in a file, for example \`npm run dev > ${tmp[1]}/dev.log 2>&1 &\`, and read the file to see how it is doing. In the foreground, or in the background without that redirect, the call waits for it until the timeout.`,
+    `Output over ${out[1]} lines or ${out[2]} bytes is cut, and all of it is saved to a file you can read or grep, so there is no need to cut it with head or tail.`,
+    `${tmp[1]} is for temporary files outside the workspace: it exists and needs no permission.`,
+    "Commands that do not depend on each other can be separate calls in one message.",
+    "For files, prefer the file tools: read, edit, write, glob and grep.",
+  ].join("\n");
+}
+// hide_tools: the heading over the task tools' full texts in start_multi_task's reply (4.3-4's)
+const TASK_TOOLS_HEAD = "The task tools:";
+
 // v4.3-1 (choice_gate): the forced start choice. The wording is the v4.3 start-choice trial's wording A, verbatim.
 const CHOICE_GATE = "Before you start working, call one of these two tools: if the user's request is multiple discrete tasks that can be " +
   "split up and worked on sequentially, call start_multi_task(); otherwise, if it is one task (even if it may have many sub-tasks " +
@@ -749,6 +823,25 @@ const TODO_GUIDE = [
   "In a long session, earlier context may be replaced by a summary. The todo list carries over, so keep it current.",
 ].join("\n");
 const SINGLE_TEXT = TODO_GUIDE;
+const SINGLE_ACK = "Noted: work on the request as one task.";          // 0.4.4-c1 (todo off): start_single_task's whole reply
+// 0.4.4-cb (plan_line; Kyle 12-01, he may reword it): start_single_task's whole reply instead (todo off)
+const SINGLE_PLAN = "Noted: work on the request as one task.";
+const planLineOn = (state) => choiceOn(state) && featureOn(state, "plan_line");
+// 0.4.4-cb (single_check, off by default): one last check after the final message of a request worked as one task
+const SINGLE_CHECK = "One last check: compare each requirement of the request with your changes. Fix only a gap you find and make no other changes, then give your final message.";
+const INERT_TEXT = "Not run: this request is worked as one task.";       // 0.4.4-c1 (single_inert): a task-list tool outside a task list
+const NEXT_TEXT = "Not run: this tool is available from your next message on.";   // ... called in the response that started the list
+// the one-line answer to a task-list tool that has nothing to act on, or null (the tool runs): no list started or filed for the
+// session (a one-task request, a cancelled list, a sub-agent's session: no state), or finish / give up on a request that is itself one task
+function inertReply(state, tool, id) {
+  if (!state) return INERT_TEXT;
+  if (!inertOn(state)) return null;
+  if (!listStarted(state)) return INERT_TEXT;
+  if (tool === "finish_task" || tool === "give_up_task") { const t = taskById(state, id); if (t && t.implicit) return INERT_TEXT; }
+  return null;
+}
+// the closing request is for a filed list: never for a request worked as one task, however that came to be closed
+const closesOneTask = (state) => inertOn(state) && (!hasFiled(state) || !!(state.tasks[state.tasks.length - 1] || {}).implicit);
 // single_todo_first: a call before the first todowrite; the CHOICE_LIMIT-th strike lets the task go on without the list
 const TODO_FIRST_REFUSED = "Not run: before anything else, write your todo list for this task with todowrite.";
 const TODO_SKIP_TEXT = "Not run: go on with the task without the todo list. Make this call again to run it.";
@@ -815,7 +908,7 @@ function startChoice(state, which, { step, at = Date.now() } = {}) {
     Object.assign(c, { choice: which, tool, via: "tool", step: step ?? null, at });
     if (which !== "multi") {
       if (todoFirstOn(state)) c.todo_first = { written: false, skipped: false, refused: 0, refused_calls: 0, refused_tools: [], strike_step: null };
-      return { output: SINGLE_TEXT, event: decided(c) };
+      return { output: todoOn(state) ? SINGLE_TEXT : planLineOn(state) ? SINGLE_PLAN : SINGLE_ACK, event: decided(c) };
     }
     const r = startTaskList(state, at, "start_multi_task");
     return { output: r.output, event: decided(c), also: [r.event] };
@@ -880,6 +973,19 @@ function oneTaskFollowup(state, cur, opts) {
   return r.none ? null : r;
 }
 
+// single_check: decided once per request, at the first normal stop (not a cap) of a request worked as one task: chosen as one, gone on as one
+// after refusals, or a later request after a filed list. Not where a list was started, and not where nothing was called at all
+// (the re-prompt's no_choice: that stop was a reply, not work). Never decided again, delivered or not.
+function singleCheckFollowup(state, cur, opts) {
+  if (!featureOn(state, "single_check") || cur.single_check || !closesOneTask(state) || choicePending(state)) return null;
+  if (state.started && !hasFiled(state)) return null;
+  const c = choiceOf(state);
+  if (c && (c.via === "reprompt" || (c.choice !== "single" && c.choice !== "no_choice"))) return null;
+  if (CAPPED.includes(opts.finish) || capReached(state, opts)) return null;
+  cur.single_check = { at: Date.now() }; state.prompts += 1;
+  return { kind: "single-check", task: cur.id, text: SINGLE_CHECK };
+}
+
 // a stop before the choice: ONE re-prompt for the request; at a later stop still without a choice it proceeds as one task
 function choiceFollowup(state, cur, opts) {
   if (!choicePending(state)) return null;
@@ -904,7 +1010,8 @@ function finishTask(state, id, note, opts = DEFAULTS, handoff = undefined, repor
   t.status = "done"; t.closed_by = "model";
   const event = { event: "finished", id: t.id, ...closeSizes(state, t) };
   if (t.implicit && !currentTask(state)) return { output: `Task ${t.id} marked done.`, event };   // v4: no closing request for the request itself
-  return { output: `Task ${t.id} marked done.\n\n${nextAfterClose(state, opts)}`, event };
+  const next = nextAfterClose(state, opts), also = closingOpened(state);
+  return { output: `Task ${t.id} marked done.\n\n${next}`, event, ...(also.length ? { also } : {}) };
 }
 // v4.2.2: the sizes of what a closed task handed off and reported (the finished / gave-up events)
 function closeSizes(state, t) {
@@ -923,7 +1030,8 @@ function giveUpTask(state, id, reason, opts = DEFAULTS, handoff = undefined, rep
   if (reportOn(state)) t.report = clipReport(report);
   const event = { event: "gave-up", id: t.id, ...closeSizes(state, t) };
   if (t.implicit && !currentTask(state)) return { output: `Task ${t.id} marked as given up.`, event };
-  return { output: `Task ${t.id} marked as given up.\n\n${nextAfterClose(state, opts)}`, event };
+  const next = nextAfterClose(state, opts), also = closingOpened(state);
+  return { output: `Task ${t.id} marked as given up.\n\n${next}`, event, ...(also.length ? { also } : {}) };
 }
 
 function listTasks(state) {
@@ -950,7 +1058,10 @@ function decideTasks(state, opts = DEFAULTS) {
   opts = { ...DEFAULTS, ...opts };
   if (!state.tasks.length) return null;                               // nothing filed: single-problem behaviour
   const c0 = currentTask(state);
-  if (c0 && c0.implicit) return choiceFollowup(state, c0, opts) || oneTaskFollowup(state, c0, opts);   // v4: the request itself: only its step list (v4.3-1: first the start choice)
+  if (c0 && c0.implicit) return choiceFollowup(state, c0, opts) || oneTaskFollowup(state, c0, opts) || singleCheckFollowup(state, c0, opts);   // v4: the request itself: only its step list (v4.3-1: first the start choice)
+  const two = closing2(state, opts);                                   // 0.4.4-c2: step 1 was answered
+  if (two) return two;
+  if (state.closing && state.closing.wait) return null;                // ... but not by a normal stop
   if (state.final_pass === "prompt" && !currentTask(state)) return null;   // closing request already sent
   if (capReached(state, opts)) return null;
   let cur = currentTask(state);
@@ -973,11 +1084,15 @@ function decideTasks(state, opts = DEFAULTS) {
     const text = `${head}\n\n${taskText(state, cur, "Next: task")}\n\nWork on this task now. ${workRules(state)}`;
     return { kind: "next", task: cur.id, from: setAside.id, text };
   }
+  if (closesOneTask(state)) return null;                               // 0.4.4-c1: nothing to close
   if (state.final_pass == null && opts.finalPass) {                     // all closed: one closing request
     state.prompts += 1; state.final_pass = "prompt";
+    const two1 = twoStepOn(state, opts);
+    if (two1) state.closing = { step: 1, via: "followup", at: Date.now(), delivered: false, shown: true, at2: null };
     const head = setAside ? `Task ${setAside.id} of ${state.tasks.length} (${setAside.title}) is set aside as unfinished.\n` : "";
-    return { kind: "final", from: setAside ? setAside.id : undefined, text: head + finalPassText(state) };
+    return { kind: two1 ? "closing-1" : "final", from: setAside ? setAside.id : undefined, text: head + (two1 ? closing1(state) : finalPassText(state)) };
   }
+  if (setAside) { const s2 = closing2(state, opts); if (s2) return s2; }   // 0.4.4-c2: a task added during step 1, set aside
   return null;
 }
 
@@ -1031,6 +1146,8 @@ function seeUserMessage(state, text) {
   const got = String(text || "").trim();
   const same = got === want || unwrapRunQuoting(got) === want;
   const p = state.pending; state.pending = null;
+  if (same && p.kind === "closing-1" && state.closing) state.closing.delivered = true;   // 0.4.4-c2
+  if (same && p.kind === "closing-2" && state.closing) state.closing.delivered2 = true;
   if (same) { state.delivered += 1; return { event: "delivered", kind: p.kind, id: p.id }; }
   state.superseded += 1;
   return { event: "superseded", kind: p.kind, id: p.id };
@@ -1202,6 +1319,12 @@ function priorSummaryBeforeBoundary(state) {
 function startText(state) {
   const cur = currentTask(state);
   if (cur) return `We are now on task ${cur.id} of ${state.tasks.length}: ${cur.title}. The request, the task list with what the earlier tasks handed off, the files changed so far and the full text of this task are in the task context above. Work on this task now.`;
+  if (closesOneTask(state)) return CONTINUE_TASK;
+  if (state.closing) {                                                  // 0.4.4-c2: step 1 opens the closing view, once
+    if (state.closing.shown) return "All tasks are closed.";
+    state.closing.shown = true;
+    return closing1(state);
+  }
   if (state.final_pass === "tool") return finalPassText(state);
   return "All tasks are closed.";
 }
@@ -1263,6 +1386,19 @@ function noteSummarizerView(state, view) {
   return true;
 }
 
+// 0.4.4-c2: step 2 is a turn of its own, so a compaction inside it drops its message while the closing view goes on opening
+// with step 1 (already answered). Only then (step 2 delivered, its message gone from a compacted view) the view opens with step 2:
+// the prompt changes nowhere but where the compaction rewrote it. Null: nothing to say.
+function closingHead(state, keep) {
+  const c = state.closing;
+  if (!c || c.step !== 2 || !c.delivered2 || currentTask(state) || (state.boundary && state.boundary.task !== 0)) return null;
+  const parts = (m) => (m && m.parts) || [];
+  if (!keep.some((m) => parts(m).some((p) => p && p.type === "compaction"))) return null;
+  const is2 = (t) => { const g = String(t || "").trim(); return g === CLOSING_2 || unwrapRunQuoting(g) === CLOSING_2; };
+  if (keep.some((m) => m.info && m.info.role === "user" && parts(m).some((p) => p && p.type === "text" && is2(p.text)))) return null;
+  return `${closing1(state).split("\n")[0]}\n${CLOSING_2}`;
+}
+
 // The model's view of the conversation: drops every message from before the boundary and opens with the task's start
 // message. `msgs` is opencode's list (filterCompacted order: after a compaction, [compaction request, summary, kept tail,
 // later messages], so position says nothing about time; creation time and the boundary message's id decide). Whole
@@ -1282,7 +1418,7 @@ function viewMessages(state, msgs) {
   const first = keep[0];
   if (first && first.info && (first.info.id === `msg-task-start-${b.n}` || ((first.parts || [])[0] || {}).id === `${first.info.id}-task-start`)) return keep;   // already applied
   const firstIsUser = keep.length > 0 && keep[0].info && keep[0].info.role === "user";
-  const text = b.start_text || (firstIsUser ? null : CONTINUE_PLAIN);
+  const text = closingHead(state, keep) || b.start_text || (firstIsUser ? null : CONTINUE_PLAIN);
   if (text) {
     const ref = keep[0] || msgs[msgs.length - 1] || { info: {} };
     const sid = (ref.info && ref.info.sessionID) || state.session;
@@ -1597,7 +1733,7 @@ function anchorAsk(state, before = "## Objective") {
   if (!anchorOn(state)) return null;
   const cur = currentTask(state);
   if (!cur) return null;
-  const k = ANCHOR[anchorKind(cur)], steps = cur.steps || [];
+  const k = ANCHOR[anchorKind(cur)], steps = todoOn(state) ? cur.steps || [] : [];
   const out = [
     `Additional requirement for this summary, which takes precedence over the template above: start the summary with a section "## Task checklist", placed before "${before}"; every other section follows as the template says.`,
     `- One line for every distinct task, issue or requirement in ${k.what} below, in ${k.whose} order, using ${k.whose} own numbering when it has one. ${k.single}`,
@@ -1615,7 +1751,7 @@ function anchorAsk(state, before = "## Objective") {
 function noteCompacting(state, at = Date.now()) {
   if (!anchorOn(state)) return null;
   const cur = currentTask(state);
-  state.anchor = cur ? { task: cur.id, kind: anchorKind(cur), todos: (cur.steps || []).map((t) => ({ content: t.content, status: t.status })), at } : null;
+  state.anchor = cur ? { task: cur.id, kind: anchorKind(cur), todos: (todoOn(state) ? cur.steps || [] : []).map((t) => ({ content: t.content, status: t.status })), at } : null;
   return state.anchor;
 }
 
@@ -1667,7 +1803,7 @@ function anchorView(state, msgs) {
     }
     added.checklist = checklist;
     // v4.2 (start_gate): a single problem whose model keeps no todo list is not asked to build one after a summary
-    if (!(startGateOn(state) && cur.implicit && !(a.todos && a.todos.length))) {
+    if (todoOn(state) && !(startGateOn(state) && cur.implicit && !(a.todos && a.todos.length))) {   // todoOn: 0.4.4-c1
       extra.push({ id: `${s.info.id}-todoask`, sessionID: sid, messageID: s.info.id, type: "text", synthetic: true,
         text: `\n\nNext: use the todowrite tool to make the todo list ${checklist ? "match the task checklist above, one item per line" : k.cover}, each with its current status ` +
               `(completed, in_progress or pending). Then continue with the items that are not completed, keep the todo list up to date as you go, and check it before you finish.` });
@@ -1694,7 +1830,7 @@ function anchorView(state, msgs) {
   }
   return changed ? { msgs: out, added, summary } : null;
 }
-return { VERSION, DEFAULTS, LIMITS, newState, setFeatures, listStarted, drivesTasks, focuses, currentTask, openCount, normalizeTask, normalizePlannerNotes, normalizeTasks, PLANNER_NOTES_HEAD, NOTES_LABEL, NOTE_OPEN, NOTE_OPEN_REPORT, WORK_RULES_REPORT, CONTINUE_REPORT, PLANNING_BLOCK, STEPS_REQUEST, STEPS_TASK, PLANNING_BLOCK_FOCUS, PLANNING_BLOCK_V4, PRE_LIST_BLOCK, PRE_LIST_BLOCK_TASKS, START_LINES_TASKS, FILE_FIRST_ALLOWED, FILE_FIRST_LIMIT, FILING_HOW, FILE_FIRST_TEXT, START_AGAIN_TEXT, FILING_RETRY, MALFORMED_JSON, MALFORMED_FIELDS, CANCEL_TEXT, CANCEL_NOTE, NO_LIST_TEXT, isListCancelled, fileFirstGate, fileFirstFailed, viewKey, renderTaskBlock, systemBlock, compactionContext, FINAL_SUMMARY, fileTasks, addTask, taskNote, startTaskList, CHOICE_GATE, CHOICE_BLOCK, CHOICE_ONE_TASK, CHOICE_BLOCK_B, CHOICE_TOOLS, CHOICE_LIMIT, CHOICE_FIRST, CHOICE_REFUSED, NO_CHOICE_TEXT, TODO_GUIDE, SINGLE_TEXT, TODO_FIRST_REFUSED, TODO_SKIP_TEXT, TODO_CHECKS, todoCheckText, SINGLE_AGAIN, MULTI_AGAIN, choiceRecord, choicePending, choiceGate, startChoice, todoFirstGate, finishTask, giveUpTask, listTasks, decideTasks, todoKey, decideEnforce, decide, seeUserMessage, summary, REQUEST_ONE, REQUEST_IS_TASK, REPORT_HEAD, reportSizes, renderFocusBlock, summarizerPrompt, priorSummaryBeforeBoundary, markBoundary, noteSummarizerView, viewMessages, noteFile, bashReadCandidates, STOP_ASK, CONTINUE_TASK, seeRequest, planPhase, notePlanFirst, endPlanPhase, syncPlanPhase, quietIdle, noteTodos, anchorAsk, noteCompacting, anchorView };
+return { VERSION, DEFAULTS, LIMITS, newState, setFeatures, listStarted, drivesTasks, focuses, currentTask, openCount, normalizeTask, normalizePlannerNotes, normalizeTasks, PLANNER_NOTES_HEAD, NOTES_LABEL, NOTE_OPEN, NOTE_OPEN_REPORT, WORK_RULES_REPORT, CONTINUE_REPORT, PLANNING_BLOCK, STEPS_REQUEST, STEPS_TASK, PLANNING_BLOCK_FOCUS, PLANNING_BLOCK_V4, PRE_LIST_BLOCK, PRE_LIST_BLOCK_TASKS, START_LINES_TASKS, FILE_FIRST_ALLOWED, FILE_FIRST_LIMIT, FILING_HOW, FILE_FIRST_TEXT, START_AGAIN_TEXT, FILING_RETRY, MALFORMED_JSON, MALFORMED_FIELDS, CANCEL_TEXT, CANCEL_NOTE, NO_LIST_TEXT, isListCancelled, fileFirstGate, fileFirstFailed, viewKey, renderTaskBlock, systemBlock, compactionContext, FINAL_SUMMARY, SHORT_CLOSE, CLOSING_2, fileTasks, addTask, taskNote, startTaskList, shortBash, TASK_TOOLS_HEAD, CHOICE_GATE, CHOICE_BLOCK, CHOICE_ONE_TASK, CHOICE_BLOCK_B, CHOICE_TOOLS, CHOICE_LIMIT, CHOICE_FIRST, CHOICE_REFUSED, NO_CHOICE_TEXT, TODO_GUIDE, SINGLE_TEXT, SINGLE_ACK, SINGLE_PLAN, SINGLE_CHECK, INERT_TEXT, NEXT_TEXT, inertReply, TODO_FIRST_REFUSED, TODO_SKIP_TEXT, TODO_CHECKS, todoCheckText, SINGLE_AGAIN, MULTI_AGAIN, choiceRecord, choicePending, choiceGate, startChoice, todoFirstGate, finishTask, giveUpTask, listTasks, decideTasks, todoKey, decideEnforce, decide, seeUserMessage, summary, REQUEST_ONE, REQUEST_IS_TASK, REPORT_HEAD, reportSizes, renderFocusBlock, summarizerPrompt, priorSummaryBeforeBoundary, markBoundary, noteSummarizerView, viewMessages, noteFile, bashReadCandidates, STOP_ASK, CONTINUE_TASK, seeRequest, planPhase, notePlanFirst, endPlanPhase, syncPlanPhase, quietIdle, noteTodos, anchorAsk, noteCompacting, anchorView };
 })();
 
 const TITLE_PROMPT = "You are a title generator";   // opencode's title agent; its requests get nothing from us
@@ -1834,18 +1970,37 @@ export const TaskDriver = async (input, options = {}) => {
   // v4.3-2 (0.4.3-2), on by default; off = 0.4.3-1 exactly (test/v432-compat.test.js): choiceOneTask (the gate in the trial's
   // wording B: the gate line + "Several symptoms of one bug, the steps of one change, and investigating then fixing one problem
   // are each one task.").
+  // 0.4.4-c1 (a candidate; not a released version), test/c1-*.test.js; at {todo: true, the other three false} focus is 0.4.3-2 exactly:
+  // todo (OFF by default: no todo text or forced list on either path, todowrite not in the model's tool list; on = 0.4.3-2's todo
+  // behaviour; docs/todo-mode.md), hideTools (the six task-list tools are in the model's list only once a task list is started:
+  // marked off on the newest user message at every step, in every sub-agent session, never stored; start_multi_task's reply carries their
+  // texts), singleInert (those tools answer one line and change nothing outside a task list; a one-task request never gets the
+  // closing request), shortBash (opencode's bash in about 1,000 characters).
+  // 0.4.4-c2 (test/c2-*.test.js; off = 0.4.4-c1 exactly): twoStepClose (the multi path's closing request is two turns: check the
+  // request as the last task closes; the tests and the summary as a follow-up after that stopped; one message where the session's
+  // idle gets no follow-up).
+  // 0.4.4-cb (test/cb-*.test.js; the three off = 0.4.4-c2 exactly): planLine (start_single_task's reply asks for the request and where to look,
+  // written down before editing; the todo option has its own reply), shortClose (one short closing message for a filed list, in
+  // place of the two turns), singleCheck (OFF by default: one last check after a one-task request's final message).
+  const todo = options.todo === true;
+  const gateOn = options.leanTools !== false && options.startGate !== false && options.choiceGate !== false;   // start_multi_task is there to show them
   const features = mode === "focus" ? { file_map: options.fileMap !== false, test_rule: options.testRule !== false,
                                         requirements_check: options.requirementsCheck !== false,
                                         implicit_tasks: options.implicitTasks !== false, compaction_anchor: options.compactionAnchor !== false,
-                                        step_lists: options.stepLists !== false, request_words: options.requestWords !== false,
+                                        step_lists: todo && options.stepLists !== false, request_words: options.requestWords !== false,
                                         planner_notes: options.plannerNotes !== false,
                                         done_notes: options.doneNotes !== false, notes_any_task: options.notesAnyTask !== false,
                                         start_gate: options.startGate !== false, lean_tools: options.leanTools !== false,
                                         interactive_answers: options.interactiveAnswers !== false, typed_first_message: options.typedFirstMessage !== false,
                                         task_wording: options.taskWording !== false, file_first: options.fileFirst !== false,
                                         final_report: options.finalReport !== false, choice_gate: options.choiceGate !== false,
-                                        single_todo_first: options.singleTodoFirst !== false, single_todo_end_check: options.singleTodoEndCheck !== false,
-                                        choice_one_task: options.choiceOneTask !== false } : null;
+                                        single_todo_first: todo && options.singleTodoFirst !== false, single_todo_end_check: todo && options.singleTodoEndCheck !== false,
+                                        choice_one_task: options.choiceOneTask !== false,
+                                        todo_off: !todo, hide_tools: gateOn && options.hideTools !== false, single_inert: gateOn && options.singleInert !== false, short_bash: options.shortBash !== false,
+                                        plan_line: gateOn && !todo && options.planLine !== false,
+                                        short_close: gateOn && options.shortClose !== false && options.requirementsCheck !== false && options.finalReport !== false,
+                                        single_check: gateOn && options.singleInert !== false && options.singleCheck === true,
+                                        two_step_close: gateOn && options.shortClose === false && options.twoStepClose !== false && options.requirementsCheck !== false && options.finalReport !== false } : null;
   const featureList = features ? [...(features.file_map ? ["file-map"] : []), ...(features.test_rule ? ["test-rule"] : []),
                                   ...(features.requirements_check ? ["requirements-check"] : []),
                                   ...(features.implicit_tasks ? ["implicit-tasks"] : []), ...(features.compaction_anchor ? ["compaction-anchor"] : []),
@@ -1857,7 +2012,12 @@ export const TaskDriver = async (input, options = {}) => {
                                   ...(features.task_wording ? ["task-wording"] : []), ...(features.file_first ? ["file-first"] : []),
                                   ...(features.final_report ? ["final-report"] : []), ...(features.choice_gate ? ["choice-gate"] : []),
                                   ...(features.single_todo_first ? ["single-todo-first"] : []), ...(features.single_todo_end_check ? ["single-todo-end-check"] : []),
-                                  ...(features.choice_one_task ? ["choice-one-task"] : [])] : [];
+                                  ...(features.choice_one_task ? ["choice-one-task"] : []),
+                                  ...(features.todo_off ? ["todo-off"] : []), ...(features.hide_tools ? ["hide-tools"] : []),
+                                  ...(features.single_inert ? ["single-inert"] : []), ...(features.short_bash ? ["short-bash"] : []),
+                                  ...(features.two_step_close ? ["two-step-close"] : []),
+                                  ...(features.plan_line ? ["plan-line"] : []), ...(features.short_close ? ["short-close"] : []),
+                                  ...(features.single_check ? ["single-check"] : [])] : [];
   const continueTexts = Array.isArray(options.continueTexts) ? options.continueTexts.filter((x) => typeof x === "string" && x.trim()) : [];
   log({ event: "loaded", mode, delivery, version: core.VERSION, ...opts, ...(featureList.length ? { features: featureList } : {}),
         ...(continueTexts.length ? { continue_texts: continueTexts.length } : {}) });
@@ -1966,7 +2126,9 @@ export const TaskDriver = async (input, options = {}) => {
     const before = s.stopped;
     const curBefore = focus ? (core.currentTask(s) || { id: 0 }).id : 0;
     const choiceBefore = focus && features.choice_gate ? (core.choiceRecord(s) || {}).choice : undefined;
-    const act = core.decide(s, opts);
+    const act = core.decide(s, focus && (features.two_step_close || features.single_check) ? { ...opts, finish: r.finish } : opts);
+    if (s.closing && s.closing.wait) { log({ event: "closing-wait", session: sid, finish: s.closing.wait }); delete s.closing.wait; }
+    if (act && /^closing-/.test(act.kind)) log({ event: act.kind.replace("closing-", "closing-step-"), session: sid, via: "followup", chars: act.text.length, ...(act.after_ms != null ? { after_ms: act.after_ms } : {}) });
     if (focus && features.choice_gate) {       // v4.3-1: a second stop without the choice proceeds as one task
       const c = core.choiceRecord(s);
       if (c && c.choice && c.choice !== choiceBefore) log({ event: "choice", session: sid, choice: c.choice, tool: c.tool, via: c.via, calls_before: c.calls_before, refused: c.refused, task: c.task });
@@ -1986,8 +2148,61 @@ export const TaskDriver = async (input, options = {}) => {
     if (delivery === "prompt" && client) send(sid, act.text);
   }
 
+  // ---- 0.4.4-c1: the tools the model does not see ----
+  // opencode 1.18.34 picks the newest user message (created, then id) at the top of each step, hands the same objects to
+  // messages.transform, and leaves out of the request every tool that message's `tools` sets to false. The marks are made on that
+  // object at every step, so nothing is stored, a compaction's own continue turn is covered and a later process starts right.
+  const TASK_TOOLS = Object.keys(LEAN), START_TOOLS = ["start_multi_task", "start_single_task"];
+  const hides = focus && (features.hide_tools || features.todo_off);
+  const registered = new Set();      // every tool id opencode asked a definition for
+  let config = null;                 // opencode's merged config (its permission rules, for the log)
+  function hiddenFor(sid) {
+    const child = rec(sid).child, s = child ? null : peek(sid);
+    return [...(features.hide_tools && !(s && core.listStarted(s)) ? TASK_TOOLS : []), ...(features.hide_tools && child ? START_TOOLS : []), ...(features.todo_off ? ["todowrite"] : [])];
+  }
+  function markTools(sid, msgs) {
+    let u = null;
+    for (const m of msgs) {
+      const i = m && m.info;
+      if (!i || i.role !== "user") continue;
+      const a = (i.time && i.time.created) || 0, b = (u && u.time && u.time.created) || 0;
+      if (!u || (a !== b ? a > b : i.id > u.id)) u = i;
+    }
+    if (!u) { log({ event: "hide-failed", session: sid, why: "no user message", tools: hiddenFor(sid) }); return; }
+    const hidden = hiddenFor(sid), t = { ...(u.tools || {}) };
+    for (const n of features.hide_tools ? [...TASK_TOOLS, ...START_TOOLS] : []) if (t[n] === false) delete t[n];   // ours alone: never left over from a step before the list
+    for (const n of hidden) t[n] = false;
+    if (Object.keys(t).length || u.tools) u.tools = t;
+    rec(sid).marked = hidden;
+  }
+  // which rule opencode's filter would use for this tool: the last one that names it (config, then the session's)
+  function denied(sid, name) {
+    const rules = [];
+    const p = config && config.permission;
+    if (typeof p === "string") rules.push(["*", p]);
+    else for (const [k, v] of Object.entries(p || {})) rules.push([k, typeof v === "string" ? v : (v || {})["*"]]);
+    for (const [k, v] of Object.entries((config && config.tools) || {})) rules.push([k, v === false ? "deny" : "allow"]);
+    for (const r of rec(sid).permission || []) if (r && r.pattern === "*") rules.push([r.permission, r.action]);
+    const last = rules.filter(([k, v]) => v && (k === "*" || k === name)).pop();
+    return !!last && last[1] === "deny";
+  }
+  // chat.params gets the very message opencode's filter reads, right before it: what it carries is what will be left out
+  function logTools(sid, message) {
+    const r = rec(sid), hidden = r.marked;
+    if (!hidden) return;
+    r.marked = null;
+    const off = (n) => !!(message && message.tools && message.tools[n] === false);
+    const through = hidden.filter((n) => !off(n));
+    if (through.length) log({ event: "hide-failed", session: sid, step: r.steps || 0, why: "the request's user message does not carry the marks", tools: through });
+    log({ event: "tools", session: sid, step: r.steps || 0, visible: [...registered].filter((n) => n !== "invalid" && !off(n) && !denied(sid, n)).sort(), hidden });
+  }
+
   // ---- hooks ----
   const hooks = {
+    ...(hides ? {
+      config: async (c) => { config = c || null; },
+      "chat.params": async (inp) => guard("chat.params", () => { if (inp && inp.sessionID && !["title", "compaction", "summary"].includes(inp.agent)) logTools(inp.sessionID, inp.message); }),
+    } : {}),
     event: async (arg) => guard("event", () => {
       const event = arg && arg.event;
       const p = (event && event.properties) || {};
@@ -1996,6 +2211,7 @@ export const TaskDriver = async (input, options = {}) => {
         case "session.updated": {
           const info = p.info;
           if (info && info.id && info.parentID) { rec(info.id).child = true; mains.delete(info.id); }
+          if (info && info.id && Array.isArray(info.permission)) rec(info.id).permission = info.permission;   // 0.4.4-c1: for the tools log
           break;
         }
         case "session.status": {
@@ -2015,6 +2231,7 @@ export const TaskDriver = async (input, options = {}) => {
           const info = p.info;
           if (!info || info.role !== "assistant" || !info.sessionID) break;
           const r = rec(info.sessionID);
+          r.finish = info.finish;                                  // 0.4.4-c2: how the last reply ended
           if (info.error) r.lastErr = info.error.name || "error";
           else if (info.time && info.time.completed) { r.lastErr = null; r.cycleErr = null; }
           break;
@@ -2072,6 +2289,7 @@ export const TaskDriver = async (input, options = {}) => {
       const sid = last && last.info && last.info.sessionID;
       if (!sid) return;
       const summarizer = compactingNow.has(sid);
+      if (hides && !summarizer) markTools(sid, msgs);          // 0.4.4-c1: before the clean slate drops messages, for sub-agents too
       if (focus && !rec(sid).child) {
         focusView(sid, msgs, summarizer ? "summarizer" : "request");
         if (!summarizer) anchorView(sid, msgs);                 // v4: never on the summarizer's own view
@@ -2263,10 +2481,21 @@ export const TaskDriver = async (input, options = {}) => {
     if (dirty) save(sid);
   }
   const filingNotes = new Map();   // v4.2.1: call id -> the line shown after a malformed filing call's own error
+  const inert = focus && features.single_inert;
+  const unavailable = (args) => /\bunavailable tool\b/.test(String((args && args.error) || ""));   // opencode: the name is not in the request's list
   if (focus && (features.file_map || askMode || features.file_first)) {
     hooks["tool.execute.after"] = async (inp, out) => guard("tool.after", () => {
       const sid = inp && inp.sessionID;
       if (!sid || rec(sid).child) return;
+      if (inert && inp.tool === "invalid") {    // 0.4.4-c1: a task tool that is not in the list: one line, whatever opencode's own error says
+        const meant = inp.args && typeof inp.args.tool === "string" ? inp.args.tool : "";
+        if (TASK_TOOLS.includes(meant) && unavailable(inp.args) && out && typeof out.output === "string") {
+          const s = peek(sid);
+          out.output = s && core.listStarted(s) ? core.NEXT_TEXT : core.INERT_TEXT;
+          log({ event: "inert-call", session: sid, tool: meant, undeclared: true });
+          return;
+        }
+      }
       if (filingNotes.has(inp.callID)) {      // opencode's own error (the stand-in's output) stays first
         const note = filingNotes.get(inp.callID); filingNotes.delete(inp.callID);
         if (out && typeof out.output === "string") out.output = `${out.output}\n\n${note}`;
@@ -2290,7 +2519,8 @@ export const TaskDriver = async (input, options = {}) => {
   }
   const takePending = (sid) => { const l = pending.get(sid) || []; pending.delete(sid); return l; };
   const focusHooks = focus ? { firstRequest, gitFiles: (s) => gitFiles(s.git || gitStart), gitStart: () => gitStart, features, takePending,
-                                seeMain, filed: (sid, s) => endPhase(sid, s, "filed"), stepKey } : null;
+                                seeMain, filed: (sid, s) => endPhase(sid, s, "filed"), stepKey, peek, child: (sid) => rec(sid).child,
+                                followups: (sid) => { const s = peek(sid); return !(askMode && s && core.quietIdle(s, modeOf(sid))); } } : null;
   if (core.drivesTasks(mode)) hooks.tool = tools({ stateFor, save, log, opts, focusHooks });
 
   // v4.2.1 (fileFirst): opencode 1.18.34 runs this right before a tool's execute, inside it (session/tools.ts: trigger
@@ -2310,8 +2540,9 @@ export const TaskDriver = async (input, options = {}) => {
         const s = peek(sid);
         if (!s) return;
         const at = { step: stepKey(sid), args: out && out.args };
+        const late = inert && inp.tool === "invalid" && at.args && TASK_TOOLS.includes(at.args.tool) && unavailable(at.args);   // 0.4.4-c1: not a malformed filing
         verdict = (features.choice_gate ? core.choiceGate(s, inp.tool, at) || core.todoFirstGate(s, inp.tool, at) : null)
-          || core.fileFirstGate(s, inp.tool, at);   // v4.3-1: the choice first, then (single) the todo list first
+          || (late ? null : core.fileFirstGate(s, inp.tool, at));   // v4.3-1: the choice first, then (single) the todo list first
         if (!verdict) return;
         if (verdict.pass) { save(sid); log({ session: sid, ...verdict.event }); verdict = null; return; }   // the first todowrite: it runs
         const r = verdict.failed || verdict;
@@ -2330,10 +2561,11 @@ export const TaskDriver = async (input, options = {}) => {
   // the tool's id. Until the session has started a task list the task tools get one-line descriptions (the full ones are
   // what they are registered with). The session: the one main session this process has seen (`opencode run` serves one);
   // with more than one, which one this step is for is unknown, so the short texts (the task context carries the rules).
+  let leanHook = null;
   if (focus && features.lean_tools && hooks.tool) {
     let ambiguous = false;
     const leanText = (id) => (features.choice_gate && LEAN_CHOICE[id]) || LEAN[id];   // v4.3-1: the list is started with start_multi_task
-    hooks["tool.definition"] = async (inp, out) => guard("tool.definition", () => {
+    leanHook = (inp, out) => {
       const id = inp && inp.toolID;
       if (!out || !Object.prototype.hasOwnProperty.call(LEAN, id) || !hooks.tool[id]) return;
       if (mains.size > 1) {
@@ -2345,6 +2577,30 @@ export const TaskDriver = async (input, options = {}) => {
       const s = sid ? peek(sid) : null;
       if (s && core.listStarted(s)) return;   // started: the registered (full) description
       out.description = leanText(id);
+    };
+  }
+  // 0.4.4-c1 (as 4.3-4): descriptions only, and constant for the session: the task tools' are empty (their texts are in
+  // start_multi_task's reply), bash's is the short one. One log line per text and process shows it never changed.
+  const seenText = new Set(), unmatched = new Set();
+  const constant = (id, out) => {
+    if (features.hide_tools && Object.prototype.hasOwnProperty.call(LEAN, id) && hooks.tool && hooks.tool[id]) return "";
+    if (!features.short_bash || id !== "bash") return null;
+    const t = core.shortBash(out.description);
+    if (t === null && !unmatched.has(id)) { unmatched.add(id); log({ event: "trim-unmatched", tool: id, chars: String(out.description || "").length }); }
+    return t;
+  };
+  if (leanHook || hides || (focus && features.short_bash)) {
+    hooks["tool.definition"] = async (inp, out) => guard("tool.definition", () => {
+      const id = inp && inp.toolID;
+      if (hides && id) registered.add(String(id));
+      const t = focus && out && (features.hide_tools || features.short_bash) ? constant(id, out) : null;
+      if (t !== null) {
+        out.description = t;
+        const sha = crypto.createHash("sha256").update(t).digest("hex").slice(0, 12);
+        if (!seenText.has(id + sha)) { seenText.add(id + sha); log({ event: "tool-text", tool: id, chars: t.length, sha }); }
+        return;
+      }
+      if (leanHook) leanHook(inp, out);
     });
   }
   return hooks;
@@ -2405,6 +2661,8 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
     if (b) log({ event: "boundary", session: sid, n: b.n, task: b.task, by: "tool" });
     return r.output;
   };
+  // 0.4.4-c2: whether this session's idle can carry step 2
+  const closeOpts = (ctx) => (focus && focusHooks.features.two_step_close && ctx && ctx.sessionID ? { ...opts, followups: focusHooks.followups(ctx.sessionID) } : opts);
   const str = (description) => ({ type: "string", description });
   const id = { type: "integer", description: "The task's number in the task list." };
   // v4.2.2 (finalReport): the handoff is what the remaining tasks need; what the user reads at the end goes in the report
@@ -2443,7 +2701,12 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
   // v4.3-1 (choiceGate): the two start tools in place of start_task_list; their descriptions are the v4.3 start-choice
   // trial's, verbatim. start_multi_task = start_task_list (its result, the started list); start_single_task = no list.
   const choosing = focus && !!focusHooks.features.start_gate && !!focusHooks.features.choice_gate;
-  const choice = (which) => async (_args, ctx) => run(ctx, (s) => core.startChoice(s, which, { step: ctx && ctx.sessionID ? focusHooks.stepKey(ctx.sessionID) : undefined }));
+  const choice = (which) => async (_args, ctx) => run(ctx, (s) => {
+    const r = core.startChoice(s, which, { step: ctx && ctx.sessionID ? focusHooks.stepKey(ctx.sessionID) : undefined });
+    // 0.4.4-c1 (hideTools): the reply that starts the list carries the six tools' full texts
+    if (!focusHooks.features.hide_tools || ![r.event, ...(r.also || [])].some((e) => e && e.event === "started")) return r;
+    return { ...r, output: `${r.output}\n\n${core.TASK_TOOLS_HEAD}\n${Object.keys(LEAN).map((k) => `- ${k}: ${table[k].description}`).join("\n")}` };
+  });
   const start = choosing ? {
     start_multi_task: {
       description: "Call this before you start working when the user's request is multiple discrete tasks that can be split up and worked on sequentially.",
@@ -2463,7 +2726,7 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
       execute: async (_args, ctx) => run(ctx, (s) => core.startTaskList(s)),
     },
   } : {};
-  return {
+  const table = {
     ...start,
     file_tasks: {
       description: words && tw
@@ -2533,7 +2796,7 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
       ? {
         description: FINISH_REPORT,
         args: { id, handoff, report },
-        execute: async (args, ctx) => run(ctx, (s) => core.finishTask(s, args && args.id, undefined, opts, args && args.handoff, args && args.report)),
+        execute: async (args, ctx) => run(ctx, (s) => core.finishTask(s, args && args.id, undefined, closeOpts(ctx), args && args.handoff, args && args.report)),
       }
       : focus
       ? {
@@ -2550,7 +2813,7 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
       ? {
         description: "Mark a task as one that cannot be done, with the reason, a handoff for the remaining tasks and a report for the final summary. Returns the next task.",
         args: { id, reason: str("Why it cannot be done."), handoff, report },
-        execute: async (args, ctx) => run(ctx, (s) => core.giveUpTask(s, args && args.id, args && args.reason, opts, args && args.handoff, args && args.report)),
+        execute: async (args, ctx) => run(ctx, (s) => core.giveUpTask(s, args && args.id, args && args.reason, closeOpts(ctx), args && args.handoff, args && args.report)),
       }
       : focus
       ? {
@@ -2569,4 +2832,18 @@ function tools({ stateFor, save, log, opts, focusHooks }) {
       execute: async (_args, ctx) => run(ctx, (s) => core.listTasks(s)),
     },
   };
+  // 0.4.4-c1 (singleInert): outside a task list these tools answer one line; nothing is read into or written to the session's state
+  if (focus && focusHooks.features.single_inert) {
+    for (const k of Object.keys(LEAN)) {
+      const real = table[k].execute;
+      table[k].execute = async (args, ctx) => {
+        const sid = ctx && ctx.sessionID;
+        const line = core.inertReply(sid && !focusHooks.child(sid) ? focusHooks.peek(sid) : null, k, args && args.id);
+        if (line === null) return real(args, ctx);
+        log({ event: "inert-call", session: sid || null, tool: k });
+        return line;
+      };
+    }
+  }
+  return table;
 }

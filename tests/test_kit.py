@@ -16,7 +16,10 @@ def load(name, file):
 
 T = load("llm_tune", "llm-tune.py")
 L = T.L            # llm-tune's own copy of the launcher: patch this one so both see it
-V13_SHA = "49c05b46b95c83ba0a547c978b715ac2976a9efb76a4573c4399f118e1d5be38"   # the v1.3 prompt text the lab runs (its sysprompts/v1-3.md)
+V13_SHA = "49c05b46b95c83ba0a547c978b715ac2976a9efb76a4573c4399f118e1d5be38"   # the v1.3 prompt text (the kit's prompt until 12-01)
+PROMPT_SHA = "baaa2479874ce99bc39480f5ccf92775b869c7666ec4d92d2e056f35f2db2669"   # B2's prompt, prompts/v1-3-b2.md: v1.3 less one sentence
+PROMPT_CUT = " Work out the cause before you change anything, and fix the cause rather than the symptom."   # the sentence B2 removed
+DRIVER_FILE, DRIVER_SHA = "plugins/opencode-task-driver-0.4.4-cb2.js", "8df830f5c454f1aa96334be5025c768211dd39933d1eee66ab2bd158abd9e52c"   # B2's build
 MIB = 2**20
 
 
@@ -144,16 +147,17 @@ class TestCheckKit(unittest.TestCase):
     """check-kit.py accepts the one tested plugin set (Kyle 11-28: no lighter setup any more) and refuses every other
     combination: no compaction-anchor (the task driver has its own compaction anchor), always a task driver, never a
     second setup or a question offering one."""
-    SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3.md"}}
-    SP_CONT = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3.md", "continueText": "Continue with the task."}}
-    TD = {"file": "plugins/opencode-task-driver-0.4.3-2.js", "options": {"mode": "focus"}}
+    SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3-b2.md"}}
+    SP_CONT = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3-b2.md", "continueText": "Continue with the task."}}
+    TD = {"file": "plugins/opencode-task-driver-0.4.4-cb2.js", "options": {"mode": "focus"}}
     A = {"file": "plugins/compaction-anchor.js", "options": {"parts": ["checklist", "reinsert"]}}
 
     def bad(self, *plugins):
         out = []; C.check_setup({"id": "x", "plugins": list(plugins)}, out); return out
 
     def test_any_task_driver_build_counts_as_the_driver(self):
-        for f in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2-2.js", "plugins/opencode-task-driver-0.4.3-2.js"):
+        for f in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2-2.js", "plugins/opencode-task-driver-0.4.3-2.js",
+                  "plugins/opencode-task-driver-0.4.4-cb2.js"):
             self.assertEqual(self.bad(self.SP, dict(self.TD, file=f)), [], f)
             self.assertEqual(C.kind({"file": f}), "task-driver")
 
@@ -198,8 +202,15 @@ class TestCheckKit(unittest.TestCase):
 
 class TestNeutralWording(unittest.TestCase):
     """The repo is public: no tracked file says anything about the people involved, not even a third-person pronoun; the
-    text says "this laptop", "the user" or a name the repo already carries."""
+    text says "this laptop", "the user" or a name the repo already carries. One exception: the task driver's build is kept
+    byte for byte as tested (its sha256 is pinned), and B2's carries one code comment about the repo's owner (OWNER_NOTE),
+    never shown to the model."""
     WORDS = re.compile(r"\b(he|him|his|himself|she|her|hers|herself)\b", re.I)
+    OWNER_NOTE = "// 0.4.4-cb (plan_line; Kyle 12-01, he may reword it): start_single_task's whole reply instead (todo off)"
+
+    def test_the_one_exception_is_that_comment_in_the_pinned_build(self):
+        with open(os.path.join(KIT, DRIVER_FILE), encoding="utf-8") as fh: lines = fh.read().split("\n")
+        self.assertEqual([l for l in lines if self.WORDS.search(l)], [self.OWNER_NOTE])
 
     def test_no_tracked_file_uses_a_personal_pronoun(self):
         r = subprocess.run(["git", "-C", KIT, "ls-files"], capture_output=True, text=True)
@@ -210,7 +221,8 @@ class TestNeutralWording(unittest.TestCase):
             try:
                 with open(os.path.join(KIT, f), encoding="utf-8") as fh: text = fh.read()
             except (OSError, UnicodeDecodeError): continue
-            if f == "tests/test_kit.py": text = text.replace(self.WORDS.pattern, "")
+            if f == "tests/test_kit.py": text = text.replace(self.WORDS.pattern, "").replace(self.OWNER_NOTE, "")
+            if f == DRIVER_FILE: text = text.replace(self.OWNER_NOTE, "")       # the pinned build, as tested (see above)
             hits += [f"{f}:{i}" for i, line in enumerate(text.split("\n"), 1) if self.WORDS.search(line)]
         self.assertEqual(hits, [])
 
@@ -229,7 +241,7 @@ class TestCheckKitDriverModes(unittest.TestCase):
            "options": {"mode": "focus", "doneNotes": False, "notesAnyTask": False, "startGate": False, "leanTools": False, "typedFirstMessage": False}}
 
     def setUp(self):
-        self.SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3.md"}}
+        self.SP = {"file": "plugins/system-prompt.js", "options": {"file": "{kit}/prompts/v1-3-b2.md"}}
 
     def bad(self, *plugins):
         out = []; C.check_setup({"id": "x", "plugins": list(plugins)}, out); return out
@@ -256,7 +268,7 @@ class TestCheckKitDriverModes(unittest.TestCase):
         self.assertTrue(any("modes" in x for x in out), out)
 
     def test_each_modes_list_keeps_the_old_rules(self):
-        cont = dict(self.SP, options={"file": "{kit}/prompts/v1-3.md", "continueText": "Continue with the task."})
+        cont = dict(self.SP, options={"file": "{kit}/prompts/v1-3-b2.md", "continueText": "Continue with the task."})
         out = self.bad(cont, self.D41, self.D42, self.IM)                             # two takers of the turn after a summary
         self.assertTrue(any("would both replace the turn after a summary" in x and "interactive" in x for x in out), out)
         out = self.bad(self.SP, self.D41, dict(self.D42, options={"mode": "tasks"}), self.IM)
@@ -344,18 +356,31 @@ class TestCheckKitModes(unittest.TestCase):
         self.assertTrue(any("no tested setup used" in x for x in out), out)
 
     def test_the_kit_runs_the_tested_prompt_text_with_the_plugin_last(self):
-        """v1.3 with the task driver (Kyle 11-28: as the lab runs it now); v1.2 is gone with the lighter setup."""
+        """B2's prompt (v1.3 less one sentence) with its task driver (Kyle 12-01); v1.2 is gone with the lighter setup, v1.3
+        with 0.4.3-2."""
         with open(os.path.join(KIT, "kit.json")) as f: kit = json.load(f)
         self.assertEqual(len(kit["setups"]), 1)
         for s in kit["setups"]:
             sp = [p for p in s["plugins"] if p.get("file") == "plugins/system-prompt.js"]
-            self.assertEqual((sp[0]["options"]["file"], sp[0]["prompt_sha256"]), ("{kit}/prompts/v1-3.md", V13_SHA), s["id"])
+            self.assertEqual((sp[0]["options"]["file"], sp[0]["prompt_sha256"]), ("{kit}/prompts/v1-3-b2.md", PROMPT_SHA), s["id"])
             im = [p for p in s["plugins"] if p.get("file") == "plugins/interaction-mode.js"]
             self.assertEqual(len(im), 1, s["id"])
             self.assertEqual((im[0]["untested"], im[0]["options"]), (True, {"default": "autonomous"}))
             self.assertIs(s["plugins"][-1], im[0])      # last: after the prompt it edits and the task driver's planning block
         import hashlib
-        with open(os.path.join(KIT, "prompts", "v1-3.md"), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), V13_SHA)
+        with open(os.path.join(KIT, "prompts", "v1-3-b2.md"), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), PROMPT_SHA)
+
+    def test_the_prompt_is_v13_less_exactly_one_sentence(self):
+        """B2's prompt (Kyle 12-01) is v1.3 with one sentence of its "Understand before changing" section removed, and
+        nothing else: put back, the text is v1.3 byte for byte. v1.3's own file is no longer shipped."""
+        import hashlib
+        with open(os.path.join(KIT, "prompts", "v1-3-b2.md"), encoding="utf-8") as f: b2 = f.read()
+        self.assertNotIn(PROMPT_CUT.strip(), b2)
+        at = "read the relevant functions, their callers and their tests."
+        self.assertEqual(b2.count(at), 1)
+        self.assertEqual(hashlib.sha256(b2.replace(at, at + PROMPT_CUT).encode()).hexdigest(), V13_SHA)
+        self.assertFalse(os.path.exists(os.path.join(KIT, "prompts", "v1-3.md")))
+        self.assertIn("# Questions\n", b2)                                  # the section the interaction modes replace
 
     def test_its_file_is_checked_for_the_banned_words(self):
         """The plugin's text goes to the model and the repo is public: the whole file, comments included, is checked."""
@@ -1253,6 +1278,129 @@ class TestPolyStrata(unittest.TestCase):
                 self.assertEqual(got[k], 0.6 if (k == "temperature" and name.startswith("Ornith")) else v, (name, k))   # Ornith: 0.6 until the lab's test
             if "min_p" not in want: self.assertEqual(got["min_p"], 0.0, name)
             self.assertEqual(got["presence_penalty"], 0.0)
+
+
+class TestThinkingLevel(unittest.TestCase):
+    """Kyle 12-01: "enable selecting thinking level for inkling". Inkling 2 Mini (stock and Uncensored) gets a question
+    and a flag: low 0.2, balanced 0.4 (default, as tested: the kit writes nothing, as before), medium 0.7, high 0.9 (the
+    model's own default), max 0.99. The level goes into PolyStrata's run config as a number ("reasoning_effort"); no
+    other model is asked, and none gets it, whatever was saved."""
+    setUp, tearDown, install, model = TestPolyStrata.setUp, TestPolyStrata.tearDown, TestPolyStrata.install, TestPolyStrata.model
+    INK = ("Inkling-2-Mini-UD-Q2_K_XL.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-Q4_K_XL.gguf", "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf")
+    C = {"ctx": 131072, "experts_mib": None, "small_card": False, "mtp": False, "draft_path": None}
+
+    def choose(self, st, m, answers=None):
+        """choose_poly with every question at its default, the thinking question answered from `answers` when given:
+        -> (the launch config, [(question, default)], printed lines)."""
+        asked, printed = [], []
+        def ask(q, default=None):
+            asked.append((q, default))
+            return answers.pop(0) if (answers and q == "Thinking") else default
+        with mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L, "ask", ask), \
+             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), mock.patch.object(L, "scan_models", lambda st: [m]), \
+             mock.patch.object(L, "load_tuned", lambda: {}), mock.patch.object(L, "save_state", lambda st: self.fail("saved inside choose_poly")), \
+             mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            return L.choose_poly(st, m), asked, printed
+
+    def test_the_levels_and_what_can_be_typed(self):
+        self.assertEqual([(n, v) for n, v, _ in L.THINKING], [("low", 0.2), ("balanced", 0.4), ("medium", 0.7), ("high", 0.9), ("max", 0.99)])
+        self.assertEqual(L.THINKING_DEFAULT, "balanced")
+        self.assertEqual([L.thinking_label(n) for n, _, _ in L.THINKING],
+                         ["low 0.2", "balanced 0.4 (default, as tested)", "medium 0.7", "high 0.9 (the model's own default)", "max 0.99 (slowest, most tokens)"])
+        for typed, want in (("high", "high"), (" HIGH ", "high"), ("0.9", "high"), ("4", "high"), ("0.99", "max"), ("5", "max"), ("1", "low"),
+                            ("0.2", "low"), ("0.4", "balanced"), ("2", "balanced"), ("medium", "medium"), ("", None), ("m", None), ("0.5", None),
+                            ("6", None), ("0", None), ("extreme", None), (None, None)):
+            self.assertEqual(L.thinking_level(typed), want, typed)
+        self.assertEqual(sorted(n for n, i in L.POLY.items() if i.get("thinking")), sorted(self.INK))   # Inkling only, stock and Uncensored
+
+    def test_the_run_config_carries_the_level_as_a_number(self):
+        self.install()
+        for name in self.INK:
+            m = self.model(name)
+            before = L.poly_config(m, self.C, 8090, "/p/pack", "/p/engine.log")             # no level at all: as the kit wrote it before
+            self.assertNotIn("reasoning_effort", before)
+            for level, val, _ in L.THINKING:
+                cfg = L.poly_config(m, dict(self.C, thinking=level), 8090, "/p/pack", "/p/engine.log")
+                if level == "balanced":
+                    self.assertEqual(cfg, before, name)                                   # balanced: PolyStrata's own default, as tested
+                    continue
+                self.assertEqual(cfg["reasoning_effort"], val, (name, level))
+                self.assertIs(type(cfg["reasoning_effort"]), float)                       # a number, never a name PolyStrata could remap
+                self.assertIn(f'"reasoning_effort": {val}', json.dumps(cfg))
+                self.assertEqual({k: v for k, v in cfg.items() if k != "reasoning_effort"}, before, (name, level))   # nothing else changes
+                self.assertIs(cfg["answer_room"], False)
+        c = L.poly_default_config({"ram_budget_mib": 12032}, self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"))   # llm-tune's: as before
+        self.assertNotIn("thinking", c)
+        self.assertNotIn("reasoning_effort", L.poly_config(self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"), dict(c, ctx=131072), 8090, "/p", "/p/l"))
+        self.assertNotIn("thinking", L.poly_tune_key(False) + L.poly_tune_key(True, True))    # saved contexts and measurements keep their keys
+
+    def test_only_inkling_is_asked_and_only_inkling_gets_it(self):
+        self.install()
+        for name in L.POLY:
+            m = self.model(name)
+            ink = name in self.INK
+            st = {"ram_budget_mib": self.budget, "thinking": "max"}
+            c, asked, printed = self.choose(st, m)
+            self.assertEqual([d for q, d in asked if q == "Thinking"], ["max"] if ink else [], name)   # the saved choice is the default
+            self.assertEqual(any("how much the model thinks" in p for p in printed), ink, name)
+            self.assertEqual(c["thinking"], "max" if ink else None, name)
+            self.assertNotIn("thinking", c["key"])                                    # saved contexts keep their keys
+            cfg = L.poly_config(m, dict(c, thinking="max"), 8090, "/p/pack", "/p/log")   # a saved level never reaches another model
+            self.assertEqual(cfg.get("reasoning_effort"), 0.99 if ink else None, name)
+            if ink: self.assertLess([q for q, d in asked].index("Context"), [q for q, d in asked].index("Thinking"))   # asked after the context
+        for name in ("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", "Qwen3.8-27B-UD-IQ1_S.gguf"):     # llama.cpp models: no such question
+            self.assertNotIn(name, L.POLY)
+        import inspect
+        self.assertEqual(inspect.getsource(L).count("choose_thinking("), 2)                    # its def, and one call: in choose_poly
+        self.assertIn('choose_thinking(st) if info.get("thinking") else None', inspect.getsource(L.choose_poly))
+
+    def test_the_question_lists_the_levels_and_keeps_the_answer(self):
+        self.install()
+        m = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf")
+        st = {"ram_budget_mib": self.budget}
+        c, asked, printed = self.choose(st, m)
+        self.assertEqual((c["thinking"], st["thinking"], [d for q, d in asked if q == "Thinking"]), ("balanced", "balanced", ["balanced"]))   # fresh: balanced
+        self.assertNotIn("reasoning_effort", L.poly_config(m, c, 8090, "/p/pack", "/p/log"))
+        text = "\n".join(printed)
+        for i, line in enumerate(("low 0.2", "balanced 0.4 (default, as tested)", "medium 0.7", "high 0.9 (the model's own default)",
+                                  "max 0.99 (slowest, most tokens)"), 1):
+            self.assertIn(f"   {i}) {line}", printed)
+        self.assertIn("several times more tokens", text)
+        c, asked, printed = self.choose(st, m, answers=["extreme", "4"])                  # a wrong answer is asked again
+        self.assertEqual((c["thinking"], st["thinking"]), ("high", "high"))
+        self.assertEqual(len([q for q, d in asked if q == "Thinking"]), 2)
+        self.assertTrue(any("a number from 1 to 5" in p for p in printed), printed)
+        self.assertEqual(L.poly_config(m, c, 8090, "/p/pack", "/p/log")["reasoning_effort"], 0.9)
+        c, asked, printed = self.choose(st, m)                                             # remembered: the next default
+        self.assertEqual([d for q, d in asked if q == "Thinking"], ["high"])
+
+    def test_the_flag(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "STATE_FILE", os.path.join(t, "state.json")), \
+             mock.patch("builtins.print"):
+            def run(*args):
+                with mock.patch.object(L.sys, "argv", ["llm-launch", *args]), mock.patch.object(L.signal, "signal", lambda *a: None):
+                    return L.main()
+            L.save_state({"mode": "autonomous", "sidebar": False})
+            self.assertEqual(run("--thinking", "high"), 0)
+            self.assertEqual(L.load_state(), {"mode": "autonomous", "sidebar": False, "thinking": "high"})   # the other choices are kept
+            self.assertEqual(run("--thinking", "0.99"), 0)
+            self.assertEqual(L.load_state()["thinking"], "max")
+            self.assertEqual(run("--thinking", "balanced"), 0)
+            self.assertEqual(L.load_state()["thinking"], "balanced")
+            for bad in (("--thinking",), ("--thinking", "extreme"), ("--thinking", "0.5")):
+                self.assertEqual(run(*bad), 1, bad)
+                self.assertEqual(L.load_state()["thinking"], "balanced")
+        import inspect
+        src = inspect.getsource(L.main)
+        self.assertIn('thinking {thinking_label(c[\'thinking\'])}', src)                   # the start line says the level
+        self.assertIn("--thinking high", L.__doc__)
+
+    def test_the_readme_says_it(self):
+        with open(os.path.join(KIT, "README.md")) as f: r = f.read()
+        self.assertIn("low 0.2, balanced 0.4 (default, as tested), medium 0.7, high 0.9 (the model's own default) or max 0.99 (slowest, most tokens)", r)
+        self.assertEqual(r.count("Higher levels took several times more tokens for little or no gain in our tests."), 2)
+        self.assertIn("`llm-launch --thinking LEVEL` sets it", r)
+        self.assertIn("Other models have no such setting and are not asked.", r)
 
 
 class TestKyleFeedback1127(unittest.TestCase):
@@ -2281,7 +2429,7 @@ TYPED = [{"type": "text", "text": "Fix the two bugs"}]
 
 @unittest.skipUnless(NODE, "node is not installed")
 class TestModePlugin(unittest.TestCase):
-    """plugins/interaction-mode.js: autonomous sends the tested v1.3 text exactly; plan-first and interactive (untested)
+    """plugins/interaction-mode.js: autonomous sends the tested prompt text exactly; plan-first and interactive (untested)
     replace only its Questions section; plan-first's window ends at the first sign of work; the question tool follows the
     mode; /interactive, /plan-first and /autonomous switch the session."""
     IM = os.path.join(KIT, "plugins", "interaction-mode.js")
@@ -2297,11 +2445,11 @@ class TestModePlugin(unittest.TestCase):
         return json.loads(r.stdout)
 
     def im(self, default): return [self.IM, {"default": default}]
-    def sp(self): return [self.SP, {"file": os.path.join(KIT, "prompts", "v1-3.md")}]
+    def sp(self): return [self.SP, {"file": os.path.join(KIT, "prompts", "v1-3-b2.md")}]
 
     @classmethod
     def setUpClass(cls):
-        with open(os.path.join(KIT, "prompts", "v1-3.md")) as f: cls.V13 = f.read()
+        with open(os.path.join(KIT, "prompts", "v1-3-b2.md")) as f: cls.V13 = f.read()        # the kit's prompt (B2's since 12-01)
         cls.TESTED = cls.V13 + "\n" + ENV_LINES + AGENTS + "Skills provide specialized instructions and workflows for specific tasks."
         cls.AUTO = cls.V13[cls.V13.index("# Questions\n"):cls.V13.index("\n\n# Understand before changing")]
 
@@ -2314,7 +2462,7 @@ class TestModePlugin(unittest.TestCase):
         ops = [["config", {}], ["chat", "s1", TYPED], ["system", "s1", [MAIN]], ["system", "s1", [TITLE]], ["system", "s1", [SUMMARY]],
                ["before", "s1", "write"], ["idle", "s1"], ["chat", "s1", TYPED], ["system", "s1", [MAIN]], ["key", "s1"]]
         out = self.run_ops([self.sp(), self.im("autonomous")], ops)
-        self.assertEqual(out[2], [self.TESTED])                                  # v1.3 exactly, as the tested sessions get it
+        self.assertEqual(out[2], [self.TESTED])                                  # the prompt exactly, as the tested sessions get it
         self.assertEqual(out[3:5], [[TITLE], [SUMMARY]])
         self.assertEqual(out[8], [self.TESTED])
         self.assertEqual(out[9], "autonomous")
@@ -2422,13 +2570,13 @@ def driver_entry(mode):
 
 @unittest.skipUnless(NODE, "node is not installed")
 class TestModeAndDriver(unittest.TestCase):
-    """Kyle 11-28 (the kit on 1.3 and 4.3-2, optimistically): every model runs the lab's v4.3-2 build
-    (opencode-task-driver 0.4.3-2), all of its options at their defaults (choiceGate, choiceOneTask, singleTodoFirst,
-    singleTodoEndCheck on), in every interaction mode. Its handling of typed answers reads the mode the interaction-mode
-    plugin publishes. The start choice comes first (start_multi_task / start_single_task, every other tool refused
-    until then); the multi path keeps 4.2.1's rules (filing first, the 3rd refusal or failed filing cancels the list);
-    the single path asks for a todo list first. In the TUI the plugin sends its own follow-ups (the re-prompt after a
-    text-only stop before the choice, the todo end check): delivery "prompt"."""
+    """Kyle 12-01 (B2, published optimistically): every model runs task driver 0.4.4-cb2 (B2), all of its
+    options at their defaults (the todo list off, singleCheck off), in every interaction mode. Its handling of typed
+    answers reads the mode the interaction-mode plugin publishes. The start choice comes first (start_multi_task /
+    start_single_task, every other tool refused until then); the multi path keeps 4.2.1's rules (filing first, the 3rd
+    refusal or failed filing cancels the list) and closes with one short message; the single path is worked as it is,
+    with no todo list. In the TUI the plugin sends its own follow-ups (the re-prompt after a text-only stop before the
+    choice): delivery "prompt"."""
     REQUEST = [{"type": "text", "text": "Fix the two checkout bugs: totals and the coupon field"}]
     ANSWER = [{"type": "text", "text": "Use the store currency for totals"}]
     TASKS = {"tasks": [{"title": "Totals", "details": "Fix the totals"}, {"title": "Coupon", "details": "Fix the coupon field"}]}
@@ -2440,23 +2588,25 @@ class TestModeAndDriver(unittest.TestCase):
             "worked on sequentially, call start_multi_task(); otherwise, if it is one task (even if it may have many sub-tasks as you work "
             "towards completion), call start_single_task(). Several symptoms of one bug, the steps of one change, and investigating then "
             "fixing one problem are each one task.")
-    FEATURES = ("implicit-tasks", "compaction-anchor", "step-lists", "request-words", "planner-notes", "done-notes", "notes-any-task",
+    FEATURES = ("implicit-tasks", "compaction-anchor", "request-words", "planner-notes", "done-notes", "notes-any-task",
                 "start-gate", "lean-tools", "interactive-answers", "typed-first-message", "task-wording", "file-first", "final-report",
-                "choice-gate", "single-todo-first", "single-todo-end-check", "choice-one-task")   # the lab's v4.3-2 key
+                "choice-gate", "choice-one-task", "todo-off", "hide-tools", "single-inert", "short-bash", "plan-line", "short-close")   # B2's
+    NOT_FEATURES = ("step-lists", "single-todo-first", "single-todo-end-check", "single-check", "two-step-close")   # off in B2
 
     def drive(self, mode, ops):
         drv = [os.path.join(KIT, driver_entry(mode)["file"]), dict(driver_entry(mode).get("options") or {})]
         im = [os.path.join(KIT, "plugins", "interaction-mode.js"), {"default": mode}]
         return TestModePlugin.run_ops(self, [drv, im], ops)
 
-    def test_every_mode_runs_the_v432_build_with_all_of_its_parts(self):
+    def test_every_mode_runs_the_b2_build_with_all_of_its_parts(self):
         for m in ("autonomous", "plan-first", "interactive"):
             e = driver_entry(m)
-            self.assertEqual((e["file"], e["options"], "modes" in e), ("plugins/opencode-task-driver-0.4.3-2.js", {"mode": "focus"}, False), m)
+            self.assertEqual((e["file"], e["options"], "modes" in e), (DRIVER_FILE, {"mode": "focus"}, False), m)   # its defaults
         out = self.drive("autonomous", [["lines", ".events.jsonl"], ["chat", "s1", self.REQUEST], ["step", "s1"], ["system", "s1", [MAIN]]])
         loaded = out[0][0]
-        self.assertEqual((loaded["event"], loaded["version"], loaded["mode"]), ("loaded", "0.4.3-2", "focus"))
+        self.assertEqual((loaded["event"], loaded["version"], loaded["mode"]), ("loaded", "0.4.4-cb2", "focus"))
         self.assertEqual([f for f in self.FEATURES if f not in loaded["features"]], [])
+        self.assertEqual([f for f in self.NOT_FEATURES if f in loaded["features"]], [])
         self.assertIn("<task_planning>\n" + self.GATE + "\n</task_planning>", out[-1][0])   # the start choice's gate, wording B
 
     def test_the_start_choice_comes_first_and_a_text_stop_is_prompted_once(self):
@@ -2507,10 +2657,22 @@ class TestModeAndDriver(unittest.TestCase):
         self.assertTrue(out[4].startswith("REFUSED: Not run: there is no task list for this request after all"), out[4])
         self.assertEqual(out[5], "RAN")
 
-    def test_the_single_path_asks_for_a_todo_list_first(self):
-        out = self.drive("autonomous", [["chat", "s1", self.REQUEST], ["call", "s1", "start_single_task"], ["call", "s1", "bash"]])
-        self.assertTrue(out[1].startswith("Start a todo list (todowrite) for this task"), out[1])
-        self.assertEqual(out[2], "REFUSED: Not run: before anything else, write your todo list for this task with todowrite.")
+    def test_the_single_path_is_worked_as_it_is(self):
+        """B2: start_single_task answers one line, asks for no todo list, refuses nothing after it and sends no end check."""
+        out = self.drive("autonomous", [["chat", "s1", self.REQUEST], ["call", "s1", "start_single_task"], ["call", "s1", "bash"],
+                                        ["turn-end", "s1"], ["sent"]])
+        self.assertEqual(out[1], "Noted: work on the request as one task.")
+        self.assertEqual(out[2], "RAN")
+        self.assertEqual(out[4], [])                                           # no follow-up after its final message
+
+    def test_the_multi_path_closes_with_one_short_message(self):
+        out = self.drive("autonomous", [["chat", "s1", self.REQUEST], ["call", "s1", "start_multi_task"], ["call", "s1", "file_tasks", self.TASKS],
+                                        ["call", "s1", "finish_task", {"id": 1, "handoff": "h", "report": "r"}],
+                                        ["call", "s1", "finish_task", {"id": 2, "handoff": "h", "report": "r"}], ["turn-end", "s1"], ["sent"]])
+        self.assertTrue(out[3].startswith("Task 1 marked done.\n\nNext: task 2 of 2: Coupon"), out[3])
+        self.assertEqual(out[4], "Task 2 marked done.\n\nAll tasks are closed (2 done).\nRun the project's tests once and fix what your changes"
+                                 " broke. Then give your final summary, built from the tasks' reports.")
+        self.assertEqual(out[6], [])                                           # one message, no second closing turn
 
     def test_its_own_follow_up_is_not_a_new_request(self):
         """The kit's default path: in the TUI the driver sends its follow-ups itself (opencode's promptAsync), and each one
@@ -2536,36 +2698,40 @@ class TestModeAndDriver(unittest.TestCase):
 
 
 class TestDefaultSetup(unittest.TestCase):
-    """Kyle 11-28: task driver v4.3-2 + the v1.3 prompt for every model, as the lab runs them now, and nothing else:
-    "we dont need to offer a lighter mode anymore. remove any question that offers it." No setup question, and the
-    answers saved for it (per model, Inkling 2 Mini's included) no longer count and are dropped."""
-    SHA = "9dfaad443ce8e9c46cf1a07511625c957010c5dc62052fd642423c88566eb673"   # the lab's task-driver-0.4.3-2.js (its v4.3-2 key)
-    PROMPT_SHA = "49c05b46b95c83ba0a547c978b715ac2976a9efb76a4573c4399f118e1d5be38"   # the lab's sysprompts/v1-3.md
+    """Kyle 12-01: task driver 0.4.4-cb2 (B2) with its prompt (v1.3 less one sentence) for every model, and nothing else
+    (Kyle 11-28: "we dont need to offer a lighter mode anymore. remove any question that offers it."). No setup
+    question, and the answers saved for it (per model, Inkling 2 Mini's included) no longer count and are dropped."""
+    SHA = DRIVER_SHA
+    PROMPT_SHA = PROMPT_SHA
 
-    def test_the_driver_setup_has_v432_and_v13(self):
+    def test_the_driver_setup_has_b2_and_its_prompt(self):
         k = kit_json()
         self.assertEqual(len(k["setups"]), 1)
         d = k["setups"][0]
         self.assertEqual((d["id"], d["name"], d.get("default"), k["setup"], k.get("model_setups"), d.get("ask")),
-                         ("task-driver", "task driver v4.3-2 + v1.3 prompt", True, d["name"], None, None))
+                         ("task-driver", "task driver 0.4.4-cb2 (B2)", True, d["name"], None, None))
         files = [p["file"] for p in d["plugins"]]
-        self.assertEqual(files, ["plugins/system-prompt.js", "plugins/opencode-task-driver-0.4.3-2.js", "plugins/interaction-mode.js"])
+        self.assertEqual(files, ["plugins/system-prompt.js", DRIVER_FILE, "plugins/interaction-mode.js"])
         sp, drv = d["plugins"][0], d["plugins"][1]
         self.assertNotIn("continueText", sp["options"])                              # the driver handles the turn after a summary
-        self.assertEqual((sp["options"]["file"], sp["prompt_sha256"]), ("{kit}/prompts/v1-3.md", self.PROMPT_SHA))
+        self.assertEqual((sp["options"]["file"], sp["prompt_sha256"]), ("{kit}/prompts/v1-3-b2.md", self.PROMPT_SHA))
         self.assertEqual((drv["sha256"], drv["options"]), (self.SHA, {"mode": "focus"}))
         import hashlib
         with open(os.path.join(KIT, drv["file"]), "rb") as f: body = f.read()
         self.assertEqual(hashlib.sha256(body).hexdigest(), self.SHA)
-        self.assertTrue(body.startswith(b"// opencode-task-driver 0.4.3-2 -- built from"), body[:80])
-        with open(os.path.join(KIT, "prompts", "v1-3.md"), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), self.PROMPT_SHA)
-        for old in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js", "plugins/opencode-task-driver-0.4.2-2.js"):
+        self.assertTrue(body.startswith(b"// opencode-task-driver 0.4.4-cb2 -- built from"), body[:80])
+        self.assertIn(b'const VERSION = "0.4.4-cb2";', body)
+        with open(os.path.join(KIT, "prompts", "v1-3-b2.md"), "rb") as f: self.assertEqual(hashlib.sha256(f.read()).hexdigest(), self.PROMPT_SHA)
+        self.assertEqual(sorted(os.listdir(os.path.join(KIT, "plugins"))),
+                         sorted(["driver-tui-0.2.0.tsx", "interaction-mode.js", "opencode-task-driver-0.4.4-cb2.js", "system-prompt.js"]))
+        for old in ("plugins/opencode-task-driver-0.4.1.js", "plugins/opencode-task-driver-0.4.2.js", "plugins/opencode-task-driver-0.4.2-2.js",
+                    "plugins/opencode-task-driver-0.4.3-2.js", "prompts/v1-3.md"):
             self.assertFalse(os.path.exists(os.path.join(KIT, old)), old)              # no longer shipped
         for gone in ("plugins/compaction-anchor.js", "prompts/v1-2.md", "tests/fixtures/compaction-anchor-1.0.js"):
             self.assertFalse(os.path.exists(os.path.join(KIT, gone)), gone)
 
     def test_each_session_gets_the_driver_of_its_mode(self):
-        for mode, want in (("autonomous", "0.4.3-2"), (None, "0.4.3-2"), ("plan-first", "0.4.3-2"), ("interactive", "0.4.3-2")):
+        for mode, want in (("autonomous", "0.4.4-cb2"), (None, "0.4.4-cb2"), ("plan-first", "0.4.4-cb2"), ("interactive", "0.4.4-cb2")):
             cfg = json.loads(L.session_config({"models": {}}, "task-driver", mode))
             drivers = [(f, o) for f, o in cfg["plugin"] if "task-driver" in f]
             self.assertEqual(len(drivers), 1, mode)
@@ -2576,9 +2742,9 @@ class TestDefaultSetup(unittest.TestCase):
         self.assertEqual(sum("task-driver" in f for f, o in cfg["plugin"]), 1)
 
     def test_the_printed_setup_line_names_the_driver_used(self):
-        self.assertEqual(L.setup_label("task-driver", "autonomous"), "task driver v4.3-2 + v1.3 prompt, autonomous")
-        self.assertEqual(L.setup_label("task-driver", "interactive"), "task driver v4.3-2 + v1.3 prompt, interactive (untested)")
-        self.assertEqual(L.setup_label(None, "plan-first"), "task driver v4.3-2 + v1.3 prompt, plan first (untested)")
+        self.assertEqual(L.setup_label("task-driver", "autonomous"), "task driver 0.4.4-cb2 (B2), autonomous")
+        self.assertEqual(L.setup_label("task-driver", "interactive"), "task driver 0.4.4-cb2 (B2), interactive (untested)")
+        self.assertEqual(L.setup_label(None, "plan-first"), "task driver 0.4.4-cb2 (B2), plan first (untested)")
 
     def test_no_setup_question_and_old_answers_are_dropped(self):
         class TTY:
@@ -2604,7 +2770,7 @@ class TestDefaultSetup(unittest.TestCase):
 
 
 class TestSetupPerModel(unittest.TestCase):
-    """Kyle 11-28: every model, in every mode, runs the one setup: the task driver (with v1.3 and the mode plugin), never
+    """Kyle 11-28: every model, in every mode, runs the one setup: the task driver (with its prompt and the mode plugin), never
     without it, never with the compaction plugin."""
     MODELS = ("Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-Q2_K_XL.gguf", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
               "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp.gguf", "Qwen3.8-27B-UD-IQ1_S.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
@@ -2618,7 +2784,7 @@ class TestSetupPerModel(unittest.TestCase):
             for mode in L.MODES:
                 cfg = json.loads(L.session_config({"models": {}}, sid, mode))
                 files = [f.rsplit("/", 1)[-1] for f, o in cfg["plugin"]]
-                self.assertEqual(files, ["system-prompt.js", "opencode-task-driver-0.4.3-2.js", "interaction-mode.js"], (m, mode))
+                self.assertEqual(files, ["system-prompt.js", "opencode-task-driver-0.4.4-cb2.js", "interaction-mode.js"], (m, mode))
 
     def test_the_launcher_and_attach_use_the_one_setup(self):
         import inspect
@@ -2735,7 +2901,7 @@ class TestSidebar(unittest.TestCase):
         for mode in L.MODES:
             cfg = json.loads(L.session_config({"models": {}}, None, mode))
             self.assertEqual([f.rsplit("/", 1)[-1] for f, o in cfg["plugin"]],
-                             ["system-prompt.js", "opencode-task-driver-0.4.3-2.js", "interaction-mode.js"])
+                             ["system-prompt.js", "opencode-task-driver-0.4.4-cb2.js", "interaction-mode.js"])
             self.assertNotIn("driver-tui", json.dumps(cfg))
         with open(os.path.join(KIT, "llm-launch.py")) as f: src = f.read()
         self.assertEqual(src.count("opencode_env(session_config(prov, sid, mode), sidebar_config(st))"), 2)     # the launch and --attach
@@ -2751,7 +2917,7 @@ class TestSidebar(unittest.TestCase):
         sb = kit_json()["sidebar"]
         with open(os.path.join(KIT, sb["file"])) as f: text = f.read()
         self.assertTrue(text.startswith("/** @jsxImportSource @opentui/solid */\n// opencode-task-driver's sidebar 0.2.0 -- built from"), text[:120])
-        with open(os.path.join(KIT, "plugins", "opencode-task-driver-0.4.3-2.js")) as f: drv = f.read()
+        with open(os.path.join(KIT, DRIVER_FILE)) as f: drv = f.read()
         self.assertIn('path.join(base, "opencode", "task-driver")', drv)
         self.assertIn('join((env && env.XDG_DATA_HOME) || join(home, ".local", "share"), "opencode", "task-driver")', text)
         self.assertFalse(os.path.exists(os.path.join(KIT, "plugins", "driver-tui-0.1.0.tsx")))                  # no longer shipped
@@ -2788,6 +2954,82 @@ class TestSidebar(unittest.TestCase):
             import hashlib
             out = []; C.check_sidebar({"name": "n", "file": "plugins/s.tsx", "sha256": hashlib.sha256(body.encode()).hexdigest()}, [], out)
             self.assertEqual(out, ["n: imports left-pad (opencode provides only solid-js, @opentui/* and node's modules)"])
+
+
+# the sidebar's own reading of a state file: its inlined core (plain functions, no imports) taken from the shipped .tsx
+SIDEBAR_CORE_RUNNER = r"""
+import fs from "node:fs"; import path from "node:path"; import { pathToFileURL } from "node:url";
+const spec = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const tsx = fs.readFileSync(spec.tsx, "utf8");
+const start = tsx.indexOf("const core = (() => {"), end = tsx.indexOf("\n})();", start);
+const mod = path.join(spec.tmp, "sidebar-core.mjs");
+fs.writeFileSync(mod, tsx.slice(start, end + 6) + "\nexport default core;\n");
+const core = (await import(pathToFileURL(mod).href)).default;
+const rows = (sec) => sec && { title: sec.title, items: sec.items.map((i) => `${"  ".repeat(i.depth)}[${i.mark}] ${i.text}`) };
+console.log(JSON.stringify(spec.states.map((s) => {
+  const st = core.parseState(JSON.stringify(s, null, 1));
+  return { section: rows(core.taskSection(st)), menu: core.taskMenu(st), todo: core.todoSection(st, []),
+           details: st.tasks.map((t) => core.taskDetails(st, t.id)) };
+})));
+"""
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class TestSidebarWithB2(unittest.TestCase):
+    """The shipped sidebar (0.2.0, built beside 0.4.3-2) reads the state files the shipped B2 driver writes (Kyle 12-01):
+    the same file name and folder, the tasks with their marks, details, handoffs and reports. B2 keeps no todo list, so
+    tasks show without steps, and a request worked as one task has nothing to tick off: the list stays hidden, /tasks
+    still opens it."""
+    REQUEST = TestModeAndDriver.REQUEST
+    TASKS = TestModeAndDriver.TASKS
+
+    def sidebar(self, *states):
+        with tempfile.TemporaryDirectory() as t:
+            spec = os.path.join(t, "spec.json")
+            with open(spec, "w") as f: json.dump({"tmp": t, "tsx": os.path.join(KIT, kit_json()["sidebar"]["file"]), "states": list(states)}, f)
+            r = subprocess.run([NODE, "--no-warnings", "--input-type=module", "-e", SIDEBAR_CORE_RUNNER, spec], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def drive(self, ops):
+        return TestModeAndDriver.drive(self, "autonomous", ops)
+
+    def test_a_task_list_shows_with_marks_details_and_no_steps(self):
+        files = [["call", "s1", "start_multi_task"], ["call", "s1", "file_tasks", self.TASKS]]
+        one, both, gave = (self.drive([["chat", "s1", self.REQUEST]] + files + more + [["read", "s1.json"]])[-1] for more in (
+            [], [["call", "s1", "finish_task", {"id": 1, "handoff": "the totals use cents now", "report": "Fixed the totals."}]],
+            [["call", "s1", "finish_task", {"id": 1, "handoff": "h", "report": "r"}], ["call", "s1", "give_up_task", {"id": 2, "reason": "no access", "handoff": "h", "report": "r"}]]))
+        a, b, c = self.sidebar(one, both, gave)
+        self.assertEqual(a["section"], {"title": "Tasks 0/2", "items": ["[•] Totals", "[ ] Coupon"]})       # no step rows: B2 keeps none
+        self.assertEqual(b["section"], {"title": "Tasks 1/2", "items": ["[✓] Totals", "[•] Coupon"]})
+        self.assertEqual(c["section"], {"title": "Tasks 1/2", "items": ["[✓] Totals", "[x] Coupon"]})
+        self.assertEqual([o["title"] for o in b["menu"]["options"]], ["[✓] Totals", "[•] Coupon"])
+        self.assertEqual(b["menu"]["current"], 2)
+        d = {s["heading"]: s.get("text") for s in b["details"][0]["sections"]}
+        self.assertEqual((b["details"][0]["status"], d["What to do"], d["Handed on to the tasks after it"], d["Report"]),
+                         ("Task 1 of 2: done", "Fix the totals", "the totals use cents now", "Fixed the totals."))
+        self.assertNotIn("Steps", d)
+        self.assertEqual(c["details"][1]["status"], "Task 2 of 2: given up")
+        self.assertIsNone(a["todo"])
+
+    def test_one_task_has_nothing_to_tick_off_and_tasks_still_opens_it(self):
+        st = self.drive([["chat", "s1", self.REQUEST], ["call", "s1", "start_single_task"], ["call", "s1", "bash"], ["read", "s1.json"]])[-1]
+        self.assertTrue(st["tasks"][0]["implicit"]); self.assertNotIn("steps", st["tasks"][0])
+        (s,) = self.sidebar(st)
+        self.assertIsNone(s["section"])                                        # nothing in the sidebar for one request
+        self.assertEqual((len(s["menu"]["options"]), s["menu"]["current"]), (1, 1))   # /tasks opens it
+        self.assertEqual(s["details"][0]["status"], "Task: current")
+        self.assertEqual(s["details"][0]["sections"][0], {"heading": "Your message", "text": self.REQUEST[0]["text"]})
+        self.assertIsNone(s["todo"])
+
+    def test_it_reads_where_b2_writes(self):
+        with open(os.path.join(KIT, DRIVER_FILE)) as f: drv = f.read()
+        with open(os.path.join(KIT, kit_json()["sidebar"]["file"])) as f: tsx = f.read()
+        self.assertIn('path.join(base, "opencode", "task-driver")', drv)
+        self.assertIn('join((env && env.XDG_DATA_HOME) || join(home, ".local", "share"), "opencode", "task-driver")', tsx)
+        name = 'replace(/[^A-Za-z0-9_-]/g, "_") + ".json"'
+        self.assertIn(name, drv); self.assertIn(name, tsx)
+        self.assertEqual(kit_json()["sidebar"]["options"], {})                  # no `dir` of its own: the driver's default folder
 
 
 class TestLauncherMode(unittest.TestCase):

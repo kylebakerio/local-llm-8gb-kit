@@ -4,8 +4,8 @@
     "A new tested setup is an edit here plus a push; llm-launch offers the update at its next start on each machine.",
     "setup_version: raise it when setup.sh gains a step every machine must run (a new llama.cpp build, say); opencode: the",
     "version these plugins were tested with. After an update, the launcher offers to run setup.sh when either one moved on.",
-    "setups: exactly one, the default, for every model, with no question offering another (Kyle 11-28: as the lab runs",
-    "them now, task driver v4.3-2 + the v1.3 prompt; no lighter setup any more). 'setup' (top level) is its name. Every",
+    "setups: exactly one, the default, for every model, with no question offering another (Kyle 11-28; since 12-01 task",
+    "driver 0.4.4-cb2 (B2) with its prompt, v1.3 less one sentence; no lighter setup any more). 'setup' (top level) is its name. Every",
     "session has the task driver, which keeps the request through summaries.",
     "Plugin source: 'file' = a file in this repo (with 'sha256': it must match), or 'url' + 'sha256' = downloaded once into",
     "~/.config/llm-launch/plugins/ (kept only if the checksum matches). In option values, {kit} is this folder and {state}",
@@ -15,8 +15,8 @@
     "The task driver handles the turn after a summary itself, so system-prompt.js has no continueText beside it.",
     "check-kit.py enforces these.",
     "A task driver entry may name the interaction modes it is for ('modes'); each mode then gets exactly one driver. Today",
-    "one entry serves every mode: v4.3-2 (opencode-task-driver 0.4.3-2, the build the lab's v4.3-2 runs use, all of its",
-    "options at their defaults), which reads the mode the interaction-mode plugin publishes and handles typed answers by it.",
+    "one entry serves every mode: B2 (opencode-task-driver 0.4.4-cb2, all of its options at their defaults), which reads",
+    "the mode the interaction-mode plugin publishes and handles typed answers by it.",
     "A session whose driver takes a typed answer for a new request in every mode tells the mode plugin so",
     "(answersAsRequests): /interactive there shows a warning. None does today.",
     "interaction-mode.js (marked \"untested\": true) rides along in every setup, after system-prompt.js: in autonomous mode (the default",
@@ -27,30 +27,30 @@
     "opencode panels it stands in for. llm-launch --sidebar off turns it off.",
     "Before pushing a change here: python3 check-kit.py --fetch"
   ],
-  "setup": "task driver v4.3-2 + v1.3 prompt",
+  "setup": "task driver 0.4.4-cb2 (B2)",
   "setup_version": 4,
   "opencode": "1.18.34",
   "setups": [
     {
       "id": "task-driver",
       "default": true,
-      "name": "task driver v4.3-2 + v1.3 prompt",
+      "name": "task driver 0.4.4-cb2 (B2)",
       "plugins": [
         {
-          "name": "system prompt v1.3 (v1.2 without its Plan and track section: the driver gives the todo guidance; in place of opencode's own instructions; the task driver handles the turn after a summary)",
+          "name": "system prompt v1.3-B2 (v1.3 without the sentence \"Work out the cause before you change anything, and fix the cause rather than the symptom.\"; in place of opencode's own instructions; the task driver handles the turn after a summary)",
           "file": "plugins/system-prompt.js",
           "sha256": "cade1bb37241b67de1efb8dad990c9fd507f1c9b7a8ec67a9473a4842db73790",
-          "prompt_sha256": "49c05b46b95c83ba0a547c978b715ac2976a9efb76a4573c4399f118e1d5be38",
-          "options": {"file": "{kit}/prompts/v1-3.md"}
+          "prompt_sha256": "baaa2479874ce99bc39480f5ccf92775b869c7666ec4d92d2e056f35f2db2669",
+          "options": {"file": "{kit}/prompts/v1-3-b2.md"}
         },
         {
-          "name": "task driver v4.3-2 (opencode-task-driver 0.4.3-2, focus mode, every option at its default: first a choice, start_multi_task or start_single_task; several tasks are filed as a task list and worked one at a time; one task gets a todo list first and an end check; in plan first and interactive a typed answer joins the request or becomes a note on the current task; in the TUI it sends its own follow-ups)",
-          "file": "plugins/opencode-task-driver-0.4.3-2.js",
-          "sha256": "9dfaad443ce8e9c46cf1a07511625c957010c5dc62052fd642423c88566eb673",
+          "name": "task driver 0.4.4-cb2 (B2; focus mode, every option at its default: first a choice, start_multi_task or start_single_task; several tasks are filed as a task list, worked one at a time and closed by one short message; one task is worked as it is, with no todo list; in plan first and interactive a typed answer joins the request or becomes a note on the current task; in the TUI it sends its own follow-ups)",
+          "file": "plugins/opencode-task-driver-0.4.4-cb2.js",
+          "sha256": "8df830f5c454f1aa96334be5025c768211dd39933d1eee66ab2bd158abd9e52c",
           "options": {"mode": "focus"}
         },
         {
-          "name": "interaction modes (autonomous = the v1.3 prompt exactly, the tested mode and the default; plan-first and interactive UNTESTED: they replace its Questions section; the launcher asks at each start, /autonomous /plan-first /interactive switch)",
+          "name": "interaction modes (autonomous = the prompt exactly, the tested mode and the default; plan-first and interactive UNTESTED: they replace its Questions section; the launcher asks at each start, /autonomous /plan-first /interactive switch)",
           "file": "plugins/interaction-mode.js",
           "sha256": "22f71e5b319506695f931a3c728c1f50b852b3662c534870bbba7bac35a467c9",
           "untested": true,
