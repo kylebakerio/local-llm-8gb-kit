@@ -8,7 +8,10 @@ Rules:
   - kit.json has setup, setup_version, opencode and setups; exactly one setup, the default (Kyle 11-28: "we dont need
     to offer a lighter mode anymore. remove any question that offers it."): no 'ask' text, no 'model_setups'.
   - Every plugin has a 'file' in this repo (with a 'sha256' it must match) or a 'url' with a 'sha256'; every {kit}/...
-    path in plugin options exists.
+    path in plugin options exists. A url plugin may need files of its own ('with': {url, save_as, sha256} each; the
+    launcher keeps them beside it); a {plugins}/... option path names one of them, and a system prompt's text there has
+    its prompt_sha256 as its sha256. Its text is checked (the rules below) when --fetch downloads it, or from the copy
+    the launcher keeps in ~/.config/llm-launch/plugins/ when that matches its sha256.
   - A prompt text (any .md / .txt file an option names) never mentions how it was tested ("codebench", "benchmark"),
     since the model reads it; nor does any option value. system-prompt.js uses its file exactly as it is, so the text has
     no leading or trailing whitespace (the tested text is stripped), and matches its 'prompt_sha256'.
@@ -36,6 +39,8 @@ A changed prompt text needs a new file name: the setup name then tells the sessi
 import hashlib, json, os, re, sys, urllib.request
 
 KIT = os.path.dirname(os.path.abspath(__file__))
+KEPT = os.path.join(os.path.expanduser("~"), ".config", "llm-launch", "plugins")   # where the launcher keeps its downloads
+FETCHED = {}                       # save_as -> text of a 'with' file that --fetch downloaded and found matching
 BANNED = re.compile(r"codebench|benchmark", re.I)
 MODES = ("autonomous", "plan-first", "interactive")
 
@@ -64,32 +69,66 @@ def check_plugin(p, fetch, bad, sha_cache):
         if os.path.isfile(path) and kind(p) == "interaction-mode" and BANNED.search(read(path)):
             bad.append(f"{name}: {p['file']} mentions the benchmark (the model reads the text it adds)")
     elif p.get("url") and p.get("sha256"):
-        if fetch and p["url"] not in sha_cache:
-            body = urllib.request.urlopen(p["url"], timeout=60).read()
-            sha_cache[p["url"]] = (hashlib.sha256(body).hexdigest(), bool(BANNED.search(body.decode("utf-8", "replace"))))
-        if fetch and sha_cache[p["url"]][0] != p["sha256"]: bad.append(f"{name}: the download does not match its sha256")
-        if fetch and kind(p) == "interaction-mode" and sha_cache[p["url"]][1]:
-            bad.append(f"{name}: the download mentions the benchmark (the model reads the text it adds)")
+        for e in [p] + list(p.get("with") or []):
+            if not (isinstance(e, dict) and e.get("url") and e.get("sha256")):
+                bad.append(f"{name}: each 'with' file needs a url and a sha256"); continue
+            if not fetch: continue
+            label = os.path.basename(e["url"])
+            if e["url"] not in sha_cache:
+                try: body = urllib.request.urlopen(e["url"], timeout=60).read()
+                except Exception as ex: sha_cache[e["url"]] = (None, False, str(ex))
+                else:
+                    sha_cache[e["url"]] = (hashlib.sha256(body).hexdigest(), bool(BANNED.search(body.decode("utf-8", "replace"))), None)
+                    if e is not p and sha_cache[e["url"]][0] == e["sha256"]: FETCHED[_save_as(e)] = body.decode("utf-8")
+            got, banned, err = sha_cache[e["url"]]
+            if err: bad.append(f"{name}: could not download {label} ({err})"); continue
+            if got != e["sha256"]: bad.append(f"{name}: the download {label} does not match its sha256")
+            if (kind(p) == "interaction-mode" or e is not p) and banned:
+                bad.append(f"{name}: the download {label} mentions the benchmark (the model reads the text it adds)")
     else:
         bad.append(f"{name}: needs 'file' (+ 'sha256'), or 'url' and 'sha256'")
-    for v in re.findall(r'"(\{kit\}/[^"]+)"', json.dumps(p.get("options") or {})):
-        path = v.replace("{kit}", KIT)
-        if not os.path.exists(path): bad.append(f"{name}: option path {v} does not exist")
-        elif path.endswith((".md", ".txt")):
+    for v in re.findall(r'"(\{(?:kit|plugins)\}/[^"]+)"', json.dumps(p.get("options") or {})):
+        if v.startswith("{plugins}/"):
+            w = next((e for e in p.get("with") or [] if isinstance(e, dict) and _save_as(e) == v[len("{plugins}/"):]), None)
+            if not w: bad.append(f"{name}: option path {v} is not one of this plugin's 'with' files"); continue
+            if kind(p) == "system-prompt" and v == (p.get("options") or {}).get("file") and w.get("sha256") != p.get("prompt_sha256"):
+                bad.append(f"{name}: {v} is not pinned by its prompt_sha256")
+            text = _with_text(w)
+            if text is None: continue      # neither fetched (--fetch) nor kept by the launcher here: checked at the next --fetch
+        else:
+            path = v.replace("{kit}", KIT)
+            if not os.path.exists(path): bad.append(f"{name}: option path {v} does not exist"); continue
+            if not path.endswith((".md", ".txt")): continue
             text = read(path)
-            if BANNED.search(text): bad.append(f"{name}: {v} mentions the benchmark (the model reads this text)")
-            if kind(p) == "system-prompt" and v == (p.get("options") or {}).get("file"):
-                if text != text.lstrip("﻿").strip():
-                    bad.append(f"{name}: {v} has leading or trailing whitespace (system-prompt.js sends it as it is; the tested text is stripped)")
-                if p.get("prompt_sha256") and hashlib.sha256(text.encode("utf-8")).hexdigest() != p["prompt_sha256"]:
-                    bad.append(f"{name}: {v} does not match its prompt_sha256 (a changed text needs a new file name)")
+        if BANNED.search(text): bad.append(f"{name}: {v} mentions the benchmark (the model reads this text)")
+        if kind(p) == "system-prompt" and v == (p.get("options") or {}).get("file"):
+            if text != text.lstrip("﻿").strip():
+                bad.append(f"{name}: {v} has leading or trailing whitespace (system-prompt.js sends it as it is; the tested text is stripped)")
+            if p.get("prompt_sha256") and hashlib.sha256(text.encode("utf-8")).hexdigest() != p["prompt_sha256"]:
+                bad.append(f"{name}: {v} does not match its prompt_sha256 (a changed text needs a new file name)")
     for v in re.findall(r'"([^"]*)"', json.dumps(p.get("options") or {})):
         if BANNED.search(v): bad.append(f"{name}: an option mentions the benchmark: {v[:60]}")
 
 
+def _save_as(e):
+    return e.get("save_as") or os.path.basename(e.get("url") or "")
+
+
+def _with_text(w):
+    """A 'with' file's text: as --fetch downloaded it, else the launcher's kept copy when it matches its sha256; or None."""
+    if _save_as(w) in FETCHED: return FETCHED[_save_as(w)]
+    try: body = read(os.path.join(KEPT, _save_as(w)), True)
+    except OSError: return None
+    return body.decode("utf-8") if hashlib.sha256(body).hexdigest() == w.get("sha256") else None
+
+
 def _prompt_text(p):
     """The text of a system-prompt.js plugin's prompt file, or None when it cannot be read."""
-    f = str((p.get("options") or {}).get("file") or "").replace("{kit}", KIT)
+    f = str((p.get("options") or {}).get("file") or "")
+    if f.startswith("{plugins}/"):
+        w = next((e for e in p.get("with") or [] if isinstance(e, dict) and _save_as(e) == f[len("{plugins}/"):]), None)
+        return _with_text(w) if w else None
+    f = f.replace("{kit}", KIT)
     try: return read(f) if f else None
     except OSError: return None
 

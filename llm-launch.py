@@ -34,13 +34,16 @@ own recommended sampling written out in full; the K/V cache q8_0 where it holds 
 not (never f16).
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups": one, for every
 model, with no question offering another; Kyle 11-28):
-  - task driver 0.4.4-cb2 (B2): its system prompt, v1.3 less one sentence, in place of opencode's own instructions
-    (plugins/system-prompt.js + prompts/v1-3-b2.md; your project's AGENTS.md is kept), with opencode-task-driver
-    0.4.4-cb2 in focus mode, every option at its default (first a choice, start_multi_task or start_single_task; several
-    separate tasks are filed as a task list, worked one task at a time and closed by one short message; one task is
-    worked as it is, with no todo list; it handles the turn after a summary and, in the TUI, sends its own follow-ups).
-    It reads the interaction mode: in plan-first and interactive a typed answer joins the request or becomes a note on
-    the current task.
+  - task driver: the v1.3 system prompt in place of opencode's own
+    instructions (system-prompt.js + v1-3.md, both from the driver's release below; your project's AGENTS.md is kept) with task driver v4.3-2
+    (opencode-task-driver 0.4.3-2, the build the lab's v4.3-2 runs use) in focus mode, every option at its default
+    (first a choice, start_multi_task or start_single_task; several separate tasks are filed as a task list and worked
+    one task at a time; one task gets a todo list first and an end check; it handles the turn after a summary and, in
+    the TUI, sends its own follow-ups). It reads the interaction mode: in plan-first and interactive a typed answer
+    joins the request or becomes a note on the current task. The driver, system-prompt.js and v1-3.md are no copies in
+    this kit: they are the driver's own GitHub release (github.com/kylebakerio/opencode-task-driver, v0.4.3-2), downloaded once into
+    ~/.config/llm-launch/plugins/, each used only if its sha256 matches kit.json's (setup.sh, --fetch-plugins and an
+    update fetch them, and a start fetches what is missing; offline, the kept copies are used).
   - plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
     (the tested mode and the default: the prompt exactly as tested), plan first (it asks its questions up front, then
     works on its own; untested) or interactive (it asks its questions up front and as they come up; untested).
@@ -385,7 +388,7 @@ EXL3_RECOMMENDED = {
                                                                   "context instead of 43,008", "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
-# (the system prompt is prompts/v1-3-b2.md, delivered by plugins/system-prompt.js; kit.json says which plugins a session gets)
+# (the system prompt is v1-3.md, delivered by system-prompt.js, both from the task driver's release; kit.json says which plugins a session gets)
 
 B = "\033[1m" if sys.stdout.isatty() else ""
 D = "\033[2m" if sys.stdout.isatty() else ""
@@ -1443,33 +1446,44 @@ def _sha256(path):
 
 def plugin_path(p, quiet=False):
     """The local file of one kit.json plugin: a file in this kit, or a download (once, into ~/.config/llm-launch/plugins/)
-    kept only if it matches its sha256. None if it cannot be had (no network): the session then runs without it."""
+    kept only if it matches its sha256, with the files it needs ("with": the system prompt's text, fetched and checked
+    the same way). None if it cannot be had (no network): the session then runs without it."""
     if p.get("file"):
         path = os.path.join(KIT, p["file"])
         if os.path.isfile(path) and (not p.get("sha256") or _sha256(path) == p["sha256"]): return path
         print(f"{R}   the plugin file {path} is missing or changed{N}"); return None
-    dest = os.path.join(PLUGIN_DIR, p.get("save_as") or os.path.basename(p["url"]))
-    if _sha256(dest) == p["sha256"]: return dest
+    dest = _fetched(p, p["name"], quiet)
+    for w in p.get("with") or []:                  # a plugin without its files is no plugin
+        if not _fetched(w, f"{p['name']}: {w.get('save_as') or os.path.basename(w['url'])}", quiet): return None
+    return dest
+
+
+def _fetched(e, label, quiet=False):
+    """One download kit.json names ({url, sha256, save_as}): kept in ~/.config/llm-launch/plugins/ once its sha256
+    matches, and used from there from then on (offline too). None when it is not there and cannot be had."""
+    dest = os.path.join(PLUGIN_DIR, e.get("save_as") or os.path.basename(e["url"]))
+    if _sha256(dest) == e["sha256"]: return dest
     os.makedirs(PLUGIN_DIR, exist_ok=True)
     old = os.path.join(STATE_DIR, os.path.basename(dest))          # where versions before kit.json kept it
-    if _sha256(old) == p["sha256"]:
+    if _sha256(old) == e["sha256"]:
         os.replace(old, dest); return dest
     tmp = dest + ".part"
     try:
-        if not quiet: print(f"   downloading the plugin: {p['name']} ...")
-        with urllib.request.urlopen(p["url"], timeout=60) as r, open(tmp, "wb") as fh: fh.write(r.read())
-        if _sha256(tmp) != p["sha256"]:
-            os.remove(tmp); print(f"{R}   the downloaded plugin ({p['name']}) does not match its checksum; not used{N}")
+        if not quiet: print(f"   downloading the plugin: {label} ...")
+        with urllib.request.urlopen(e["url"], timeout=60) as r, open(tmp, "wb") as fh: fh.write(r.read())
+        if _sha256(tmp) != e["sha256"]:
+            os.remove(tmp); print(f"{R}   the downloaded plugin ({label}) does not match its checksum; not used{N}")
             return None
         os.replace(tmp, dest); return dest
-    except Exception as e:
-        print(f"{R}   could not download the plugin {p['name']} ({e}){N}")
+    except Exception as ex:
+        print(f"{R}   could not download the plugin {label} ({ex}){N}")
         return None
 
 
 def _subst(v):
-    """{kit} and {state} in kit.json option values: this kit's folder, ~/.config/llm-launch."""
-    if isinstance(v, str): return v.replace("{kit}", KIT).replace("{state}", STATE_DIR)
+    """{kit}, {state} and {plugins} in kit.json option values: this kit's folder, ~/.config/llm-launch, and the folder
+    the downloads are kept in (~/.config/llm-launch/plugins)."""
+    if isinstance(v, str): return v.replace("{kit}", KIT).replace("{plugins}", PLUGIN_DIR).replace("{state}", STATE_DIR)
     if isinstance(v, list): return [_subst(x) for x in v]
     if isinstance(v, dict): return {k: _subst(x) for k, x in v.items()}
     return v
@@ -1602,12 +1616,12 @@ def mode_label(mode):
 
 def _keeper(p):
     """The plugin that keeps the request through summaries: the task driver."""
-    return "task-driver" in (p.get("file") or p.get("url") or "").lower()
+    return "task-driver" in os.path.basename(p.get("file") or p.get("url") or "").lower()   # the file's name: the release's URL path names the repo
 
 
 def setup_plugins(setup, mode=None):
     """The plugins of one kit.json setup for a session in this interaction mode: a task driver entry with "modes" is only
-    for those modes (today one 0.4.4-cb2 entry serves every mode).
+    for those modes (today one v4.3-2 entry serves every mode).
     No mode (a kit without the mode plugin): autonomous."""
     mode = mode if mode in MODES else "autonomous"
     return [p for p in setup.get("plugins", []) if "modes" not in p or mode in (p.get("modes") or [])]
@@ -1616,11 +1630,11 @@ def setup_plugins(setup, mode=None):
 def _driver_takes_answers(plugins):
     """False when this session's task driver takes a typed answer for a new request (an entry only for autonomous mode,
     as 0.4.1 was until 11-27); True when it handles answers (v4.2.1 and later do, in every mode), or there is no driver."""
-    return all(any(m in (p.get("modes") or MODES) for m in ("plan-first", "interactive")) for p in plugins if "task-driver" in (p.get("file") or p.get("url") or ""))
+    return all(any(m in (p.get("modes") or MODES) for m in ("plan-first", "interactive")) for p in plugins if _keeper(p))
 
 
 def setup_label(setup_id=None, mode=None, kit=None):
-    """'task driver 0.4.4-cb2 (B2), interactive (untested)', or with a mode's own driver ', with <its label>': the
+    """'task driver v4.3-2 + v1.3 prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
     setup's name, the mode, and the driver entry's label when this mode has a driver of its own."""
     s = setup_of(setup_id, kit)
     extra = [p["label"] for p in setup_plugins(s, mode) if "modes" in p and p.get("label") and mode in MODES and mode != "autonomous"]
@@ -1629,20 +1643,29 @@ def setup_label(setup_id=None, mode=None, kit=None):
 
 def usable_setup(setup_id, kit=None, mode=None):
     """The setup this session can really use. The setup has the task driver; without it a long session can lose your
-    request when opencode summarizes it. If its driver (for this mode) cannot be loaded, stop here, before a model
-    server starts: there is no other setup to fall back to."""
+    request when opencode summarizes it. If its driver (for this mode), or a file of the driver's release the setup takes
+    (its system prompt), cannot be loaded, stop here, before a model server starts: there is no other setup to fall back
+    to, and the results are for the two together."""
     s = setup_of(setup_id, kit or load_kit())
     keep = [p for p in setup_plugins(s, mode) if _keeper(p)]
-    if keep and all(plugin_path(p, quiet=True) for p in keep): return s["id"]
-    raise SystemExit(f"{R}The task driver cannot be loaded, and a session without it can lose your request when it gets "
-                     f"long. Run llm-launch --fetch-plugins to see what is missing, or llm-launch --update to restore the "
-                     f"kit's files.{N}")
+    tested = keep + [p for p in setup_plugins(s, mode) if p.get("url") and not _keeper(p)]   # the release's other files: its prompt
+    missing = [p for p in tested if not plugin_path(p, quiet=True)]
+    if keep and not missing: return s["id"]
+    web = [p for p in missing if p.get("url")]          # a release download not kept here yet (e.g. never online since)
+    what = ("The task driver cannot be loaded, and a session without it can lose your request when it gets long. "
+            if not keep or any(_keeper(p) for p in missing) else
+            "The system prompt the task driver was tested with cannot be loaded, and the setup is tested as the two together. ")
+    raise SystemExit(f"{R}{what}" + (f"It is downloaded once from the driver's GitHub release ({web[0]['url'].rsplit('/', 1)[0]}/), "
+                     f"checked by its sha256 and kept in {PLUGIN_DIR.replace(HOME, '~', 1)}/; connect to the internet once and "
+                     f"start again, or run llm-launch --fetch-plugins." if web else
+                     f"Run llm-launch --fetch-plugins to see what is missing, or llm-launch --update to restore the "
+                     f"kit's files.") + N)
 
 
 def session_config(prov, setup_id=None, mode=None):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
-    kit.json's one setup (today: B2's system prompt in place of opencode's own instructions, your project's AGENTS.md
-    kept, and task driver 0.4.4-cb2, which handles typed answers by the interaction mode; the interaction-mode plugin,
+    kit.json's one setup (today: the v1.3 system prompt in place of opencode's own instructions, your project's AGENTS.md
+    kept, and task driver v4.3-2, which handles typed answers by the interaction mode; the interaction-mode plugin,
     started in `mode` when given, and told when this session's driver takes a typed answer for a new request, so
     /interactive can warn),
     kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
