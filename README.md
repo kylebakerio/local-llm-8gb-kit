@@ -13,6 +13,18 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
 ## What changed in this update
 
+- **The dashboard is the way in now.** Once LL-Dash is installed (`bash install-lldash.sh`, once, from a terminal), `llm-launch` starts it and opens it in the browser; the terminal menu is `llm-launch --menu`. Its left panel offers six **saved setups**, each a whole setup (model, thinking level, task driver on or off, context, K/V cache, drafting, sampling):
+
+  | Setup | Model | Thinking | opencode |
+  |---|---|---|---|
+  | Fastest | Inkling 2 Mini UD-Q3_K_XL | balanced 0.4 | plain (no system prompt, no task driver) |
+  | Strong | Inkling 2 Mini UD-Q3_K_XL | balanced 0.4 | task driver v4.3-2 + v1.3 prompt |
+  | Stronger | Inkling 2 Mini UD-Q3_K_XL | high 0.9 | task driver |
+  | Strongest | Inkling 2 Mini UD-IQ4_XS (new download, 15.7 GB) | max 0.99 | task driver |
+  | Uncensored (fast) | Inkling 2 Mini Uncensored AD-IQ3_S | balanced 0.4 | task driver |
+  | Uncensored (strong) | Inkling 2 Mini Uncensored AD-IQ3_S | high 0.9 | task driver |
+
+  Each card shows the lab's strength reading for exactly that setup (with its range and how many problems it rests on; "not measured yet" where there is none) and, once measured here, this laptop's own speed. **Tune** (`llm-tune --configs`) measures it: a short check per engine setting (a few minutes each, at most 30), drafting off against on where a draft model is here, the setup's context filled once. **Advanced** changes any setting of a setup and saves it (kept in `~/.config/llm-launch/my-configs.json`, never in the kit's files), or saves it as a new one; "Reset" brings ours back. A changed setup shows no lab reading: it is no longer the setting that was measured. Strongest runs partly from the SSD on 16 GB of RAM: the same answers, slower. **Updates** checks this kit on GitHub and updates it (new setups, model downloads, plugin releases, the dashboard itself, which then asks to restart); each model download asks first, with its size. To code with a running setup: `llm-launch --attach` in your project folder (it takes the running setup's task driver, or plain opencode for Fastest). A short walkthrough shows the first time; Help shows it again.
 - **The task driver comes from its own GitHub release now, not a copy in this kit,** together with the v1.3 system prompt it was tested with and the small plugin that delivers it. The launcher downloads those three files of release v0.4.3-2 of [opencode-task-driver](https://github.com/kylebakerio/opencode-task-driver) once, checks each against its sha256 in `kit.json`, and keeps them in `~/.config/llm-launch/plugins/`. `setup.sh`, `llm-launch --fetch-plugins` and each kit update fetch them; offline, the kept copies are used. Without them (never online since this update), the launcher stops before starting a model and says to connect once.
 - **Back to task driver v4.3-2 with the v1.3 prompt.** The 0.4.4-cb2 (B2) build and its prompt from the last update are still being tested.
 - **Choose how much Inkling 2 Mini thinks.** For Inkling 2 Mini (and its Uncensored edit) the launcher asks for a thinking level: low 0.2, balanced 0.4 (default, as tested), medium 0.7, high 0.9 (the model's own default) or max 0.99 (slowest, most tokens). Higher levels took several times more tokens for little or no gain in our tests. `llm-launch --thinking high` starts with that level and keeps it as the default. See *Models on PolyStrata*.
@@ -287,7 +299,7 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 
 **Measuring them on this laptop:** `llm-tune` checks each PolyStrata model with the settings the launcher gives it. PolyStrata starts at any context and only fails when a request grows past what fits, so the check fills the context with one long prompt, then sends two shorter requests, and the context holds only if all three are answered. It checks the model's default context, 131,072 tokens, then 65,536 only if that does not hold. At 131,072 the long prompt takes about 7 minutes of reading at the lab's speed (about 330 tokens a second; this laptop may differ), and it shows how long it has run. It asks first whether to check the larger contexts too (*Also measure up to 262,144 tokens?*: 262,144, then 196,608, 131,072 and 65,536, stopping at the first that holds; about 13 minutes for 262,144), and it checks them anyway for a model where you answered yes to *Use up to 262,144 tokens?* in the launcher. It also measures writing speed for a short prompt and after about 24,000 tokens. The launcher then proposes 131,072, or less if only less held here (and says so), and offers the larger context where it held.
 
-**In LL-Dash:** its Simple launcher starts these models too, through this kit's `lldash-serve`, which starts them exactly as the launcher does (the same run config, RAM budget and checks; Inkling's thinking level from the same five, balanced by default). **Not covered yet:** `llm-launch --attach` does not work with them, and images are not offered for them.
+**In LL-Dash:** its Simple launcher starts these models too, through this kit's `lldash-serve`, which starts them exactly as the launcher does (the same run config, RAM budget and checks; Inkling's thinking level from the same five, balanced by default). `llm-launch --attach` works with them when the dashboard started one of its saved setups (it reads which one runs); **not covered yet:** attaching to one started from a launch profile, and images.
 
 ### EXL3 models (experimental)
 
@@ -403,7 +415,7 @@ The installer:
 | `lldash-cli start bonsai2.5-27b-97k` | Start a profile by its name, or the start of it if that is unique, and wait until it is ready |
 | `lldash-cli stop` | Stop it |
 | `lldash-cli profile list` | List the launch profiles: `<model>[-mtp]-<context>k`, for example `bonsai2.5-27b-97k`, `bonsai2.5-27b-mtp-50k`, `ornith1.5-9b-249k` |
-| `llm-launch --attach` | Open opencode on the model the dashboard is serving, with the same opencode setup as the launcher. The K/V cache and sampling are whatever the profile set. |
+| `llm-launch --attach` | Open opencode on the model the dashboard is serving: for a saved setup, its own choice (the task driver, or plain opencode); otherwise the same opencode setup as the launcher (`--plain` / `--driver` choose for this start). The K/V cache and sampling are whatever the setup or profile set. |
 
 After downloading another tested model, run `python3 ~/local-llm-8gb-kit/make-profiles.py` to add its profile.
 

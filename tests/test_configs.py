@@ -79,7 +79,7 @@ class TestSavedConfigs(Scratch):
         self.assertIn("candidate", lab["uncensored-fast"]["note"])                                                    # B2, not 4.3-2
 
     def test_no_lab_speed_is_ever_shown(self):
-        """Kyle 12-03: "don't show our lab estimate speeds, they don't apply to her". The kit file has no speed at all, and
+        """Kyle 12-03: lab speeds are not shown (they do not apply to another machine). The kit file has no speed at all, and
         a card shows a speed only from a check run on this machine."""
         text = open(os.path.join(KIT, "configs.json")).read()
         for word in ("speed", "tok/s", "tokens/s", "decode", "prompt_per_second", "estimate"):
