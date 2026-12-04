@@ -11,6 +11,8 @@ This sets up local coding models the way they were tested for this machine:
 
 Every number below was measured on a GPU of the same generation (Ampere) as the 3070 Laptop. That GPU was held to the memory the laptop's 8 GB card has free. Since 11-27 that limit is calibrated to the laptop itself: its display runs on the Intel GPU, and `llm-tune` on the laptop measured the same fit as the lab's limit.
 
+**New here, or just updated? Start with [What's new: how to start](WHATSNEW.md)** (one screen; `llm-launch` shows it once).
+
 ## What changed in this update
 
 - **The dashboard is the way in now.** Once LL-Dash is installed (`bash install-lldash.sh`, once, from a terminal), `llm-launch` starts it and opens it in the browser; the terminal menu is `llm-launch --menu`. Its left panel offers six **saved setups**, each a whole setup (model, thinking level, task driver on or off, context, K/V cache, drafting, sampling):
@@ -406,7 +408,7 @@ The installer:
 - sets it to listen on `127.0.0.1:3000` only, so nothing else on the network can reach it;
 - writes one launch profile for each tested model it finds, with the same settings as the launcher (the K/V cache it would use at that context, and the sampling in full), the PolyStrata and EXL3 models included (LL-Dash starts those through `lldash-serve`, as the launcher would);
 - tells the dashboard where this kit is (`launcher.kit`), so its Simple launcher uses the kit's opencode setup;
-- adds these commands to `~/.local/bin`:
+- adds these commands to `~/.local/bin`, and puts that folder on your PATH (a marked block at the end of `~/.profile` and `~/.bashrc`, written once; each kit update checks it too). Before the first use, open a new terminal or run `source ~/.bashrc`:
 
 | Command | What it does |
 |---|---|
@@ -543,6 +545,7 @@ Where a model's file carries its makers' sampling, the launcher uses those value
   - **The interaction-mode plugin** (`plugins/interaction-mode.js`), started in the mode you chose. In autonomous mode it changes nothing in the prompt and leaves the question tool out. Plan first and interactive (untested) replace the prompt's *Questions* section. It adds the `/autonomous`, `/plan-first` and `/interactive` commands, and records each switch in `~/.local/share/opencode/interaction-mode/`.
   - **The task list in the sidebar** (`plugins/driver-tui-0.2.0.tsx`, a plugin for opencode's window only), in place of opencode's Todo panel. The launcher writes it to `~/.config/llm-launch/tui.json` and names that file in `OPENCODE_TUI_CONFIG` for its own sessions. Your own `~/.config/opencode/tui.json` still applies and is not touched. `llm-launch --sidebar off` turns it off.
 
+- **`~/.profile` and `~/.bashrc`** (`install-lldash.sh`): one marked block in each that puts `~/.local/bin` on the PATH, for `llm-launch`, `lldash` and `lldash-cli`.
 - **`~/.config/llm-launch/`:** your choices (the RAM budget, the sidebar and Inkling's thinking level among them), downloaded plugins (the task driver), `tui.json` for the sidebar, and `llm-tune`'s measurements.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
 - **`~/polystrata/`:** PolyStrata, if you installed it, with each model's tokenizer, made once from the model file.

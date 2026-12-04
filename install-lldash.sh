@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Optional: install LL-Dash (a web dashboard for starting and stopping models, plus its terminal client) into ~/llm-lab.
 #     bash install-lldash.sh            (--update: no questions and no closing notes; the dashboard's own update runs it)
+#     bash install-lldash.sh --path-only   (only puts ~/.local/bin on the PATH; every kit update runs it)
 # Downloads the dashboard bundle from this repo's GitHub release (checked against its sha256), installs its Node packages,
 # writes its config (the dashboard listens on 127.0.0.1:3000 only) and one launch profile per tested model it finds.
 # Needs Node.js 18 or newer (Pop 22.04's own is too old; this script says how to get one), python3, and setup.sh done first.
@@ -12,6 +13,25 @@ REL=lldash-20261204
 BUNDLE=lldash-dashboard-20261204.tar.gz
 SHA=f965aaf82f93d4829567e995e2ebc1e773bbf3093fba88eeeb84cd44008be067
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+
+# ~/.local/bin on the PATH (Kyle 12-04): lldash, lldash-cli and llm-launch live there. One marked block at the end of
+# ~/.profile (logins) and ~/.bashrc (each new terminal), written once; $HOME stays for the shell to expand, and the block
+# adds the folder only when it is not on the PATH yet, so sourcing a file again changes nothing. Every kit update runs
+# this too (llm-launch: --path-only), since an update that keeps the same dashboard does not run the installer.
+PATH_MARK='# >>> local-llm-8gb-kit: ~/.local/bin on the PATH (lldash, lldash-cli, llm-launch) >>>'
+local_bin_on_path() {
+    local f
+    for f in "$HOME/.profile" "$HOME/.bashrc"; do
+        grep -qxF "$PATH_MARK" "$f" 2>/dev/null && continue
+        printf '\n%s\n%s\n%s\n' "$PATH_MARK" \
+            'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH"; export PATH ;; esac' \
+            '# <<< local-llm-8gb-kit <<<' >> "$f"
+    done
+}
+path_note() {      # this terminal does not have it yet
+    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) say "To use lldash, lldash-cli and llm-launch: open a new terminal or run: source ~/.bashrc" ;; esac
+}
+[ "${1:-}" = "--path-only" ] && { local_bin_on_path; path_note; exit 0; }
 
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
     say "Node.js 18 or newer is needed (found: $(node --version 2>/dev/null || echo none)). Install Node 20 with nvm, then run this again:"
@@ -56,8 +76,9 @@ cat > "$HOME/.local/bin/llm-launch" <<EOF
 exec python3 "$KIT/llm-launch.py" "\$@"
 EOF
 chmod +x "$HOME/.local/bin/lldash" "$HOME/.local/bin/lldash-cli" "$HOME/.local/bin/llm-launch"
+local_bin_on_path
 
-[ "$UPDATE" = 1 ] && { say "Dashboard updated ($BUNDLE): restart it to use it."; exit 0; }
+[ "$UPDATE" = 1 ] && { say "Dashboard updated ($BUNDLE): restart it to use it."; path_note; exit 0; }
 say "Done."
 cat <<EOF
   llm-launch                  start the dashboard and open it in the browser (http://127.0.0.1:3000): the saved configs
@@ -71,7 +92,8 @@ cat <<EOF
   lldash-cli setup            a password, use from your phone or another computer (Tailscale or Cloudflare), agent chats
                               (or open http://127.0.0.1:3000/setup on this computer); guide: $LAB/dashboard/docs/REMOTE-ACCESS-AND-AGENTS.md
   llm-launch --attach         open opencode on the model the dashboard is serving (same opencode setup as llm-launch)
-  llm-launch                  the launcher on its own, no dashboard needed
+  llm-launch --menu           the terminal menu on its own, no dashboard needed
 After downloading another model: python3 $KIT/make-profiles.py   (adds its profile)
-(~/.local/bin must be on your PATH: open a new terminal if these commands are not found.)
+New here? $KIT/WHATSNEW.md says how to start (llm-launch shows it once, too).
 EOF
+path_note

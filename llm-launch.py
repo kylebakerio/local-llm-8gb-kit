@@ -1797,7 +1797,9 @@ def post_update():
         if not path: print(f"{R}   missing: {p['name']} (the launcher tries again at each start){N}")
     check_setup(kit)
     update_dashboard()
+    ensure_local_bin_on_path()
     print()
+    whatsnew_once()
     return True
 
 
@@ -2880,6 +2882,42 @@ def attach(port, plain=None):
 LLDASH_HOME = os.environ.get("LLDASH_HOME") or os.path.join(HOME, "llm-lab")
 RESTART_CODE = 75
 LLDASH_SCRIPT = os.path.join(KIT, "install-lldash.sh")
+PATH_MARK = "# >>> local-llm-8gb-kit: ~/.local/bin on the PATH (lldash, lldash-cli, llm-launch) >>>"   # install-lldash.sh writes it
+WHATSNEW_FILE = os.path.join(KIT, "WHATSNEW.md")
+WHATSNEW_SEEN = os.path.join(STATE_DIR, "whatsnew-seen")      # the sha256 of the WHATSNEW.md text shown last
+
+
+def ensure_local_bin_on_path():
+    """Every kit update (Kyle 12-04): ~/.local/bin, where install-lldash.sh put lldash, lldash-cli and llm-launch, on the
+    PATH (install-lldash.sh --path-only: a marked block in ~/.profile and ~/.bashrc, written once). An update that keeps
+    the same dashboard bundle does not run the installer, so this runs on its own. Only once the commands are there."""
+    if not os.path.isfile(os.path.join(HOME, ".local", "bin", "llm-launch")) or not os.path.isfile(LLDASH_SCRIPT): return False
+    return subprocess.call(["bash", LLDASH_SCRIPT, "--path-only"]) == 0
+
+
+def whatsnew_once():
+    """WHATSNEW.md (Kyle 12-04: how to start, what is new), shown once per version of its text on a terminal start or
+    right after an update in a terminal, then a pause, so the dashboard's own output does not scroll it away. Never
+    without a terminal (the dashboard's update job): the next start in a terminal shows it."""
+    if NONINTERACTIVE[0] or not sys.stdin.isatty(): return False
+    import hashlib
+    try:
+        with open(WHATSNEW_FILE, encoding="utf-8") as f: text = f.read()
+    except OSError: return False
+    h = hashlib.sha256(text.encode()).hexdigest()
+    try:
+        with open(WHATSNEW_SEEN) as f: seen = f.read().strip()
+    except OSError: seen = None
+    if seen == h: return False
+    print()
+    for line in text.rstrip("\n").split("\n"):
+        if line.startswith("# "): print(f"{B}{line[2:]}{N}"); continue
+        print(re.sub(r"\*\*(.+?)\*\*", lambda m: f"{B}{m.group(1)}{N}", line).replace("`", ""))
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(WHATSNEW_SEEN, "w") as f: f.write(h + "\n")
+    try: input(f"\n{D}(shown once; read it again any time: {WHATSNEW_FILE.replace(HOME, '~', 1)}){N}  Press Enter to go on ")
+    except EOFError: print()
+    return True
 
 
 def dashboard_dir():
@@ -3083,6 +3121,7 @@ def main():
         if not opencode_bin(): print(f"{R}opencode is not installed (bash setup.sh installs it).{N}"); return 1
         port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else DEFAULT_PORT
         return attach(port, plain=True if "--plain" in sys.argv else False if "--driver" in sys.argv else None)
+    whatsnew_once()                                  # how to start, once per version of WHATSNEW.md (a terminal start only)
     dash = dashboard_dir()
     if not dash and "--menu" not in sys.argv and not NONINTERACTIVE[0] and sys.stdin.isatty() and os.path.isfile(LLDASH_SCRIPT):
         dash = offer_dashboard()                     # the first start after this update: the dashboard is not there yet

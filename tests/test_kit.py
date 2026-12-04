@@ -3262,3 +3262,107 @@ class TestLldashServe(unittest.TestCase):
             with mock.patch.object(P.L, "load_tuned", lambda: {}), mock.patch.object(P.L, "load_state", lambda: {}):
                 lp = P.profiles_for({"path": q, "name": name, "dir": self.t})
         self.assertEqual({k: v["kitDefault"] for k, v in lp.items()}, {"bonsai2.5-27b-mtp-50k": False, "bonsai2.5-27b-97k": True})
+
+
+class TestLocalBinOnThePath(unittest.TestCase):
+    """install-lldash.sh puts lldash, lldash-cli and llm-launch in ~/.local/bin; it (and every kit update, which need not
+    reinstall the dashboard) puts ~/.local/bin on the PATH (Kyle 12-04): one marked block in ~/.profile and ~/.bashrc,
+    written once, with $HOME left for the shell (no home path in the file) and a guard, so sourcing it twice adds it once."""
+    BASE = "/usr/bin:/bin"
+
+    def run_path_only(self, home, path=BASE):
+        return subprocess.run(["bash", os.path.join(KIT, "install-lldash.sh"), "--path-only"], capture_output=True, text=True,
+                              env={"HOME": home, "PATH": path}, timeout=30)
+
+    def shell_path(self, home, cmd):
+        r = subprocess.run(["bash", "-ic", cmd], capture_output=True, text=True, env={"HOME": home, "PATH": self.BASE, "TERM": "dumb"},
+                           stdin=subprocess.DEVNULL, timeout=30)
+        return r.stdout.strip().splitlines()[-1]
+
+    def test_one_block_each_written_once_and_a_new_terminal_finds_the_commands(self):
+        with tempfile.TemporaryDirectory() as h:
+            with open(os.path.join(h, ".bashrc"), "w") as f: f.write('case $- in\n    *i*) ;;\n      *) return;;\nesac\nalias ll="ls -l"\n')
+            r = self.run_path_only(h)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("open a new terminal or run: source ~/.bashrc", r.stdout)
+            self.run_path_only(h)                                                     # again: nothing more
+            for name in (".profile", ".bashrc"):
+                with open(os.path.join(h, name)) as f: text = f.read()
+                self.assertEqual(text.count(L.PATH_MARK), 1, name)
+                self.assertNotIn(h, text, "no home path written: $HOME stays for the shell")
+                self.assertIn('"$HOME/.local/bin', text)
+            with open(os.path.join(h, ".bashrc")) as f: self.assertTrue(f.read().startswith('case $- in'), "the lines already there are kept")
+            want = os.path.join(h, ".local", "bin")
+            p = self.shell_path(h, 'echo "$PATH"')                                     # a new terminal
+            self.assertEqual(p.split(":").count(want), 1, p)
+            p = self.shell_path(h, 'source ~/.bashrc; source ~/.bashrc; echo "$PATH"')  # "source ~/.bashrc" again and again
+            self.assertEqual(p.split(":").count(want), 1, p)
+
+    def test_already_on_the_path_says_nothing_to_do(self):
+        with tempfile.TemporaryDirectory() as h:
+            r = self.run_path_only(h, path=os.path.join(h, ".local", "bin") + ":" + self.BASE)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("source ~/.bashrc", r.stdout)
+
+    def test_the_installer_and_every_update_do_it(self):
+        src = open(os.path.join(KIT, "install-lldash.sh")).read()
+        self.assertIn(L.PATH_MARK, src)
+        self.assertLess(src.index("local_bin_on_path\n"), src.index('[ "$UPDATE" = 1 ]'), "the --update run does it too")
+        self.assertLess(src.index('"--path-only"'), src.index("command -v node"), "--path-only needs no Node.js and no download")
+        for installed in (True, False):                                               # once the commands are there
+            calls = []
+            with tempfile.TemporaryDirectory() as h, mock.patch.object(L, "HOME", h), \
+                 mock.patch.dict(os.environ, {"LLM_LAUNCH_UPDATED_FROM": json.dumps(["abc1234", L.load_kit().get("setup")])}), \
+                 mock.patch.object(L, "fetch_plugins", lambda kit: []), mock.patch.object(L, "check_setup", lambda kit=None: True), \
+                 mock.patch.object(L, "update_dashboard", lambda: False), mock.patch.object(L, "whatsnew_once", lambda: False), \
+                 mock.patch.object(L.subprocess, "call", lambda a, **k: calls.append(a) or 0), mock.patch("builtins.print"):
+                if installed:
+                    os.makedirs(os.path.join(h, ".local", "bin")); open(os.path.join(h, ".local", "bin", "llm-launch"), "w").close()
+                self.assertTrue(L.post_update())
+            self.assertEqual(["bash", L.LLDASH_SCRIPT, "--path-only"] in calls, installed)
+
+
+class TestWhatsNew(unittest.TestCase):
+    """WHATSNEW.md (Kyle 12-04: "an intro/walkthrough on how to use the new stuff, what command to start using"):
+    short, plain, linked from the README; llm-launch shows it once per version of its text on a terminal start (and right
+    after a terminal update), then waits for Enter so the dashboard's output does not scroll it away."""
+
+    def text(self): return open(os.path.join(KIT, "WHATSNEW.md")).read()
+
+    def test_it_says_how_to_start_in_one_screen(self):
+        t = self.text()
+        lines = t.rstrip("\n").split("\n")
+        self.assertLessEqual(len(lines), 32, "under one screen")
+        self.assertLessEqual(max(map(len, lines)), 80, "fits an 80-column terminal")
+        for s in ("llm-launch", "llm-launch --attach", "llm-launch --menu", "source ~/.bashrc", "Tune all setups", "Check for updates",
+                  "Help: how this works", "15.7 GB"):
+            self.assertIn(s, t, s)
+        for c in json.load(open(os.path.join(KIT, "configs.json")))["configs"]:
+            self.assertIn(c["name"].split(" (")[0], t, c["name"])
+        for w in (r"127\.0\.0\.1", r"\blab\b", r"driver v", r"v1\.3", r"PolyStrata"):     # plain words: no addresses, versions, engines
+            self.assertIsNone(re.search(w, t, re.I), w)
+        self.assertIn("(WHATSNEW.md)", open(os.path.join(KIT, "README.md")).read())
+
+    def test_shown_once_per_text_and_never_without_a_terminal(self):
+        out = []
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "WHATSNEW_SEEN", os.path.join(t, "whatsnew-seen")), \
+             mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))), mock.patch("builtins.input", lambda p="": "") as _i, \
+             mock.patch.object(L.sys.stdin, "isatty", lambda: True):
+            self.assertTrue(L.whatsnew_once())
+            self.assertIn("llm-launch --attach", "\n".join(out))
+            self.assertNotIn("**", "\n".join(out), "markdown marks are not printed")
+            self.assertFalse(L.whatsnew_once(), "once")
+            with open(os.path.join(t, "whatsnew-seen"), "w") as f: f.write("an older text")
+            with mock.patch.object(L, "NONINTERACTIVE", [True]): self.assertFalse(L.whatsnew_once(), "the dashboard's update job: no")
+            self.assertTrue(L.whatsnew_once(), "a changed text is shown again")
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "WHATSNEW_SEEN", os.path.join(t, "s")), \
+             mock.patch("builtins.print"), mock.patch.object(L.sys.stdin, "isatty", lambda: False):
+            self.assertFalse(L.whatsnew_once())
+            self.assertFalse(os.path.exists(os.path.join(t, "s")), "not marked seen when nobody saw it")
+
+    def test_main_shows_it_before_the_dashboard_starts(self):
+        import inspect
+        src = inspect.getsource(L.main)
+        self.assertLess(src.index("whatsnew_once()"), src.index("dash = dashboard_dir()"))
+        self.assertGreater(src.index("whatsnew_once()"), src.index('if "--attach" in sys.argv'))
+        self.assertIn("whatsnew_once()", inspect.getsource(L.post_update))
