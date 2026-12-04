@@ -10,6 +10,9 @@
     "it rests on), copied in when the kit is updated; null where the lab has none. A config changed in the dashboard shows",
     "no reading (it is no longer the setting that was measured). Speeds are never copied from the lab: the dashboard shows",
     "only what llm-tune --configs measured on this machine.",
+    "tune_first: true (Kyle 12-04: Strongest) = offered, but it starts only after llm-tune --configs measured it fitting",
+    "this machine at its own context (no check, a failed one, or one that fit only at a smaller context keeps it closed:",
+    "no smaller-context fallback); the same holds for any config of yours on that config's model file.",
     "Before pushing a change here: python3 check-kit.py"
   ],
   "version": 1,
@@ -81,6 +84,7 @@
     {
       "id": "strongest",
       "name": "Strongest",
+      "tune_first": true,
       "about": "The larger IQ4_XS file at max thinking (0.99) with the task driver. On 16 GB of RAM part of the model is read from the SSD as it runs: the same answers, slower.",
       "model": "Inkling-2-Mini-UD-IQ4_XS.gguf",
       "thinking": "max",

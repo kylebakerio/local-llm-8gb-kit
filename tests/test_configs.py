@@ -59,6 +59,7 @@ class TestSavedConfigs(Scratch):
             self.assertEqual((c["model"], c["thinking"], c["driver"]), want[c["id"]], c["id"])
             self.assertEqual((c["ctx"], c["kv"], c["draft"], c["sampling"]), (131072, "q8_0", "auto", {}), c["id"])
         self.assertEqual(C.LEVELS["balanced"], 0.4); self.assertEqual(C.LEVELS["high"], 0.9); self.assertEqual(C.LEVELS["max"], 0.99)
+        self.assertEqual([c["id"] for c in doc["configs"] if c.get("tune_first")], ["strongest"])     # Kyle 12-04
         bad = []; load_check_kit().check_configs(doc, bad)
         self.assertEqual(bad, [])
 
@@ -159,6 +160,69 @@ class TestSavedConfigs(Scratch):
         s = self.listing()["strongest"]
         self.assertEqual((s["model_here"], s["launch"]), (False, None))
         self.assertEqual((s["download"]["file"], s["download"]["bytes"]), (IQ4, 15733756512 + DSPARK[1]))
+
+
+class TestStrongestTuneFirst(Scratch):
+    """Kyle 12-04: "of course the 'strongest' needs a tuning run to see how it fits": Strongest is offered, marked to run
+    tuning first, and does not start until a tuning run here showed it fits at its own context (no fallback)."""
+    def test_strongest_is_offered_but_closed_until_a_tuning_run_fits_at_its_context(self):
+        iq4 = self.model(IQ4, draft=True)
+        key = C.serving_key(C.config_by_id("strongest")[0])
+        with self.here(iq4):
+            v = self.listing(iq4)["strongest"]
+            self.assertTrue(v["tune_first"]); self.assertIsNotNone(v["launch"])          # offered, with its launch drawn
+            self.assertRegex(v["gate"], r"^Run tuning first.*131,072 tokens"); self.assertIn(v["gate"], v["problems"])
+            self.assertIn("Run tuning first", C.launch("strongest")["error"])
+            self.assertEqual([c["gate"] for k, c in self.listing(iq4).items() if k != "strongest" and not c["tune_first"]], [None] * 5)
+            for rec, why in (({"ok": False, "ctx": 131072, "ctx_held": None, "note": "no context fit"}, "did not show it fitting"),
+                             ({"ok": False, "ctx": 131072, "note": "did not finish within 30 minutes (stopped)"}, "within 30 minutes"),
+                             ({"ok": True, "ctx": 131072, "ctx_held": 65536, "draft": False, "decode": 20.0}, "do not fit here")):
+                C.save_check(key, rec)
+                v = self.listing(iq4)["strongest"]
+                self.assertIn(why, v["gate"], rec); self.assertIn("error", C.launch("strongest"))
+                self.assertEqual(v["launch"]["ctx"], 131072, "never a smaller context instead")
+            C.save_check(key, {"ok": True, "ctx": 131072, "ctx_held": 131072, "draft": True, "decode": 18.0, "prompt": 300})
+            v = self.listing(iq4)["strongest"]
+            self.assertEqual((v["gate"], v["launch"]["ctx"], v["launch"]["draft"]), (None, 131072, True))
+            self.assertEqual(v["problems"], [])
+            self.assertEqual(C.launch("strongest")["launch"]["config"], "strongest")
+
+    def test_no_way_around_it_through_a_copy_or_another_model(self):
+        iq4, q3 = self.model(IQ4), self.model(Q3)
+        copy = C.save({"base": "strongest", "as_new": True, "name": "Big one"})["config"]
+        mine = C.save({"base": "strong", "as_new": True, "name": "Switched", "model": IQ4, "thinking": "max"})["config"]
+        with self.here(iq4, q3):
+            views = self.listing(iq4, q3)
+            for cid in (copy["id"], mine["id"]):
+                self.assertTrue(views[cid]["tune_first"], cid); self.assertRegex(views[cid]["gate"], "^Run tuning first")
+                self.assertIn("error", C.launch(cid))
+            self.assertEqual(views["strong"]["gate"], None)
+            C.save({"id": "strongest", "model": Q3})                                     # Strongest changed to another model: still gated
+            self.assertTrue(self.listing(iq4, q3)["strongest"]["tune_first"])
+
+    def test_lldash_serve_refuses_a_gated_config(self):
+        """The dashboard's disabled Start is not the stop: lldash-serve, which starts it, refuses too."""
+        import importlib.machinery
+        iq4 = self.model(IQ4)
+        loader = importlib.machinery.SourceFileLoader("lldash_serve", os.path.join(KIT, "lldash-serve"))
+        S = importlib.util.module_from_spec(importlib.util.spec_from_loader("lldash_serve", loader)); loader.exec_module(S)
+        argv = ["--model", iq4["path"], "--ctx", "131072", "--port", "8190", "--thinking", "max", "--config", "strongest"]
+        def run():
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                 mock.patch.object(S, "configs_mod", lambda: C), mock.patch.object(S.L, "load_state", lambda: {"ram_budget_mib": 12032}), \
+                 mock.patch.object(S.L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), \
+                 mock.patch.object(S.L, "poly_installed", lambda: False), mock.patch.object(S.L, "start_poly", side_effect=AssertionError("started")):
+                try: code = S.main(argv)
+                except SystemExit as e: code = e.code
+            return code, err.getvalue()
+        code, err = run()
+        self.assertEqual(code, 2); self.assertIn("Strongest: Run tuning first", err)
+        C.save_check(C.serving_key(C.config_by_id("strongest")[0]), {"ok": True, "ctx": 131072, "ctx_held": 65536})
+        self.assertIn("do not fit here", run()[1])
+        C.save_check(C.serving_key(C.config_by_id("strongest")[0]), {"ok": True, "ctx": 131072, "ctx_held": 131072})
+        code, err = run()
+        self.assertNotIn("Strongest:", err); self.assertIn("PolyStrata is not installed", err)   # past the gate
 
 
 class TestKitPlumbing(Scratch):

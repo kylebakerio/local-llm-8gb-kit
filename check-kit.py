@@ -247,6 +247,7 @@ def check_configs(doc, bad):
         for w in why: bad.append(f"configs.json {c.get('id')}: {w}")
         if not why and C.settings(v) != C.settings(c): bad.append(f"configs.json {c.get('id')}: not in its checked form ({C.settings(v)})")
         if not c.get("about"): bad.append(f"configs.json {c.get('id')}: needs an 'about' line")
+        if "tune_first" in c and c["tune_first"] is not True: bad.append(f"configs.json {c.get('id')}: tune_first is true or left out")
         lab = c.get("lab")
         if lab is not None:
             if set(lab) != {"strength", "lo", "hi", "problems", "passed", "what", "note"}: bad.append(f"configs.json {c.get('id')}: lab has {sorted(lab)}")
@@ -254,6 +255,8 @@ def check_configs(doc, bad):
                 bad.append(f"configs.json {c.get('id')}: lab reading out of order: {lab}")
         if any(re.search(r"speed|tok(en)?s?/s|tps|decode|prompt_per", k, re.I) for k in json.dumps(c).split('"')[1::2]):
             bad.append(f"configs.json {c.get('id')}: has a speed field (only this machine's own tuning shows speeds)")
+    if not any(c.get("id") == "strongest" and c.get("tune_first") is True for c in doc.get("configs") or []):
+        bad.append("configs.json strongest: tune_first (Kyle 12-04: it starts only after tuning shows it fits here)")
     if any(c.get("id") == "uncensored-strong" and c.get("lab") for c in doc.get("configs") or []):
         bad.append("configs.json uncensored-strong: the lab has no reading for it (never another config's number)")
 

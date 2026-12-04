@@ -17,7 +17,9 @@ THINKING, for a model that takes one), driver (true: opencode with kit.json's se
 prompt; false: plain opencode), ctx, kv (q8_0 or q4_0: never 16-bit), draft (auto / true / false: auto is the faster one
 llm-tune --configs measured here, off until it has), sampling (values that replace the maker's; {} = the maker's own).
 The lab's reading is shown only while a config has exactly the settings the lab measured (drafting aside: it does not
-change the answers). No speed is ever shown that was not measured on this machine. Python 3.8+, standard library only."""
+change the answers). No speed is ever shown that was not measured on this machine. A config marked tune_first
+(Strongest) starts only once llm-tune --configs has measured it fitting here at its own context (tune_gate).
+Python 3.8+, standard library only."""
 import importlib.util, json, os, re, sys, time
 
 KIT = os.path.dirname(os.path.realpath(__file__))
@@ -137,6 +139,27 @@ def save_check(key, rec):
     doc = load_checks(); doc[key] = rec; _write(CHECKS, doc)
 
 
+def tune_first(c):
+    """Whether a config starts only after a tuning run here showed it fits (Kyle 12-04: Strongest needs a tuning run to
+    see how it fits this card): a kit config marked tune_first, and any config on such a config's model file (a copy of
+    Strongest, or one of yours switched to its model, is no way around it)."""
+    if c.get("tune_first"): return True
+    return c.get("model") in {d["model"] for d in kit_configs()["configs"] if d.get("tune_first")}
+
+
+def tune_gate(c, chk):
+    """Why this config may not start yet, or None. A tune_first config needs llm-tune --configs' check of its engine
+    setting to have passed at the config's own context: no check, a failed one, or one that only fit at a smaller context
+    keeps it closed (a missed fit stops; it never starts at a smaller context instead)."""
+    if not tune_first(c): return None
+    ctx = f"{c['ctx']:,}" if isinstance(c.get("ctx"), int) else "its"
+    if not chk: return f"Run tuning first: it starts once tuning shows it fits this laptop at {ctx} tokens"
+    held = chk.get("ctx_held")
+    if chk.get("ok") and held and held >= c["ctx"]: return None
+    if chk.get("ok") and held: return f"Tuning showed {ctx} tokens do not fit here (only {held:,}): it does not start at a smaller context"
+    return f"Tuning did not show it fitting here ({chk.get('note') or 'see the tuning log'}): it starts only after a tuning run that fits"
+
+
 # ------------------------------------------------------------------ what the dashboard shows
 def found_models(st):
     """{file name: path} for the kit's PolyStrata model files found here."""
@@ -171,7 +194,8 @@ def launch_for(c, path, chk=None):
     """The launch this config makes (LL-Dash posts it to /api/start; lldash-serve gets its fields as arguments)."""
     draft = (chk or {}).get("draft") if c["draft"] == "auto" else c["draft"]
     held = (chk or {}).get("ctx_held")
-    ctx = held if held and held < c["ctx"] else c["ctx"]           # tuning found the config's context does not fit here
+    ctx = held if held and held < c["ctx"] and not tune_first(c) else c["ctx"]   # tuning found the context does not fit here
+                                                                                 # (a tune_first config: never smaller)
     return {"engine": "kit", "kitEngine": "polystrata", "modelPath": path, "ctx": ctx, "draft": bool(draft), "kv": c["kv"],
             "thinking": c["thinking"], "sampling": dict(c["sampling"]), "port": DEFAULT_PORT,
             "config": c["id"], "configName": c["name"], "driver": bool(c["driver"])}
@@ -183,10 +207,12 @@ def view(c, base, st, found, checks, queue, poly_ok):
     chk = checks.get(serving_key(c))
     changed = bool(base) and settings(c) != settings(base) or (bool(base) and c.get("name") != base.get("name"))
     stepped = bool(chk and chk.get("ctx_held") and chk["ctx_held"] < c["ctx"])     # it starts at a smaller context here
+    gate = tune_gate(c, chk)
     lab = base.get("lab") if base and same_reading(c, base) and not stepped else None
     problems = []
     if not poly_ok: problems.append(f"PolyStrata is not installed: bash {os.path.join(KIT, 'install-polystrata.sh')} (in a terminal)")
-    if chk and chk.get("ctx_held") and chk["ctx_held"] < c["ctx"]:
+    if gate: problems.append(gate)
+    elif chk and chk.get("ctx_held") and chk["ctx_held"] < c["ctx"]:
         problems.append(f"{c['ctx']:,} tokens did not fit here (tuning): it starts at {chk['ctx_held']:,}")
     elif chk and chk.get("ok") is False and not chk.get("ctx_held"):
         problems.append(f"tuning could not run it here: {chk.get('note') or 'see the tuning log'}")
@@ -200,6 +226,7 @@ def view(c, base, st, found, checks, queue, poly_ok):
         "speed": speed_view(chk), "serving_key": serving_key(c),
         "draft_file": bool(L.poly_draft_file({"name": c["model"], "path": path, "dir": os.path.dirname(path)})) if path else False,
         "launch": launch_for(c, path, chk) if path else None, "problems": problems,
+        "tune_first": tune_first(c), "gate": gate,
     }
 
 
@@ -290,7 +317,10 @@ def launch(cid):
     if not c: return {"error": f"no config {cid}"}
     found = found_models(L.load_state())
     if c["model"] not in found: return {"error": f"{c['model']} is not here yet: download it first"}
-    return {"launch": launch_for(c, found[c["model"]], load_checks().get(serving_key(c)))}
+    chk = load_checks().get(serving_key(c))
+    gate = tune_gate(c, chk)
+    if gate: return {"error": f"{c['name']}: {gate}"}
+    return {"launch": launch_for(c, found[c["model"]], chk)}
 
 
 def main(argv):
