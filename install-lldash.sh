@@ -10,7 +10,7 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 LAB=${LLDASH_HOME:-$HOME/llm-lab}
 REL=lldash-20261203
 BUNDLE=lldash-dashboard-20261203.tar.gz
-SHA=aef3ed502d71c9a256dbfcf890939044a0e91d71e12f474f17bfba81690e5987
+SHA=ffde43e692de5464ed962ee1ca76770fcb2d42528954c97e828bf83aea7e9b65
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then

@@ -2952,6 +2952,22 @@ def run_dashboard(d, node=None):
         return rc
 
 
+def offer_dashboard():
+    """The dashboard is the way in now: when it is not installed, say what it is and offer to install it here (asked at
+    each start until it is; the installer needs Node.js 18 or newer and prints how to get it). Its folder once
+    installed, else None: the terminal menu goes on."""
+    print(f"\n{B}This kit now works from a dashboard in your browser{N}: six saved setups (Fastest, Strong, Stronger, Strongest,"
+          f" Uncensored), a speed check for this laptop, and updates. It is installed once, from here.")
+    if not yes("Install the dashboard now?", default=True):
+        print(f"   {D}Later: run llm-launch again (it asks again), or  bash {LLDASH_SCRIPT}. The terminal menu goes on.{N}"); return None
+    rc = subprocess.call(["bash", LLDASH_SCRIPT])
+    d = dashboard_dir()
+    if rc != 0 or not d:
+        print(f"\n{R}The dashboard did not install{N} (see above; usually Node.js: do what it says, then run llm-launch again)."
+              f" The terminal menu goes on."); return None
+    return d
+
+
 def kit_status(fetch=False):
     """What the dashboard's Updates panel shows (llm-launch --kit-status): this kit's version, the changes waiting on
     GitHub (only with fetch: a network call), the dashboard bundle installed vs the one this kit pins, the plugins'
@@ -3068,6 +3084,8 @@ def main():
         port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else DEFAULT_PORT
         return attach(port, plain=True if "--plain" in sys.argv else False if "--driver" in sys.argv else None)
     dash = dashboard_dir()
+    if not dash and "--menu" not in sys.argv and not NONINTERACTIVE[0] and sys.stdin.isatty() and os.path.isfile(LLDASH_SCRIPT):
+        dash = offer_dashboard()                     # the first start after this update: the dashboard is not there yet
     if dash and "--menu" not in sys.argv and not NONINTERACTIVE[0]:
         return run_dashboard(dash)
     st = load_state()

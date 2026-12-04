@@ -1162,10 +1162,15 @@ def cfg_check(model, cfg, logdir, gname):
         rec["draft"] = chosen
         c = dict(c, mtp=chosen, draft_path=L.poly_draft_file(model) if chosen else None, key=L.poly_tune_key(chosen))
         native = int(L.gguf_meta(model["path"]).get("context_length") or 0) or None
-        for ctx in cfg_ladder(cfg["ctx"], native):
+        # the largest context that fits first (Kyle 11-27): with drafting on (where it was faster) and, if that misses, off
+        # at the same context, before one step down
+        attempts = [(x, d) for x in cfg_ladder(cfg["ctx"], native) for d in ([True, False] if chosen else [False])]
+        for ctx, draft in attempts:
             if TIMED_OUT[0]: break
-            event("step", what=f"{ctx:,} tokens: starting, then a prompt that fills it", ctx=ctx)
-            print(f"   {ctx:,} tokens, drafting {'on' if chosen else 'off'}: starting PolyStrata, then a prompt filling it ...", flush=True)
+            c = dict(c, mtp=draft, draft_path=L.poly_draft_file(model) if draft else None, key=L.poly_tune_key(draft))
+            rec["draft"] = draft
+            event("step", what=f"{ctx:,} tokens, drafting {'on' if draft else 'off'}: starting, then a prompt that fills it", ctx=ctx)
+            print(f"   {ctx:,} tokens, drafting {'on' if draft else 'off'}: starting PolyStrata, then a prompt filling it ...", flush=True)
             h = poly_hold(model, c, ctx, logdir, calibrated, after=lambda: {"short": cfg_short_speed(), "deep": poly_ask(24576, 128, offset=3000 * 24576 + 29)})
             tried.append({k: v for k, v in h.items() if k != "after"})
             if TIMED_OUT[0]: break
@@ -1180,7 +1185,7 @@ def cfg_check(model, cfg, logdir, gname):
                 print(f"   {B}{ctx:,} tokens fit{N}: writes {rec['decode']} tokens/s (after 24K: {rec['decode_deep']}), "
                       f"reads {rec['prompt']:,} tokens/s", flush=True)
                 break
-            print(f"   {ctx:,} does not fit: {h.get('error')}", flush=True)
+            print(f"   {ctx:,} with drafting {'on' if draft else 'off'} does not fit: {h.get('error')}", flush=True)
         if TIMED_OUT[0]:
             rec["note"] = f"did not finish within {CFG_CAP_S // 60} minutes (stopped)"
         elif not rec["ok"] and not rec["note"]:
@@ -1188,6 +1193,7 @@ def cfg_check(model, cfg, logdir, gname):
     stop()
     rec["minutes"] = round((time.time() - t0) / 60, 1)
     rec["tried"] = tried
+    chosen = rec["draft"]
     # llm-launch's own record (tuned.json), for the model's own K/V cache, unless a larger measurement is already there
     if rec["ok"] and cfg["kv"] == info["kv"]:
         key = f"{model['name']}|{L.poly_tune_key(chosen)}"

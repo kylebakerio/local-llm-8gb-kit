@@ -154,6 +154,8 @@ class TestSavedConfigs(Scratch):
         v = self.listing(q3)["strong"]
         self.assertEqual((v["launch"]["ctx"], v["launch"]["draft"], v["launch"]["driver"]), (65536, True, True))
         self.assertTrue(any("did not fit here" in p for p in v["problems"]))
+        self.assertEqual((v["lab"], v["lab_state"]), (None, "stepped"))                  # not the measured context: no reading
+        self.assertEqual(self.listing(q3)["fastest"]["lab"], None)                        # (one engine setting: all three)
         s = self.listing()["strongest"]
         self.assertEqual((s["model_here"], s["launch"]), (False, None))
         self.assertEqual((s["download"]["file"], s["download"]["bytes"]), (IQ4, 15733756512 + DSPARK[1]))
@@ -245,6 +247,33 @@ class TestKitPlumbing(Scratch):
                 r = L.queue_one(IQ4)
         self.assertEqual((r["queued"], r["bytes"], started), (L.download_entry(IQ4)["label"], 15733756512 + DSPARK[1], [1]))
         self.assertEqual([e["key"] for e in L.load_queue()["downloads"]], [IQ4])
+
+    def test_the_first_start_without_the_dashboard_offers_to_install_it(self):
+        """The upgrade path: the kit updates in the terminal, the dashboard is not installed yet: the launcher says what it
+        is and offers install-lldash.sh (yes by default), then opens it; no, or a failed install (Node.js missing), goes
+        on to the terminal menu."""
+        class Menu(Exception): pass
+        def run(answer, rc=0, installs=True):
+            got = {"calls": [], "ran": []}
+            dash = [None]
+            def call(argv):
+                got["calls"].append(argv)
+                if installs and rc == 0: dash[0] = "/dash"
+                return rc
+            with mock.patch.object(L.sys, "argv", ["llm-launch.py"]), mock.patch.object(L, "dashboard_dir", lambda: dash[0]), \
+                 mock.patch.object(L, "run_dashboard", lambda d: got["ran"].append(d) or 0), mock.patch.object(L, "post_update", lambda: False), \
+                 mock.patch.object(L.sys.stdin, "isatty", lambda: True), mock.patch.object(L, "updates_waiting", lambda timeout=8: []), \
+                 mock.patch.object(L, "ask", lambda prompt, default=None: answer), mock.patch.object(L.subprocess, "call", call), \
+                 mock.patch.object(L, "load_state", side_effect=Menu()), mock.patch.object(L.signal, "signal", lambda *a: None), mock.patch("builtins.print"):
+                try: got["code"] = L.main()
+                except Menu: got["code"] = "menu"
+            return got
+        g = run("")                                                                       # Enter: yes
+        self.assertEqual((g["calls"], g["ran"], g["code"]), ([["bash", L.LLDASH_SCRIPT]], ["/dash"], 0))
+        g = run("n")
+        self.assertEqual((g["calls"], g["ran"], g["code"]), ([], [], "menu"))
+        g = run("y", rc=1, installs=False)                                                # no Node.js: the installer says how
+        self.assertEqual((len(g["calls"]), g["ran"], g["code"]), (1, [], "menu"))
 
     def test_llm_launch_opens_the_dashboard(self):
         ran = []
@@ -382,6 +411,22 @@ class TestTuneConfigs(Scratch):
         self.assertEqual((rec["draft"], rec["ctx_held"], rec["ok"]), (False, 65536, True))
         self.assertEqual([s[1] for s in self.starts], [131072, 131072, 131072, 65536])     # off, on, the fill, one step down
         self.assertIn("did not fit here", self.listing(q3)["strong"]["problems"][0])
+
+    def test_drafting_that_wins_but_misses_the_context_is_retried_off_before_a_step_down(self):
+        q3 = self.model(Q3, draft=True)
+        with contextlib.ExitStack() as es:
+            for x in self.fake(draft_tps=(42.0, 38.0)): es.enter_context(x)
+            es.enter_context(self.here(q3))
+            real_hold = T.poly_hold
+            def hold(model, c, ctx, logdir, calibrated, after=None):             # with drafting on, 131,072 does not fit
+                if c["mtp"] and ctx == 131072: T.stop(); return {"ctx": ctx, "ok": False, "steps": [], "error": "HTTP 400: no VRAM for the attention cache"}
+                return real_hold(model, c, ctx, logdir, calibrated, after)
+            es.enter_context(mock.patch.object(T, "poly_hold", hold))
+            with contextlib.redirect_stdout(io.StringIO()): code = T.configs_main(["strong"])
+        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][1])]
+        self.assertEqual((code, rec["ok"], rec["ctx_held"], rec["draft"]), (0, True, 131072, False))   # the full context, drafting off
+        self.assertEqual(rec["draft_compare"], {"off": 38.0, "on": 42.0})
+        self.assertEqual(self.listing(q3)["strong"]["lab"]["strength"], 43.6)                         # its own context: the reading stays
 
     def test_a_setting_that_runs_too_long_is_stopped(self):
         unc = self.model(UNC)

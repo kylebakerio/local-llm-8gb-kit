@@ -182,7 +182,8 @@ def view(c, base, st, found, checks, queue, poly_ok):
     path = found.get(c["model"])
     chk = checks.get(serving_key(c))
     changed = bool(base) and settings(c) != settings(base) or (bool(base) and c.get("name") != base.get("name"))
-    lab = base.get("lab") if base and same_reading(c, base) else None
+    stepped = bool(chk and chk.get("ctx_held") and chk["ctx_held"] < c["ctx"])     # it starts at a smaller context here
+    lab = base.get("lab") if base and same_reading(c, base) and not stepped else None
     problems = []
     if not poly_ok: problems.append(f"PolyStrata is not installed: bash {os.path.join(KIT, 'install-polystrata.sh')} (in a terminal)")
     if chk and chk.get("ctx_held") and chk["ctx_held"] < c["ctx"]:
@@ -194,7 +195,7 @@ def view(c, base, st, found, checks, queue, poly_ok):
         "id": c["id"], "name": c["name"], "about": c.get("about") or "", "builtin": bool(base), "changed": changed,
         "settings": settings(c), "model_label": model_label(c["model"]), "effort": LEVELS.get(c["thinking"]),
         "sampling_effective": sampling, "sampling_own": not c["sampling"],
-        "lab": lab, "lab_state": "measured" if lab else ("changed" if base and base.get("lab") else "none"),
+        "lab": lab, "lab_state": "measured" if lab else ("stepped" if stepped and base and base.get("lab") else "changed" if base and base.get("lab") else "none"),
         "model_here": bool(path), "download": None if path else download_view(c["model"], st, queue),
         "speed": speed_view(chk), "serving_key": serving_key(c),
         "draft_file": bool(L.poly_draft_file({"name": c["model"], "path": path, "dir": os.path.dirname(path)})) if path else False,
