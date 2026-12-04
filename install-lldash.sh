@@ -8,9 +8,9 @@ set -euo pipefail
 UPDATE=0; [ "${1:-}" = "--update" ] && UPDATE=1
 KIT=$(cd "$(dirname "$0")" && pwd)
 LAB=${LLDASH_HOME:-$HOME/llm-lab}
-REL=lldash-20261202
-BUNDLE=lldash-dashboard-20261202b.tar.gz
-SHA=2adabee5e23282617aaf066c6c22e2ac685dc97ef01173149334ef9d907eb93f
+REL=lldash-20261203
+BUNDLE=lldash-dashboard-20261203.tar.gz
+SHA=392e98d92d0bf66b938789793b5069325e7e9ef0ae8d8449fa6f28940dece7ff
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
