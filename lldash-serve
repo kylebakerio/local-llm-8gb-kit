@@ -3,7 +3,9 @@
 questions (2026-12-02, Kyle: LL-Dash's Simple launcher must start the kit's engine models too -- Inkling 2 Mini on PolyStrata
 among them).
 
-    lldash-serve --model PATH --ctx N --port P [--draft on|off] [--thinking LEVEL] [--small-card] [--check]
+    lldash-serve --model PATH --ctx N --port P [--draft on|off] [--thinking LEVEL] [--small-card] [--kv q8_0|q4_0]
+                 [--temp X] [--top-p X] [--top-k N] [--min-p X] [--presence-penalty X]
+                 [--config ID --config-name NAME --driver on|off] [--check]
 
 LL-Dash runs this file (its /api/start allows it by its exact path, found through the kit) for a launch profile whose
 engine is "kit"; make-profiles.py writes those profiles. It uses llm-launch.py's own pieces: the model's PolyStrata run
@@ -17,8 +19,14 @@ llm-launch's explanation with a last "error: ..." line. SIGTERM (LL-Dash's Stop)
 Only the kit's models: a .gguf the kit runs on PolyStrata (llm-launch.py POLY), or an EXL3 model folder. A llama.cpp
 model is started by LL-Dash itself. --thinking only for a model whose template takes a level (Inkling 2 Mini): low 0.2,
 balanced 0.4 (the default, as tested; always sent as a number), medium 0.7, high 0.9, max 0.99. --check prints what
-would run and starts nothing. Python 3.8+, standard library only."""
-import argparse, importlib.util, json, os, signal, sys, threading, time
+would run and starts nothing. Python 3.8+, standard library only.
+
+The dashboard's saved configs (2026-12-03): --kv (a PolyStrata model's K/V cache: its own q8_0, or q4_0; never 16-bit) and
+the sampling values (each in place of the maker's) come from a config's Advanced settings. --config names the saved
+config being started: once the model answers, ~/.config/llm-launch/active.json says which config runs, on which port, and
+whether opencode gets the task driver (--driver on) or runs plain (--driver off); llm-launch --attach reads it. It is
+removed when this stops."""
+import argparse, importlib.util, json, os, re, signal, sys, threading, time
 
 KIT = os.path.dirname(os.path.realpath(__file__))
 spec = importlib.util.spec_from_file_location("llm_launch", os.path.join(KIT, "llm-launch.py"))
@@ -53,10 +61,28 @@ def on_off(v):
     fail(f"--draft {v}: on or off")
 
 
-def poly_launch_config(model, ctx, draft, thinking, small):
+def sampling_of(a):
+    """The sampling values given on the command line ({} when none): each replaces the maker's value."""
+    out = {}
+    for flag, key in (("temp", "temperature"), ("top_p", "top_p"), ("top_k", "top_k"), ("min_p", "min_p"), ("presence_penalty", "presence_penalty")):
+        v = getattr(a, flag)
+        if v is None: continue
+        if key == "top_k" and (v < 0 or v != int(v)): fail("--top-k: a whole number, 0 or more")
+        if key == "temperature" and not 0 <= v <= 2: fail("--temp: 0 to 2")
+        if key in ("top_p", "min_p") and not 0 <= v <= 1: fail(f"--{flag.replace('_', '-')}: 0 to 1")
+        if key == "presence_penalty" and not -2 <= v <= 2: fail("--presence-penalty: -2 to 2")
+        out[key] = int(v) if key == "top_k" else float(v)
+    return out
+
+
+def poly_launch_config(model, ctx, draft, thinking, small, kv=None, sampling=None):
     """llm-launch's PolyStrata config for this model, as choose_poly would leave it with these answers."""
     info = L.POLY[model["name"]]
     c = L.poly_default_config(L.load_state(), model)
+    if kv is not None:
+        if kv not in L.POLY_KV_CHOICES or info["kv"] not in L.POLY_KV_CHOICES: fail(f"--kv {kv}: " + " or ".join(L.POLY_KV_CHOICES) + f" (never 16-bit), for a model whose own is one of them ({info['kv']} here)")
+        c["kv"] = kv
+    if sampling: c["sampling"] = dict(sampling)
     if draft is not None:
         path = L.poly_draft_file(model)
         if draft and info["draft_kind"] == "file" and not path:
@@ -94,7 +120,7 @@ def describe(model, c, exl):
         return f"EXL3 (TabbyAPI): {model['name']}, {c['ctx']:,} tokens, MTP {'on' if c['mtp'] else 'off'}, K/V {c['cache_mode']} bits"
     info = L.POLY[model["name"]]
     eff = L.thinking_effort(model["name"], c)
-    return (f"PolyStrata: {info['family']} {info['size']}, {c['ctx']:,} tokens, drafting {'on' if c['mtp'] else 'off'}, K/V {info['kv']}"
+    return (f"PolyStrata: {info['family']} {info['size']}, {c['ctx']:,} tokens, drafting {'on' if c['mtp'] else 'off'}, K/V {L.poly_kv(model['name'], c)}"
             + (", small-card settings" if c.get("small_card") else "") + (f", thinking {c['thinking']} ({eff})" if eff is not None else ""))
 
 
@@ -139,6 +165,11 @@ def main(argv=None):
     ap.add_argument("--draft", choices=["on", "off"], default=None)
     ap.add_argument("--thinking", default=None)
     ap.add_argument("--small-card", action="store_true")
+    ap.add_argument("--kv", default=None)
+    for f in ("--temp", "--top-p", "--top-k", "--min-p", "--presence-penalty"): ap.add_argument(f, type=float, default=None)
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--config-name", default=None)
+    ap.add_argument("--driver", choices=["on", "off"], default=None)
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     try: sys.stdout.reconfigure(line_buffering=True)
@@ -149,7 +180,10 @@ def main(argv=None):
     exl = model.get("engine") == "exl3"
     if exl and a.thinking is not None: fail("an EXL3 model takes no thinking level here")
     if exl and a.small_card: fail("an EXL3 model has no small-card settings")
-    c = exl3_launch_config(model, a.ctx, on_off(a.draft)) if exl else poly_launch_config(model, a.ctx, on_off(a.draft), a.thinking, a.small_card)
+    samp = sampling_of(a)
+    if exl and (a.kv is not None or samp): fail("an EXL3 model takes no --kv or sampling values here")
+    if a.config is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", a.config): fail("--config: a saved config's id (a-z, 0-9, -)")
+    c = exl3_launch_config(model, a.ctx, on_off(a.draft)) if exl else poly_launch_config(model, a.ctx, on_off(a.draft), a.thinking, a.small_card, a.kv, samp)
     if a.check:
         print(describe(model, c, exl))
         print(json.dumps(L.exl3_config(model, c["ctx"], c["mtp"], c["draft_n"], c["cache_mode"], a.port) if exl
@@ -164,7 +198,7 @@ def main(argv=None):
     print(describe(model, c, exl) + f" (port {a.port}; log: {log})")
     p = [None]
     def on_signal(signum, _frame):
-        stop(p[0]); sys.exit(128 + signum)
+        stop(p[0]); L.clear_active(os.getpid()); sys.exit(128 + signum)
     for sg in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP): signal.signal(sg, on_signal)
     p[0], _ = L.start_exl3(model, c, a.port, log) if exl else L.start_poly(model, c, a.port, log)
     if p[0] is None: fail("PolyStrata could not prepare the model (its tokenizer, from the model file)", 1)
@@ -179,6 +213,12 @@ def main(argv=None):
         why = "it loaded without the graphics card" if up == "no-gpu" else (errs[-1].strip()[-200:] if errs else "see the log above")
         print(f"error: {'the EXL3 engine' if exl else 'PolyStrata'} did not start: {why}", file=sys.stderr, flush=True)
         return 1
+    if a.config:
+        L.write_active({"config": a.config, "name": a.config_name or a.config, "driver": on_off(a.driver) if a.driver else True,
+                        "port": a.port, "pid": os.getpid(), "model": model["path"], "ctx": c["ctx"], "thinking": c.get("thinking"),
+                        "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+        import atexit
+        atexit.register(L.clear_active, os.getpid())
     print(f"ready: http://127.0.0.1:{a.port}", flush=True)
     rc = p[0].wait()
     follow.done.set(); follow.join(2)

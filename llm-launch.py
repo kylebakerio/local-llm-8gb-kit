@@ -229,6 +229,13 @@ DOWNLOADS = [
      "files": [("Inkling-2-Mini-UD-Q3_K_XL.gguf", 13631779296, "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
     {"label": "Inkling 2 Mini UD-Q4_K_XL (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "8078d149286eec7193795413b9e0643da6d11fa1", "new": "2026-11-27", "needs": "polystrata", "remote": {"dspark-Inkling-2-Mini-Q8_0.gguf": ("ea0c79b2ecd73669e774c8519b79bfabfddbc027", "dspark-Inkling-2-Mini-Q8_0.gguf")},
      "files": [("Inkling-2-Mini-UD-Q4_K_XL.gguf", 17629760736, "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
+    # Kyle 12-03 (the dashboard's saved configs: "Strongest" is Inkling 2 Mini UD-IQ4_XS at max thinking with the task
+    # driver): the size the lab's thinking-level tests ran, from the revision PolyStrata's setup pins (its Mainline_Support
+    # file, kept as .gguf; the same bytes on main), with the DSpark draft model. Never offered at start (no "new"): the
+    # Strongest config offers it. On 16 GB of RAM part of its experts are read from the SSD as needed: the same answers, slower.
+    {"label": "Inkling 2 Mini UD-IQ4_XS (PolyStrata; experimental)", "repo": "unsloth/Inkling-2-Mini-GGUF", "rev": "ea0c79b2ecd73669e774c8519b79bfabfddbc027", "needs": "polystrata",
+     "remote": {"Inkling-2-Mini-UD-IQ4_XS.gguf": ("ea0c79b2ecd73669e774c8519b79bfabfddbc027", "Mainline_Support/Inkling-2-Mini-UD-IQ4_XS.gguf_file")},
+     "files": [("Inkling-2-Mini-UD-IQ4_XS.gguf", 15733756512, "374970bf6f151fc50da49419751c3e77b82e373a3b9445ded617bd386cd12163"), ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")]},
     # Kyle 11-28: AtomicChat's uncensored edit of Inkling 2 Mini (Apache-2.0; a rank-1 edit of thinkingmachines/Inkling-2-
     # Mini; KLD to the original BF16 0.0235 against 0.0205 for the unedited AD-IQ3_S, per its card), as an experimental
     # option only: no "new" (never offered at start), never a recommended pick. No draft model (drafting is off for it).
@@ -353,6 +360,14 @@ POLY = {
     "Inkling-2-Mini-UD-Q3_K_XL.gguf": dict(_INK, size="UD-Q3_K_XL", rank=3, arena_gb=12.198739968, beside_gb=3.6, ctx=POLY_DEFAULT, ctx_src="measured",
                                            ctx_max=262144, ctx_max_draft=131072),
     "Inkling-2-Mini-UD-Q4_K_XL.gguf": dict(_INK, size="UD-Q4_K_XL", rank=4, arena_gb=15.797846016, beside_gb=3.7, ctx=65536, ctx_src="default"),
+    # Kyle 12-03 (the Strongest config): arena_gb = its routed-expert tensors from the file's header (14.0355 GB; the same
+    # reading gives setup.py's 12.1987 for UD-Q3_K_XL); beside_gb: estimated from its other weights (0.27 GB more than
+    # UD-Q3_K_XL's). ctx: the lab's runs with it were at 131,072 on a larger card; on an 8 GB card with 11 GB of RAM it
+    # loaded at 131,072 and read 77,859 tokens of a longer prompt before the test machine's GPU stopped answering (cause not
+    # found), so 131,072 is not confirmed at 8 GB: llm-tune --configs checks it on this machine.
+    "Inkling-2-Mini-UD-IQ4_XS.gguf": dict(_INK, size="UD-IQ4_XS", rank=3.5, arena_gb=14.035472384, beside_gb=3.9, ctx=POLY_DEFAULT, ctx_src="expected",
+                                          expected_from="the lab's runs on a larger card (not confirmed at 8 GB yet)", experimental=True,
+                                          advice="the Strongest config's file: higher quality, slower here (part of it is read from the SSD as it runs)"),
     # Kyle 11-28, experimental: AtomicChat's uncensored edit, run exactly as stock Inkling 2 Mini (its own family, so it is
     # never compared with stock's sizes or recommended). arena_gb: its routed-expert tensors from the file's header (the
     # same reading gives setup.py's 12.1987 for UD-Q3_K_XL); beside_gb: estimated (its other weights are 0.3 GB more than
@@ -410,7 +425,14 @@ def save_state(st):
     os.replace(tmp, STATE_FILE)
 
 
+# Set by --yes (the dashboard's update and download jobs run this script with no terminal): every question takes its
+# default answer instead of waiting, and nothing that needs a person (setup.sh, sudo) is started.
+NONINTERACTIVE = [False]
+
+
 def ask(prompt, default=None):
+    if NONINTERACTIVE[0]:
+        return default if default is not None else ""
     try:
         v = input(f"{prompt}" + (f" [{default}]" if default not in (None, "") else "") + ": ").strip()
     except EOFError:
@@ -1262,6 +1284,27 @@ def choose_poly(st, model):
             "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0, "thinking": thinking}
 
 
+# The K/V cache types a saved config may choose for a PolyStrata model (Kyle 11-27: never 16-bit on an 8 GB card): the
+# model's own (q8_0; Gemma 4's int8 is the same rule) or 4-bit where a larger context needs the room.
+POLY_KV_CHOICES = ("q8_0", "q4_0")
+SAMPLING_KEYS = ("temperature", "top_p", "top_k", "min_p", "presence_penalty")
+
+
+def poly_kv(name, c):
+    """The K/V cache for this launch: the config's choice when it names an allowed one, else the model's own."""
+    kv = (c or {}).get("kv")
+    return kv if kv in POLY_KV_CHOICES and POLY[name]["kv"] in POLY_KV_CHOICES else POLY[name]["kv"]
+
+
+def poly_sampling(name, c):
+    """The sampling block: the maker's (POLY), with any value the launch config sets itself ("sampling": a saved config's
+    Advanced settings) in its place."""
+    out = dict(POLY[name]["sampling"])
+    for k, v in ((c or {}).get("sampling") or {}).items():
+        if k in SAMPLING_KEYS and isinstance(v, (int, float)) and not isinstance(v, bool): out[k] = int(v) if k == "top_k" else float(v)
+    return out
+
+
 def poly_config(model, c, port, pack, log):
     """PolyStrata's run config for one model (its server reads it): the engine and its arguments (--ram-experts-mib only
     when the RAM budget caps what PolyStrata would hold: poly_ram_flag), the tokenizer pack, the CUDA libraries, the
@@ -1269,13 +1312,13 @@ def poly_config(model, c, port, pack, log):
     thinking level as "reasoning_effort" where the model takes one (thinking_effort; 0.4 for balanced or no level)."""
     info = POLY[model["name"]]
     args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
-            "--kv", info["kv"]] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
+            "--kv", poly_kv(model["name"], c)] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
     if c.get("mtp") and c.get("draft_path"): args += ["--draft-model", c["draft_path"]]
     elif not c.get("mtp") and info["draft_kind"] == "own": args.append("--no-draft")       # the block in the model's own file
     if c.get("small_card") and info.get("small_card"): args += info["small_card"]
     cfg = {"exe": poly_engine(), "args": args, "cwd": poly_terminal(), "tokenizer": os.path.join(pack, "tokenizer"),
            "model_name": model_id(model["name"]), "display_name": f"{info['family']} {info['size']}", "log": log,
-           "lib_dirs": poly_lib_dirs(), "port": port, "host": "127.0.0.1", "sampling": dict(info["sampling"]), "answer_room": False}
+           "lib_dirs": poly_lib_dirs(), "port": port, "host": "127.0.0.1", "sampling": poly_sampling(model["name"], c), "answer_room": False}
     if not c.get("small_card"): cfg["env"] = {"STRATA_ROUTE_TAIL_SKIP": "0"}      # the tail skip off, whatever else says otherwise
     if not c.get("mtp"): cfg["mtp"] = False
     effort = thinking_effort(model["name"], c)
@@ -1662,7 +1705,7 @@ def usable_setup(setup_id, kit=None, mode=None):
                      f"kit's files.") + N)
 
 
-def session_config(prov, setup_id=None, mode=None):
+def session_config(prov, setup_id=None, mode=None, plain=False):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
     kit.json's one setup (today: the v1.3 system prompt in place of opencode's own instructions, your project's AGENTS.md
     kept, and task driver v4.3-2, which handles typed answers by the interaction mode; the interaction-mode plugin,
@@ -1671,6 +1714,12 @@ def session_config(prov, setup_id=None, mode=None):
     kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
     could not be edited)."""
     kit = load_kit()
+    if plain:
+        # plain (a saved config with the task driver off; the lab's plain arm): opencode as it comes -- no system prompt,
+        # no task driver, no interaction modes; the same opencode settings (the compaction reserve) and model entry
+        cfg = {"provider": {PROVIDER: prov}, "plugin": []}
+        cfg.update(_subst(kit.get("opencode_config") or {}))
+        return json.dumps(cfg)
     paths = {(p.get("file") or p.get("url")): path for p, path in fetch_plugins(kit)}
     plugins = []
     chosen = setup_plugins(setup_of(setup_id, kit), mode)
@@ -1747,8 +1796,24 @@ def post_update():
     for p, path in fetch_plugins(kit):
         if not path: print(f"{R}   missing: {p['name']} (the launcher tries again at each start){N}")
     check_setup(kit)
+    update_dashboard()
     print()
     return True
+
+
+def update_dashboard():
+    """After an update: when this kit pins a newer dashboard bundle than the one installed, install it (install-lldash.sh:
+    downloaded from the kit's GitHub release and checked by its sha256; your dashboard settings are kept). Asked first
+    from a terminal; the dashboard's own update runs it, then asks to restart. False when nothing was installed."""
+    d = dashboard_dir()
+    want = dashboard_bundle_wanted()
+    if not d or not want or dashboard_bundle_installed(d) == want: return False
+    print(f"{B}Dashboard:{N} this kit has a newer version ({want}).")
+    if not NONINTERACTIVE[0] and not yes("Install it now?", default=True):
+        print(f"   Later:  bash {LLDASH_SCRIPT}"); return False
+    ok = subprocess.call(["bash", LLDASH_SCRIPT, "--update"]) == 0
+    print("   " + ("installed: restart the dashboard to use it" if ok else f"{R}it did not install{N} (see above)"))
+    return ok
 
 
 def check_setup(kit=None):
@@ -1764,6 +1829,8 @@ def check_setup(kit=None):
         why.append(f"this setup was tested with opencode {kit['opencode']} (you have {have_oc or 'none'})")
     if not why: return True
     print(f"{B}Setup:{N} " + "; ".join(why) + ".")
+    if NONINTERACTIVE[0]:                       # it may ask questions and need sudo: only from a terminal
+        print(f"   Run it from a terminal:  bash {os.path.join(KIT, 'setup.sh')}"); return False
     if not yes("Run setup.sh now (it skips what is already done)?", default=True):
         print(f"   Later:  bash {os.path.join(KIT, 'setup.sh')}"); return False
     return subprocess.call(["bash", os.path.join(KIT, "setup.sh"), "--no-launch"]) == 0
@@ -1957,6 +2024,7 @@ def download_advice(d, st):
     size to get."""
     name = d["files"][0][0]
     if name not in POLY: return ""
+    if POLY[name].get("advice"): return POLY[name]["advice"]
     if POLY[name].get("experimental"): return "experimental: not tested in our coding runs yet"
     budget = menu_budget(st)
     a = poly_advice(name, budget, [x["files"][0][0] for x in DOWNLOADS])
@@ -2731,39 +2799,226 @@ def _on_signal(signum, _frame):
     sys.exit(128 + signum)
 
 
-def attach(port):
-    """Open opencode on a llama-server that is already running (LL-Dash started it, or another llm-launch)."""
+ACTIVE = os.path.join(STATE_DIR, "active.json")    # the saved config the dashboard started (lldash-serve writes it)
+
+
+def read_active(port=None):
+    """The saved config lldash-serve is serving now ({config, name, driver, port, pid, model, ctx, ...}), or None: none
+    written, its process gone, or another port than the one asked about."""
+    try:
+        with open(ACTIVE) as f: a = json.load(f)
+    except (OSError, ValueError): return None
+    if not isinstance(a, dict) or not _alive(a.get("pid")): return None
+    if port is not None and a.get("port") not in (None, port): return None
+    return a
+
+
+def write_active(rec):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = ACTIVE + f".{os.getpid()}.tmp"
+    with open(tmp, "w") as f: json.dump(rec, f, indent=1)
+    os.replace(tmp, ACTIVE)
+
+
+def clear_active(pid=None):
+    """Remove the active-config record (only this process's own, when pid is given)."""
+    try:
+        if pid is not None:
+            with open(ACTIVE) as f:
+                if json.load(f).get("pid") != pid: return
+        os.remove(ACTIVE)
+    except (OSError, ValueError): pass
+
+
+def attach(port, plain=None):
+    """Open opencode on a model server that is already running (LL-Dash started it, or another llm-launch). When the
+    dashboard started one of its saved configs, that config says whether opencode gets the task driver (its setup from
+    kit.json) or runs plain (no system prompt, no driver: the "Fastest" config); --plain / --driver choose for this start."""
     if not check_opencode_config(): return 1
     if not health(port):
         print(f"{R}No model server answering on port {port}.{N} Start one (LL-Dash, or llm-launch without --attach)."); return 1
+    active = read_active(port)
+    path, ctx = "", None
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/props", timeout=5) as r: props = json.loads(r.read())
+        path = props.get("model_path") or ""
+        ctx = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
     except Exception as e:
-        print(f"{R}Could not read the server's settings: {e}{N}"); return 1
-    path = props.get("model_path") or ""
-    ctx = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
+        if not active: print(f"{R}Could not read the server's settings: {e}{N}"); return 1
+    if active:                                   # what the dashboard started: its own record of the model and context
+        path, ctx = path or active.get("model") or "", ctx or active.get("ctx")
     if not path or not ctx:
         print(f"{R}The server did not say which model it runs or its context.{N}"); return 1
     name = os.path.basename(path.rstrip("/")); mid = model_id(name)
-    print(f"Model server on port {port}: {name}, {ctx:,} tokens of context")
+    print(f"Model server on port {port}: {name}, {ctx:,} tokens of context"
+          + (f"  {D}(the dashboard's config: {active.get('name') or active.get('config')}){N}" if active else ""))
+    if plain is None: plain = bool(active) and active.get("driver") is False
     st = load_state()
     if sys.stdin.isatty():
         import atexit
         session_mark(); atexit.register(session_unmark)
-    sid = the_setup(st)
-    mode = choose_mode(st)
-    sid = usable_setup(sid, mode=mode)
     prov = update_opencode_config(mid, f"{name} ({ctx // 1000}k)", ctx, port)
-    env = opencode_env(session_config(prov, sid, mode), sidebar_config(st))
+    if plain:
+        env = opencode_env(session_config(prov, plain=True))
+        label = "plain opencode (no system prompt, no task driver)"
+    else:
+        sid = the_setup(st)
+        mode = choose_mode(st)
+        sid = usable_setup(sid, mode=mode)
+        env = opencode_env(session_config(prov, sid, mode), sidebar_config(st))
+        label = setup_label(sid, mode)
     print(f"Starting opencode with {PROVIDER}/{mid} in {os.getcwd()}")
-    print(f"   opencode setup: {setup_label(sid, mode)}  {D}(kit.json){N}\n")
+    print(f"   opencode setup: {label}  {D}(kit.json){N}\n")
     return subprocess.call([opencode_bin(), "-m", f"{PROVIDER}/{mid}"], env=env)
+
+
+# ------------------------------------------------------------------ the dashboard (LL-Dash) as the way in (Kyle 12-03)
+# The kit becomes the way updates arrive (configs, model downloads, plugin releases, the dashboard itself), and the
+# dashboard becomes the interface. llm-launch with no options starts LL-Dash (install-lldash.sh puts it in
+# ~/llm-lab/dashboard) and opens it in the browser; the terminal menu is llm-launch --menu. The dashboard asks for a
+# restart after an update that replaced its files: it exits with RESTART_CODE and is started again here.
+LLDASH_HOME = os.environ.get("LLDASH_HOME") or os.path.join(HOME, "llm-lab")
+RESTART_CODE = 75
+LLDASH_SCRIPT = os.path.join(KIT, "install-lldash.sh")
+
+
+def dashboard_dir():
+    d = os.path.join(LLDASH_HOME, "dashboard")
+    return d if os.path.isfile(os.path.join(d, "server4.js")) else None
+
+
+def dashboard_port(d):
+    try:
+        with open(os.path.join(d, "dashboard.config.json")) as f: return int(json.load(f).get("port") or 3000)
+    except (OSError, ValueError, TypeError): return 3000
+
+
+def dashboard_bundle_wanted():
+    """The dashboard bundle install-lldash.sh installs (its BUNDLE= line), or None."""
+    try: m = re.search(r'^BUNDLE=(\S+)', open(LLDASH_SCRIPT).read(), re.M)
+    except OSError: return None
+    return m.group(1).strip('"\'') if m else None
+
+
+def dashboard_bundle_installed(d=None):
+    """The bundle install-lldash.sh last installed (it writes the name into the dashboard's BUNDLE file), or None."""
+    d = d or dashboard_dir()
+    try: return open(os.path.join(d, "BUNDLE")).read().strip() or None if d else None
+    except OSError: return None
+
+
+def _answers(url, timeout=2):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r: return r.status < 500
+    except urllib.error.HTTPError as e: return e.code < 500        # 401: a dashboard with a password answers too
+    except Exception: return False
+
+
+def open_browser(url):
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) or not shutil.which("xdg-open"): return False
+    subprocess.Popen(["xdg-open", url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return True
+
+
+def run_dashboard(d, node=None):
+    """LL-Dash in the foreground (Ctrl-C stops it, and any model it started), opened in the browser once it answers;
+    started again when it exits with RESTART_CODE (after an update)."""
+    node = node or shutil.which("node")
+    port = dashboard_port(d); url = f"http://127.0.0.1:{port}/"
+    if _answers(url):
+        print(f"The dashboard is already running: {url}")
+        if not open_browser(url): print("   open that address in your browser")
+        return 0
+    if not node:
+        print(f"{R}Node.js is not on the PATH{N} (the dashboard needs it): open a new terminal, or see bash {LLDASH_SCRIPT}.\n"
+              f"   The terminal menu works without it: llm-launch --menu"); return 1
+    print(f"{B}Starting the dashboard:{N} {url}  {D}(Ctrl-C here stops it, and any model it started; the old terminal menu: llm-launch --menu){N}")
+    opened = False
+    while True:
+        p = subprocess.Popen([node, "server4.js"], cwd=d, env=dict(os.environ, LLDASH_SUPERVISED="1", LLDASH_KIT_DIR=KIT))
+        if not opened:
+            t0 = time.time()
+            while p.poll() is None and time.time() - t0 < 60 and not _answers(url): time.sleep(0.5)
+            if p.poll() is None:
+                opened = True
+                if not open_browser(url): print(f"   open {url} in your browser")
+        try: rc = p.wait()
+        except KeyboardInterrupt:
+            try: p.send_signal(signal.SIGINT); p.wait(timeout=15)
+            except Exception: p.kill()
+            print(); return 130
+        if rc == RESTART_CODE:
+            print("   restarting the dashboard (an update replaced its files) ..."); continue
+        return rc
+
+
+def kit_status(fetch=False):
+    """What the dashboard's Updates panel shows (llm-launch --kit-status): this kit's version, the changes waiting on
+    GitHub (only with fetch: a network call), the dashboard bundle installed vs the one this kit pins, the plugins'
+    downloads (each checked by sha256) and whether setup.sh has steps to run."""
+    kit = load_kit()
+    head = _git("rev-parse", "--short", "HEAD").stdout.strip() if kit_is_clone() else None
+    plugins = []
+    for s in kit_setups(kit):
+        for p in s.get("plugins", []):
+            if p.get("url"): plugins.append({"name": p["name"].split(" (")[0], "ok": _sha256(os.path.join(PLUGIN_DIR, p.get("save_as") or os.path.basename(p["url"]))) == p["sha256"]})
+    try: done = int(open(SETUP_VERSION_FILE).read().strip())
+    except (OSError, ValueError): done = 1
+    d = dashboard_dir()
+    return {"kit": {"version": head, "clone": kit_is_clone(), "setup": kit.get("setup")},
+            "updates": (updates_waiting(timeout=20) if fetch else None), "checked": bool(fetch),
+            "dashboard": {"installed": dashboard_bundle_installed(d) if d else None, "wanted": dashboard_bundle_wanted(),
+                          "supervised": os.environ.get("LLDASH_SUPERVISED") == "1"},
+            "plugins": plugins, "setup_needed": kit.get("setup_version", 1) > done}
+
+
+def download_entry(name):
+    """The download menu's entry with this file (its model or a companion file), or None."""
+    return next((d for d in DOWNLOADS if any(f[0] == name for f in d["files"])), None)
+
+
+def queue_one(name):
+    """One download from the menu, by its model file's name, queued for the background worker (llm-launch --get):
+    asked first by whoever calls this (the dashboard shows its size and the free disk); one at a time. A dict for the
+    dashboard: {"queued": label} or {"error": why}."""
+    d = download_entry(name)
+    if not d: return {"error": f"{name} is not in this kit's download menu"}
+    if worker_alive(): return {"error": "a download is already running: wait for it to finish"}
+    st = load_state()
+    miss = missing_files(d, st)
+    if not miss: return {"error": f"already here: {d['label']}"}
+    need = sum(f[1] for f in miss); free = disk_free(target_dir(d, st))
+    if free - need < DISK_MARGIN:
+        return {"error": f"not enough disk space: {gb(need)} needed, {gb(free)} free, and {gb(DISK_MARGIN)} should stay free"}
+    q = new_queue([d]); save_queue(q); start_worker()
+    return {"queued": d["label"], "bytes": need, "free": free}
+
+
+def downloads_json():
+    """The download queue for the dashboard: each item with its status and, while it downloads, the bytes so far."""
+    q = load_queue()
+    out = []
+    for e in q.get("downloads") or []:
+        r = {k: e.get(k) for k in ("key", "label", "bytes", "status", "error", "started")}
+        d = next((x for x in DOWNLOADS if x["files"][0][0] == e["key"]), None)
+        if e["status"] == "downloading" and d:
+            t = target_dir(d)
+            r["done_bytes"] = sum(os.path.getsize(p) for f in d["files"] for p in (os.path.join(t, f[0]), os.path.join(t, f[0] + ".part")) if os.path.isfile(p))
+        out.append(r)
+    return {"downloads": out, "running": worker_alive(q), "stopped": q.get("stopped")}
 
 
 def main():
     try: sys.stdout.reconfigure(line_buffering=True)
     except Exception: pass
     for sg in (signal.SIGHUP, signal.SIGTERM): signal.signal(sg, _on_signal)
+    if "--yes" in sys.argv: NONINTERACTIVE[0] = True
+    if "--kit-status" in sys.argv:
+        print(json.dumps(kit_status(fetch="--fetch" in sys.argv))); return 0
+    if "--downloads-json" in sys.argv:
+        print(json.dumps(downloads_json())); return 0
+    if "--get" in sys.argv:
+        r = queue_one((sys.argv + [""])[sys.argv.index("--get") + 1]); print(json.dumps(r)); return 0 if "queued" in r else 1
     if "--results" in sys.argv:
         print(f"{B}Measured on this machine{N} (llm-tune):"); print("\n".join(results_table())); return 0
     if "--inventory" in sys.argv:
@@ -2811,7 +3066,10 @@ def main():
     if "--attach" in sys.argv:
         if not opencode_bin(): print(f"{R}opencode is not installed (bash setup.sh installs it).{N}"); return 1
         port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else DEFAULT_PORT
-        return attach(port)
+        return attach(port, plain=True if "--plain" in sys.argv else False if "--driver" in sys.argv else None)
+    dash = dashboard_dir()
+    if dash and "--menu" not in sys.argv and not NONINTERACTIVE[0]:
+        return run_dashboard(dash)
     st = load_state()
     st.pop("_tried", None)
     server = find_server(st)

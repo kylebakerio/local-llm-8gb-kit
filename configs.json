@@ -1,0 +1,137 @@
+{
+  "_about": [
+    "The saved configs the dashboard offers (Kyle 12-03: fastest / strong / stronger / strongest, and uncensored at a fast and a",
+    "strong setting). Each is a whole setup: the model file, how much it thinks (thinking: a level of llm-launch.py THINKING),",
+    "whether opencode gets the task driver and its system prompt (driver: true, kit.json's setup) or runs plain (false), the",
+    "context, the K/V cache, drafting ('auto': the faster here, as llm-tune --configs measured it; off until then) and sampling",
+    "values that replace the maker's ({} = the maker's own). This file is the kit's and only changes with a kit update: a",
+    "change made in the dashboard is saved in ~/.config/llm-launch/my-configs.json, and 'Reset' removes it.",
+    "lab: the lab's reading for exactly these settings (strength on the lab's leaderboard scale, its range, and the problems",
+    "it rests on), copied in when the kit is updated; null where the lab has none. A config changed in the dashboard shows",
+    "no reading (it is no longer the setting that was measured). Speeds are never copied from the lab: the dashboard shows",
+    "only what llm-tune --configs measured on this machine.",
+    "Before pushing a change here: python3 check-kit.py"
+  ],
+  "version": 1,
+  "readings_at": "2026-12-03",
+  "configs": [
+    {
+      "id": "fastest",
+      "name": "Fastest",
+      "about": "Plain opencode (no system prompt, no task driver) and light thinking: it answers soonest, and solves the least of these.",
+      "model": "Inkling-2-Mini-UD-Q3_K_XL.gguf",
+      "thinking": "balanced",
+      "driver": false,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": {
+        "strength": 36.1,
+        "lo": 29.0,
+        "hi": 44.2,
+        "problems": 46,
+        "passed": 30,
+        "what": "first attempts on the lab's 46-problem coding set, 131K context, held to 8 GB",
+        "note": null
+      }
+    },
+    {
+      "id": "strong",
+      "name": "Strong",
+      "about": "The same model and thinking, with the task driver and its system prompt: a little slower, noticeably more solved.",
+      "model": "Inkling-2-Mini-UD-Q3_K_XL.gguf",
+      "thinking": "balanced",
+      "driver": true,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": {
+        "strength": 43.6,
+        "lo": 33.9,
+        "hi": 58.6,
+        "problems": 46,
+        "passed": 34,
+        "what": "first attempts on the lab's 46-problem coding set, 131K context, held to 8 GB",
+        "note": null
+      }
+    },
+    {
+      "id": "stronger",
+      "name": "Stronger",
+      "about": "More thinking (high, 0.9) with the task driver: it writes several times more per task, so tasks take much longer.",
+      "model": "Inkling-2-Mini-UD-Q3_K_XL.gguf",
+      "thinking": "high",
+      "driver": true,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": {
+        "strength": 48.7,
+        "lo": 34.1,
+        "hi": 66.6,
+        "problems": 10,
+        "passed": 8,
+        "what": "10 of the set's harder problems only (a wide range), 131K context, on a larger card",
+        "note": null
+      }
+    },
+    {
+      "id": "strongest",
+      "name": "Strongest",
+      "about": "The larger IQ4_XS file at max thinking (0.99) with the task driver. On 16 GB of RAM part of the model is read from the SSD as it runs: the same answers, slower.",
+      "model": "Inkling-2-Mini-UD-IQ4_XS.gguf",
+      "thinking": "max",
+      "driver": true,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": {
+        "strength": 46.9,
+        "lo": 32.7,
+        "hi": 64.3,
+        "problems": 10,
+        "passed": 8,
+        "what": "10 of the set's harder problems only (a wide range), 131K context, on a larger card",
+        "note": null
+      }
+    },
+    {
+      "id": "uncensored-fast",
+      "name": "Uncensored (fast)",
+      "about": "AtomicChat's uncensored edit of the model, at the Strong settings (light thinking, task driver): it answers requests the original refuses.",
+      "model": "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf",
+      "thinking": "balanced",
+      "driver": true,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": {
+        "strength": 34.6,
+        "lo": 24.2,
+        "hi": 48.1,
+        "problems": 16,
+        "passed": 11,
+        "what": "16 problems of the set, 131K context, on a larger card",
+        "note": "measured with a newer task-driver candidate than the released one this config uses"
+      }
+    },
+    {
+      "id": "uncensored-strong",
+      "name": "Uncensored (strong)",
+      "about": "The uncensored edit with more thinking (high, 0.9) and the task driver: slower, like Stronger.",
+      "model": "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf",
+      "thinking": "high",
+      "driver": true,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": null
+    }
+  ]
+}

@@ -10,6 +10,11 @@
     llm-tune --auto FILE...                          the fit test of these model files' default configs (what llm-launch
                                                      proposes), with no questions; exits 5 (and measures nothing) while a
                                                      launcher session is open, the GPU is in use, or the laptop is on battery
+    llm-tune --configs [ID...]                       the dashboard's saved configs (all, or these): a short check of
+                                                     each engine setting they use -- drafting off vs on where there is a
+                                                     draft model (the faster is kept), the config's context filled (one
+                                                     step down if it does not fit), writing and reading speed; minutes,
+                                                     at most 30 per setting; no questions
     (they combine: llm-tune --fit --one, llm-tune --speed --redo, ...)
 
 Settings measured for a model: MTP off, plus MTP on when it has an MTP head, in its file or as a separate head file
@@ -1054,6 +1059,202 @@ def auto_main(names):
     return 0
 
 
+# ------------------------------------------------------------------ the dashboard's saved configs (Kyle 12-03)
+# A tuning step for the dashboard's saved configs that does what the lab does now: per saved config, kept SHORT (minutes, not hours; Kyle 12-01: checks are tried optimistically, a smaller
+# context only when one does not fit): configs that start the same engine (model file, context, K/V cache, drafting:
+# thinking and the task driver do not change the engine's speed) are measured once. For each: when drafting is "auto" and
+# the model has a draft model here, drafting off and on are each started and timed on short answers, and the faster is
+# kept; then the lab's hold at the config's context (a prompt filling it, then two more requests), one step down if it
+# does not fit; then writing speed on short answers and after about 24,000 tokens, and the long prompt's reading speed.
+# Saved in ~/.config/llm-launch/config-checks.json (the dashboard's cards show it) and, for the model's own K/V cache, in
+# tuned.json as llm-tune saves a PolyStrata measurement (llm-launch reads it). A setting that runs past CFG_CAP_S is
+# stopped (the engine and everything it started) and recorded as not finished; nothing waits on a GPU that stopped answering.
+CFG_CAP_S = 30 * 60            # one engine setting, at most
+CFG_LADDER = (262144, 131072, 65536, 32768)
+TIMED_OUT = [False]
+_CFG = [None]
+
+
+def cfg_mod():
+    """llm-configs.py (the saved configs: which exist, their engine setting, where results go)."""
+    if _CFG[0] is None:
+        spec = importlib.util.spec_from_file_location("llm_configs", os.path.join(HERE, "llm-configs.py"))
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        m.L = L                   # the same launcher module as this script's (one place to patch)
+        _CFG[0] = m
+    return _CFG[0]
+
+
+def event(kind, **kw):
+    """A line the dashboard reads for its progress bar ("@@ " + JSON); people can ignore it."""
+    print("@@ " + json.dumps(dict(kw, event=kind)), flush=True)
+
+
+class Watchdog:
+    """After `seconds`, stops the engine being measured (its whole process group): the request waiting on it then fails,
+    and TIMED_OUT says why."""
+    def __init__(self, seconds):
+        self.seconds, self._stop = seconds, threading.Event()
+    def __enter__(self):
+        TIMED_OUT[0] = False
+        def run():
+            if not self._stop.wait(self.seconds):
+                TIMED_OUT[0] = True
+                print(f"{R}   time is up ({self.seconds // 60} min for this setting): stopping the engine{N}", flush=True)
+                try: stop()
+                except Exception: pass
+        self._t = threading.Thread(target=run, daemon=True); self._t.start(); return self
+    def __exit__(self, *a):
+        self._stop.set(); self._t.join(2)
+
+
+def cfg_ladder(ctx, native=None):
+    """The config's own context, then one step down (one smaller rung of CFG_LADDER), never above the model's maximum."""
+    top = min(ctx, native) if native else ctx
+    lower = [x for x in CFG_LADDER if x < top][:1]
+    return [top] + lower
+
+
+def cfg_short_speed(n=3):
+    """Writing speed on short answers (the median of n), on the running server."""
+    xs = [poly_ask(256, 128, offset=101 + i) for i in range(n)]
+    return sorted(x["tg"] for x in xs)[len(xs) // 2]
+
+
+def cfg_draft_compare(model, c, ctx, logdir, calibrated):
+    """{False: tokens/s, True: tokens/s} for drafting off and on (each started at this context and timed on short
+    answers); a side that did not start has None."""
+    out = {}
+    for d in (False, True):
+        event("step", what=f"drafting {'on' if d else 'off'}: starting and timing short answers")
+        cd = dict(c, mtp=d, draft_path=L.poly_draft_file(model) if d else None, key=L.poly_tune_key(d))
+        try:
+            p, why = poly_start(model, cd, ctx, logdir)
+            if why or TIMED_OUT[0]: out[d] = None; continue
+            if not calibrated[0]: poly_calibrate(); calibrated[0] = True
+            out[d] = cfg_short_speed()
+            print(f"   drafting {'on' if d else 'off'}: {out[d]} tokens/s written", flush=True)
+        except PolyError as e:
+            print(f"   drafting {'on' if d else 'off'}: {e}", flush=True); out[d] = None
+        finally:
+            stop()
+    return out
+
+
+def cfg_check(model, cfg, logdir, gname):
+    """The check of one engine setting (a validated config). Its record for config-checks.json."""
+    st = L.load_state()
+    t0 = time.time()
+    info = L.POLY[model["name"]]
+    c = dict(L.poly_default_config(st, model), kv=cfg["kv"], sampling=dict(cfg["sampling"]), thinking=cfg["thinking"], small_card=False)
+    has_draft = info["draft_kind"] == "own" or bool(L.poly_draft_file(model))
+    rec = {"ok": False, "ctx": cfg["ctx"], "ctx_held": None, "draft": None, "draft_compare": None, "decode": None, "decode_deep": None,
+           "prompt": None, "prompt_n": None, "gpu": gname, "at": time.strftime("%Y-%m-%d %H:%M"), "minutes": None, "note": None}
+    _CPT[0], COUNT[0] = 3.4, None
+    calibrated, tried = [False], []
+    with Watchdog(CFG_CAP_S):
+        if cfg["draft"] == "auto" and has_draft:
+            cmp_ = cfg_draft_compare(model, c, cfg["ctx"], logdir, calibrated)
+            rec["draft_compare"] = {"off": cmp_.get(False), "on": cmp_.get(True)}
+            chosen = bool(cmp_.get(True) and (cmp_.get(False) is None or cmp_[True] > cmp_[False]))
+        else:
+            chosen = bool(cfg["draft"]) if cfg["draft"] != "auto" else False
+        rec["draft"] = chosen
+        c = dict(c, mtp=chosen, draft_path=L.poly_draft_file(model) if chosen else None, key=L.poly_tune_key(chosen))
+        native = int(L.gguf_meta(model["path"]).get("context_length") or 0) or None
+        for ctx in cfg_ladder(cfg["ctx"], native):
+            if TIMED_OUT[0]: break
+            event("step", what=f"{ctx:,} tokens: starting, then a prompt that fills it", ctx=ctx)
+            print(f"   {ctx:,} tokens, drafting {'on' if chosen else 'off'}: starting PolyStrata, then a prompt filling it ...", flush=True)
+            h = poly_hold(model, c, ctx, logdir, calibrated, after=lambda: {"short": cfg_short_speed(), "deep": poly_ask(24576, 128, offset=3000 * 24576 + 29)})
+            tried.append({k: v for k, v in h.items() if k != "after"})
+            if TIMED_OUT[0]: break
+            if h.get("error") == "nogpu":
+                rec["note"] = "the model loaded without using the graphics card"; break
+            if h.get("unmeasured"):
+                rec["note"] = f"not measured at {ctx:,} tokens: {h.get('error')}"; break
+            if h["ok"]:
+                f = h["steps"][0]; a = h.get("after") or {}
+                rec.update(ok=True, ctx_held=ctx, prompt=round(f["pp"]), prompt_n=f.get("prompt_n") or f.get("n"),
+                           decode=a.get("short"), decode_deep=(a.get("deep") or {}).get("tg"))
+                print(f"   {B}{ctx:,} tokens fit{N}: writes {rec['decode']} tokens/s (after 24K: {rec['decode_deep']}), "
+                      f"reads {rec['prompt']:,} tokens/s", flush=True)
+                break
+            print(f"   {ctx:,} does not fit: {h.get('error')}", flush=True)
+        if TIMED_OUT[0]:
+            rec["note"] = f"did not finish within {CFG_CAP_S // 60} minutes (stopped)"
+        elif not rec["ok"] and not rec["note"]:
+            rec["note"] = f"no context fit, from {tried[0]['ctx']:,} down to {tried[-1]['ctx']:,} tokens" if tried else "not measured"
+    stop()
+    rec["minutes"] = round((time.time() - t0) / 60, 1)
+    rec["tried"] = tried
+    # llm-launch's own record (tuned.json), for the model's own K/V cache, unless a larger measurement is already there
+    if rec["ok"] and cfg["kv"] == info["kv"]:
+        key = f"{model['name']}|{L.poly_tune_key(chosen)}"
+        old = load_tuned().get(key) or {}
+        if not old.get("ladder_top") or old["ladder_top"] <= cfg["ctx"]:
+            save(key, {"engine": "polystrata", "max_ctx": rec["ctx_held"], "suggested": min(rec["ctx_held"], L.POLY_DEFAULT),
+                       "ladder_top": cfg["ctx"], "gpu": gname, "measured": rec["at"], "minutes": rec["minutes"], "quick": "configs",
+                       "speed": {"256": {"reading": None, "writing": rec["decode"]}, "24576": {"reading": None, "writing": rec["decode_deep"]},
+                                 str(rec["prompt_n"] or rec["ctx_held"]): {"reading": rec["prompt"], "writing": None}},
+                       "config": {"draft": chosen, "small_card": False, "kv": cfg["kv"], "experts_mib": c.get("experts_mib")}})
+    return rec
+
+
+def configs_main(ids):
+    """llm-tune --configs [ID ...]: the saved configs' check (all of them, or these), no questions. Exit 5: not now (a
+    model is running, another llm-tune, the GPU in use, on battery); 0: every setting measured; 1: some did not."""
+    C = cfg_mod()
+    st = L.load_state()
+    if L.read_active(): print("a model is running from the dashboard: stop it first, then tune"); return 5
+    if L.session_active(): print("a launcher session is open (a model may be running): close it first"); return 5
+    if not take_lock(): print("another llm-tune is running: wait for it to finish"); return 5
+    if not L.poly_installed(): print("PolyStrata is not installed: bash install-polystrata.sh (in a terminal)"); return 1
+    idx, gname, total = gpu_index()
+    used, free = mem(idx)
+    IDX[0], BASE_USED[0] = idx, used
+    kit = [u for u in L.gpu_users() if u[1] in KIT_GPU_PROGRAMS]
+    if kit: print("a model server is on the GPU (" + ", ".join(f"{n}, pid {p}" for p, n, m in kit) + "): stop it first"); return 5
+    if ac_power() is False: print("on battery: plug the laptop in (on battery the GPU is held back, so the speeds would be wrong)"); return 5
+    if not L.port_free(PORT): print(f"port {PORT} is in use (another llm-tune?)"); return 5
+    if used > 300: print(f"   note: {used:,} MiB of the GPU is in use already: the result is for the card in that state")
+    models = {m["name"]: m for m in L.scan_models(st)}
+    groups, skipped = {}, []
+    for c, _base in C.all_configs():
+        if ids and c["id"] not in ids: continue
+        cfg, bad = C.validate(c, c)
+        if bad: skipped.append((c["name"], "; ".join(bad))); continue
+        if cfg["model"] not in models: skipped.append((c["name"], "its model is not downloaded")); continue
+        groups.setdefault(C.serving_key(cfg), (cfg, []))[1].append(c["name"])
+    for name, why in skipped: print(f"   {D}not measured: {name} ({why}){N}")
+    if ids and not groups: print("nothing to measure"); return 1
+    plan = [{"key": k, "configs": names, "model": C.model_label(cfg["model"]), "ctx": cfg["ctx"]} for k, (cfg, names) in groups.items()]
+    est = sum(L.poly_tune_minutes(cfg["ctx"]) + 3 for cfg, _ in groups.values())
+    event("plan", groups=plan, estimate_min=est, cap_min=CFG_CAP_S // 60 * len(groups), skipped=[n for n, _ in skipped])
+    print(f"{B}Tuning {len(groups)} engine setting(s) for {sum(len(n) for _, n in groups.values())} config(s){N} on {gname}: "
+          f"about {est} minutes (each stops after {CFG_CAP_S // 60} at most). Keep the laptop plugged in.")
+    t0, bad = time.time(), 0
+    for i, (key, (cfg, names)) in enumerate(groups.items()):
+        print(f"\n{B}{' / '.join(names)}{N}: {C.model_label(cfg['model'])}, {cfg['ctx']:,} tokens, K/V {cfg['kv']}", flush=True)
+        event("group", index=i, key=key, configs=names)
+        logdir = os.path.join(L.LOG_DIR, "tune-configs-" + time.strftime("%Y%m%d-%H%M%S")); os.makedirs(logdir, exist_ok=True)
+        try:
+            rec = cfg_check(models[cfg["model"]], cfg, logdir, gname)
+        except Exception as e:                       # never leave an engine running
+            stop(); rec = {"ok": False, "ctx": cfg["ctx"], "note": f"{type(e).__name__}: {e}"[:300], "at": time.strftime("%Y-%m-%d %H:%M")}
+        rec["configs"] = names; rec["log"] = logdir
+        C.save_check(key, rec)
+        event("result", index=i, key=key, ok=rec["ok"], note=rec.get("note"))
+        if not rec["ok"]:
+            bad += 1; print(f"{R}   {rec.get('note')}{N}  (logs: {logdir})", flush=True)
+            if not wait_gpu_free(IDX[0], timeout=60):
+                print(f"{R}The GPU did not give its memory back: stopping here. Restart the laptop before using the GPU again.{N}")
+                event("done", minutes=round((time.time() - t0) / 60, 1), ok=False, gpu_stuck=True); return 1
+    event("done", minutes=round((time.time() - t0) / 60, 1), ok=not bad)
+    print(f"\n{B}Done{N} in {round((time.time() - t0) / 60, 1)} minutes" + (f"; {bad} setting(s) not measured" if bad else ""))
+    return 1 if bad else 0
+
+
 def main():
     try: sys.stdout.reconfigure(line_buffering=True)
     except Exception: pass
@@ -1061,6 +1262,7 @@ def main():
         stop(); print(); sys.exit(130)
     signal.signal(signal.SIGINT, bye); signal.signal(signal.SIGTERM, bye)
     if "--auto" in sys.argv: return auto_main(sys.argv[sys.argv.index("--auto") + 1:])
+    if "--configs" in sys.argv: return configs_main([a for a in sys.argv[sys.argv.index("--configs") + 1:] if not a.startswith("-")])
     if not take_lock():
         print(f"{R}Another llm-tune is running{N} (perhaps one llm-launch started after a download). Wait for it to finish."); return 1
     redo = "--redo" in sys.argv

@@ -1295,7 +1295,7 @@ class TestPolyStrata(unittest.TestCase):
     GGUF = {**{f"Qwen3.6-35B-A3B-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("UD-Q2_K_XL", "UD-Q3_K_M", "UD-Q4_K_M")},
             **{f"Ornith-1.5-35B-A3B-APEX-MTP-I-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("Mini", "Compact", "Quality")},
             **{f"gemma-4-26B-A4B-it-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 64} for q in ("UD-Q2_K_XL", "UD-Q3_K_M", "UD-Q4_K_M")},
-            **{f"Inkling-2-Mini-{q}.gguf": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL")},
+            **{f"Inkling-2-Mini-{q}.gguf": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL", "UD-IQ4_XS")},
             "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf": {"temperature": 1.0}}    # AtomicChat's file: temp only (11-28); the rest as stock Inkling
 
     def test_the_sampling_is_the_files_own(self):
@@ -1315,7 +1315,8 @@ class TestThinkingLevel(unittest.TestCase):
     on every file, not PolyStrata's per-file default); no other model is asked, and none gets it, whatever was saved.
     llm-launch --thinking LEVEL is used for that start and kept as the default; the question pre-selects it."""
     setUp, tearDown, install, model = TestPolyStrata.setUp, TestPolyStrata.tearDown, TestPolyStrata.install, TestPolyStrata.model
-    INK = ("Inkling-2-Mini-UD-Q2_K_XL.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-Q4_K_XL.gguf", "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf")
+    INK = ("Inkling-2-Mini-UD-Q2_K_XL.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-Q4_K_XL.gguf", "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf",
+           "Inkling-2-Mini-UD-IQ4_XS.gguf")
     C = {"ctx": 131072, "experts_mib": None, "small_card": False, "mtp": False, "draft_path": None}
 
     def choose(self, st, m, answers=None):

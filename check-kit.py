@@ -230,9 +230,38 @@ def check(kit, fetch=False):
     return bad
 
 
+CONFIG_IDS = ("fastest", "strong", "stronger", "strongest", "uncensored-fast", "uncensored-strong")   # Kyle 12-03
+
+
+def check_configs(doc, bad):
+    """configs.json (the dashboard's saved configs): the six Kyle named, each valid for llm-configs.py (a kit model, a
+    thinking level, never 16-bit K/V, ...), a lab reading only as numbers with its problem count, and no speed of any
+    kind (Kyle 12-03: the lab's speeds do not apply to another machine; only this machine's own tuning is shown)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("llm_configs", os.path.join(KIT, "llm-configs.py"))
+    C = importlib.util.module_from_spec(spec); spec.loader.exec_module(C)
+    ids = [c.get("id") for c in doc.get("configs") or []]
+    if tuple(ids) != CONFIG_IDS: bad.append(f"configs.json: the configs must be {', '.join(CONFIG_IDS)} in that order (has {ids})")
+    for c in doc.get("configs") or []:
+        v, why = C.validate(c, c)
+        for w in why: bad.append(f"configs.json {c.get('id')}: {w}")
+        if not why and C.settings(v) != C.settings(c): bad.append(f"configs.json {c.get('id')}: not in its checked form ({C.settings(v)})")
+        if not c.get("about"): bad.append(f"configs.json {c.get('id')}: needs an 'about' line")
+        lab = c.get("lab")
+        if lab is not None:
+            if set(lab) != {"strength", "lo", "hi", "problems", "passed", "what", "note"}: bad.append(f"configs.json {c.get('id')}: lab has {sorted(lab)}")
+            elif not (lab["lo"] <= lab["strength"] <= lab["hi"] and 0 <= lab["passed"] <= lab["problems"] and lab["problems"] > 0):
+                bad.append(f"configs.json {c.get('id')}: lab reading out of order: {lab}")
+        if any(re.search(r"speed|tok(en)?s?/s|tps|decode|prompt_per", k, re.I) for k in json.dumps(c).split('"')[1::2]):
+            bad.append(f"configs.json {c.get('id')}: has a speed field (only this machine's own tuning shows speeds)")
+    if any(c.get("id") == "uncensored-strong" and c.get("lab") for c in doc.get("configs") or []):
+        bad.append("configs.json uncensored-strong: the lab has no reading for it (never another config's number)")
+
+
 def main():
     kit = json.loads(read(os.path.join(KIT, "kit.json")))
     bad = check(kit, "--fetch" in sys.argv)
+    check_configs(json.loads(read(os.path.join(KIT, "configs.json"))), bad)
     for line in bad: print("FAIL", line)
     if not bad: print("ok: " + "; ".join(f"{s['id']}: {s['name']} ({len(s.get('plugins', []))} plugins)" for s in kit["setups"]))
     return 1 if bad else 0

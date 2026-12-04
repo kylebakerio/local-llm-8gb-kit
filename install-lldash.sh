@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Optional: install LL-Dash (a web dashboard for starting and stopping models, plus its terminal client) into ~/llm-lab.
-#     bash install-lldash.sh
+#     bash install-lldash.sh            (--update: no questions and no closing notes; the dashboard's own update runs it)
 # Downloads the dashboard bundle from this repo's GitHub release (checked against its sha256), installs its Node packages,
 # writes its config (the dashboard listens on 127.0.0.1:3000 only) and one launch profile per tested model it finds.
 # Needs Node.js 18 or newer (Pop 22.04's own is too old; this script says how to get one), python3, and setup.sh done first.
 set -euo pipefail
+UPDATE=0; [ "${1:-}" = "--update" ] && UPDATE=1
 KIT=$(cd "$(dirname "$0")" && pwd)
 LAB=${LLDASH_HOME:-$HOME/llm-lab}
 REL=lldash-20261202
@@ -34,6 +35,7 @@ cp -a "$T/dashboard/." "$LAB/dashboard/"
 [ -n "$keep" ] && printf '%s\n' "$keep" > "$LAB/dashboard/dashboard.config.json"
 (cd "$LAB/dashboard" && npm install --omit=dev --no-audit --no-fund) || { echo "npm failed. If it was building better-sqlite3: sudo apt install build-essential python3, then run this again."; exit 1; }
 (cd "$LAB/dashboard/dash-cli" && npm install --omit=dev --no-audit --no-fund)
+echo "$BUNDLE" > "$LAB/dashboard/BUNDLE"          # which bundle is installed (llm-launch compares it with the one above)
 
 say "Config and launch profiles"
 python3 "$KIT/make-profiles.py" --lab "$LAB"
@@ -55,10 +57,13 @@ exec python3 "$KIT/llm-launch.py" "\$@"
 EOF
 chmod +x "$HOME/.local/bin/lldash" "$HOME/.local/bin/lldash-cli" "$HOME/.local/bin/llm-launch"
 
+[ "$UPDATE" = 1 ] && { say "Dashboard updated ($BUNDLE): restart it to use it."; exit 0; }
 say "Done."
 cat <<EOF
-  lldash                      start the dashboard, then open http://127.0.0.1:3000 (launch models from its left panel:
-                              Simple = the tested setups, Inkling on PolyStrata too; Advanced = every setting)
+  llm-launch                  start the dashboard and open it in the browser (http://127.0.0.1:3000): the saved configs
+                              (Fastest, Strong, Stronger, Strongest, Uncensored), tuning, updates; llm-launch --menu is
+                              the old terminal menu
+  lldash                      the dashboard alone, then open http://127.0.0.1:3000
   lldash-cli launch           the launcher's questions in the terminal: a model, its context, its thinking level, how
                               the agent works; then opencode on it, and "Stop the model server?" after
   lldash-cli start bonsai2.5-27b-97k   start a profile (name or unique start of it), wait until ready; lldash-cli stop
