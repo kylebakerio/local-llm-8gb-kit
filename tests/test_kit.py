@@ -3366,3 +3366,51 @@ class TestWhatsNew(unittest.TestCase):
         self.assertLess(src.index("whatsnew_once()"), src.index("dash = dashboard_dir()"))
         self.assertGreater(src.index("whatsnew_once()"), src.index('if "--attach" in sys.argv'))
         self.assertIn("whatsnew_once()", inspect.getsource(L.post_update))
+
+
+class HuggingFaceToken(unittest.TestCase):
+    """Downloads use a Hugging Face token when there is one (HF_TOKEN, else the file `hf auth login` writes, which
+    `llm-launch --hf-login` writes too); it is sent to huggingface.co only, never on to the file servers it redirects to."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.env = mock.patch.dict(os.environ, {"HF_HOME": self.tmp}, clear=False)
+        self.env.start(); self.addCleanup(self.env.stop)
+        for k in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_TOKEN_PATH"): os.environ.pop(k, None)
+
+    def test_no_token_means_no_header(self):
+        self.assertIsNone(L.hf_token())
+        r = L.hf_request(L.HF + "/org/repo/resolve/abc/x.gguf")
+        self.assertFalse(r.has_header("Authorization"))
+
+    def test_the_env_wins_then_the_login_file(self):
+        with open(os.path.join(self.tmp, "token"), "w") as fh: fh.write("hf_file\n")
+        self.assertEqual(L.hf_token(), "hf_file")
+        os.environ["HF_TOKEN"] = "hf_env"
+        self.assertEqual(L.hf_token(), "hf_env")
+
+    def test_sent_to_huggingface_only_and_not_on_redirects(self):
+        os.environ["HF_TOKEN"] = "hf_x"
+        r = L.hf_request(L.HF + "/org/repo/resolve/abc/x.gguf", {"Range": "bytes=5-"})
+        self.assertEqual(r.unredirected_hdrs.get("Authorization"), "Bearer hf_x")
+        self.assertNotIn("Authorization", r.headers)                      # not copied onto a redirect
+        self.assertEqual(r.get_header("Range"), "bytes=5-")
+        self.assertFalse(L.hf_request("https://example.org/file").has_header("Authorization"))
+
+    def test_login_checks_the_token_then_saves_it_private(self):
+        with mock.patch.object(L, "hf_whoami", return_value=("someone", None)), \
+             mock.patch("getpass.getpass", return_value="  hf_good \n"):
+            self.assertEqual(L.hf_login(), 0)
+        p = os.path.join(self.tmp, "token")
+        self.assertEqual(open(p).read().strip(), "hf_good")
+        self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
+        self.assertEqual(L.hf_token(), "hf_good")
+        self.assertEqual(L.hf_logout(), 0)
+        self.assertFalse(os.path.exists(p))
+
+    def test_a_token_huggingface_refuses_is_not_saved(self):
+        with mock.patch.object(L, "hf_whoami", return_value=(None, "Hugging Face did not accept this token")), \
+             mock.patch("getpass.getpass", return_value="hf_bad"):
+            self.assertEqual(L.hf_login(), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "token")))

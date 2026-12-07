@@ -20,6 +20,11 @@ in the "Tune this laptop" box. A few minutes per setup; the GPU is busy then.
 **Updates** come through this kit: llm-launch asks at each start, or press
 "Check for updates" in the dashboard's Updates box.
 
+**Hugging Face sign-in (new):** run `llm-launch --hf-login` once and paste a
+token from https://huggingface.co/settings/tokens (free account; "Create
+token", type "Read"). Model downloads then go with your account instead of
+anonymously. To sign out: `llm-launch --hf-logout`.
+
 **Code on a project:** start a setup, then in a second terminal go to your
 project folder (for example `cd ~/code/myproject`) and run
 `llm-launch --attach`. That opens opencode on the running model.

@@ -1938,6 +1938,68 @@ def sha256_file(path, label=None):
     return h.hexdigest()
 
 
+def hf_token_file():
+    """Where `hf auth login` keeps its token (and `llm-launch --hf-login` too): $HF_TOKEN_PATH, else $HF_HOME/token,
+    else ~/.cache/huggingface/token."""
+    return os.environ.get("HF_TOKEN_PATH") or os.path.join(os.environ.get("HF_HOME") or os.path.join(HOME, ".cache", "huggingface"), "token")
+
+
+def hf_token():
+    """The Hugging Face token downloads use, or None (they then go without one): $HF_TOKEN, else the login file."""
+    t = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
+    if t: return t
+    try:
+        with open(hf_token_file()) as fh: return fh.read().strip() or None
+    except OSError: return None
+
+
+def hf_request(url, headers=None):
+    """A download request; with a token, it goes to huggingface.co only (unredirected: never on to the file servers
+    huggingface.co redirects to, which refuse a second sign-in)."""
+    req = urllib.request.Request(url, headers=headers or {})
+    t = hf_token()
+    if t and url.startswith(HF + "/"): req.add_unredirected_header("Authorization", f"Bearer {t}")
+    return req
+
+
+def hf_whoami(token):
+    """(account name, None) when Hugging Face accepts the token, else (None, why)."""
+    req = urllib.request.Request(f"{HF}/api/whoami-v2", headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r: return (json.loads(r.read()).get("name") or "?"), None
+    except urllib.error.HTTPError as e:
+        return None, ("Hugging Face did not accept this token" if e.code in (401, 403) else f"Hugging Face answered {e.code}")
+    except Exception as e:
+        return None, f"could not reach Hugging Face ({e})"
+
+
+def hf_login():
+    """llm-launch --hf-login: paste a Hugging Face token (hidden); it is checked with Hugging Face, then kept (mode 600)
+    where the hf tool keeps its own, so every download -- the launcher's and hf's -- uses it."""
+    import getpass
+    print(f"{B}Sign in to Hugging Face{N} (downloads then go with your account instead of anonymously).")
+    print("   1. Open https://huggingface.co/settings/tokens and sign in (a free account is fine).")
+    print("   2. Create token -> type \"Read\" -> any name -> Create token, then copy it (it starts with hf_).")
+    tok = getpass.getpass("   3. Paste it here and press Enter (it stays hidden): ").strip()
+    if not tok: print("   nothing pasted: not signed in."); return 1
+    name, why = hf_whoami(tok)
+    if not name: print(f"{R}   {why}: not saved. Check you copied the whole token and try again.{N}"); return 1
+    path = hf_token_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh: fh.write(tok + "\n")
+    os.chmod(path, 0o600)
+    print(f"{B}   signed in as {name}{N}: downloads use it from now on (to sign out: llm-launch --hf-logout).")
+    return 0
+
+
+def hf_logout():
+    """llm-launch --hf-logout: forget the saved token (a token set in HF_TOKEN stays: unset it yourself)."""
+    try: os.remove(hf_token_file()); print("   signed out of Hugging Face: the saved token is gone.")
+    except FileNotFoundError: print("   not signed in (no saved token).")
+    return 0
+
+
 def fetch_file(d, name, size, sha, dest):
     """Download one file of a pinned revision into dest; it is kept only if its sha256 matches. True when it is there."""
     out = os.path.join(dest, name)
@@ -1955,7 +2017,7 @@ def fetch_file(d, name, size, sha, dest):
             got = os.path.getsize(tmp) if os.path.exists(tmp) else 0
             if got > size: os.remove(tmp); got = 0
             if got < size:
-                req = urllib.request.Request(url, headers={"Range": f"bytes={got}-"} if got else {})
+                req = hf_request(url, {"Range": f"bytes={got}-"} if got else {})
                 with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "ab" if got and r.status == 206 else "wb") as fh:
                     if r.status != 206: got = 0
                     last = 0
@@ -2037,6 +2099,7 @@ def download(st):
     """The download menu: every model this kit tested, pinned to a repository revision and checked by sha256."""
     os.makedirs(MODELS_DIR, exist_ok=True)
     print(f"\n{B}Download a model{N} (into ~/models/<repo>/; {gb(disk_free())} free there):")
+    if not hf_token(): print(f"   {D}not signed in to Hugging Face: downloads go anonymously (to sign in: llm-launch --hf-login){N}")
     for i, d in enumerate(DOWNLOADS, 1):
         miss = missing_files(d, st)
         size = sum(f[1] for f in miss) if miss else sum(f[1] for f in d["files"])
@@ -3067,6 +3130,8 @@ def main():
     except Exception: pass
     for sg in (signal.SIGHUP, signal.SIGTERM): signal.signal(sg, _on_signal)
     if "--yes" in sys.argv: NONINTERACTIVE[0] = True
+    if "--hf-login" in sys.argv: return hf_login()
+    if "--hf-logout" in sys.argv: return hf_logout()
     if "--kit-status" in sys.argv:
         print(json.dumps(kit_status(fetch="--fetch" in sys.argv))); return 0
     if "--downloads-json" in sys.argv:
