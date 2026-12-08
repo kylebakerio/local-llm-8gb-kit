@@ -9,7 +9,8 @@ among them).
 
 LL-Dash runs this file (its /api/start allows it by its exact path, found through the kit) for a launch profile whose
 engine is "kit"; make-profiles.py writes those profiles. It uses llm-launch.py's own pieces: the model's PolyStrata run
-config (poly_default_config + poly_config: the RAM budget you chose in llm-launch, the K/V cache, the maker's sampling,
+config (poly_default_config + poly_config: the RAM budget you chose in llm-launch, the keep-8-GB-free mode when it is on
+(llm-launch --keep-free, the dashboard's toggle), the K/V cache, the maker's sampling,
 drafting, the thinking level as a number) or TabbyAPI's config.yml (exl3_config), the same start (start_poly /
 start_exl3, the log in ~/.cache/llm-launch/), the same checks (it answers, it loaded, PolyStrata put some of the model on
 the GPU -- never run on the CPU -- and a warm-up request), and the same stop. What it prints is for LL-Dash's log view:
@@ -93,8 +94,11 @@ def poly_launch_config(model, ctx, draft, thinking, small, kv=None, sampling=Non
     c["key"] = L.poly_tune_key(c["mtp"], c["small_card"])
     native = L.gguf_meta(model["path"]).get("context_length")
     c["ctx"] = min(ctx, native) if native else ctx
-    if not small:                                       # from the RAM free at this start, for this context (llm-launch poly_auto_arena)
-        c["experts_mib"] = L.poly_auto_arena(model["name"], c["mtp"], c["ctx"], L.load_state())[0]
+    st = L.load_state()
+    keep = L.keep_free_mib(st)                          # the keep-8-GB-free mode (llm-launch --keep-free, the dashboard's toggle)
+    if not small or keep:                               # from the RAM free at this start, for this context (llm-launch poly_auto_arena)
+        c["experts_mib"] = L.poly_auto_arena(model["name"], c["mtp"], c["ctx"], st, keep=keep)[0]
+    c["min_free_mib"] = L.KEEP_FREE_FLOOR_MIB if keep else None
     if info.get("thinking"):
         c["thinking"] = L.thinking_level(thinking) if thinking is not None else L.THINKING_DEFAULT
         if not c["thinking"]: fail(f"--thinking {thinking}: " + ", ".join(n for n, _, _ in L.THINKING))
@@ -123,7 +127,9 @@ def describe(model, c, exl):
     info = L.POLY[model["name"]]
     eff = L.thinking_effort(model["name"], c)
     return (f"PolyStrata: {info['family']} {info['size']}, {c['ctx']:,} tokens, drafting {'on' if c['mtp'] else 'off'}, K/V {L.poly_kv(model['name'], c)}"
-            + (", small-card settings" if c.get("small_card") else "") + (f", thinking {c['thinking']} ({eff})" if eff is not None else ""))
+            + (", small-card settings" if c.get("small_card") else "") + (f", thinking {c['thinking']} ({eff})" if eff is not None else "")
+            + (f", {L.gib(L.KEEP_FREE_MIB)} of RAM kept free ({L.gib(c['experts_mib'])} for its experts)" if c.get("min_free_mib") and c.get("experts_mib")
+               else f", {L.gib(L.KEEP_FREE_MIB)} of RAM kept free" if c.get("min_free_mib") else ""))
 
 
 class Follow(threading.Thread):

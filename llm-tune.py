@@ -58,14 +58,15 @@ llm-launch gives it by default (full quality, its drafting default, the 8-bit K/
 starts at any context and fails only when a request grows past what fits (no VRAM for the attention cache), so the
 check is a prompt filling 97% of the context, then requests at 2,048 and min(32,768, a third of it) tokens, on the
 server it started; it holds only if all three answer and the server stays up. The quick check (the default) starts at
-the model's default context (Kyle 11-28, latest: 131,072 for the measured files; about 3-7 minutes of reading), then
-65,536 if that does not hold. The search for the largest context (Kyle 12-07) runs when asked for here ("Also find the
-largest context?", or --max-context) or for a model whose larger context was chosen in the launcher ("Use up to ...
+the model's default context (Kyle 11-28, latest: 131,072 for the measured files, about 3-7 minutes of reading; Qwen 4:
+262,144, Kyle 12-08), then 65,536 if that does not hold (Qwen 4: then the largest between 65,536 and 262,144). The
+search for the largest context (Kyle 12-07) runs when asked for here ("Also find the largest context?", or
+--max-context) or for a model whose larger context was chosen in the launcher ("Use up to ...
 tokens?"): it starts at an estimate from this laptop's free GPU memory and RAM, tries the model's own maximum once that
 holds, then halves the range between the largest that held and the smallest that did not, to 32,768 tokens (65,536
 above 262,144), within 120 minutes per model. Then writing speed short and after about 24,000 tokens, and reading speed.
-Saved: the largest that held (max_ctx) and the context proposed, no more than 131,072 (suggested); the launcher offers the
-larger one where it held.
+Saved: the largest that held (max_ctx) and the context proposed, no more than the model's default (suggested: 131,072;
+Qwen 4: 262,144, Kyle 12-08); the launcher offers the larger one where it held.
 Python 3.8+, standard library only; uses llm-launch.py from the same folder.
 """
 import contextlib, glob, importlib.util, json, os, re, signal, subprocess, sys, threading, time, urllib.error, urllib.request
@@ -449,8 +450,8 @@ SEARCH_BUDGET_MIN = 120                             # the search's time limit fo
 LAB_CARD_MIB = 7790                                 # the GPU memory the lab's numbers were measured with (the 8 GB card's)
 LAB_BUDGET_MIB = 11264                              # and the RAM budget (11 GiB)
 POLY_TIME_NOTE = ("A PolyStrata model is checked with one prompt that fills its context: at 131,072 tokens, the default, that "
-                  "takes about 3-7 minutes of reading (about 330-740 tokens/s; this laptop may differ). A smaller context is tried "
-                  "only when that one does not hold.")
+                  "takes about 3-7 minutes of reading (about 330-740 tokens/s; this laptop may differ); Qwen 4's default, 262,144, "
+                  "about twice that. A smaller context is tried only when that one does not hold.")
 
 
 def search_step(ctx):
@@ -696,7 +697,7 @@ def poly_fit(model, c, logdir, after=None, higher=False):
     ladder = poly_ladder(model, c, higher)
     tried, calibrated = [], [False]
     _CPT[0], COUNT[0] = 3.4, None                      # this model's tokenizer: calibrated, and its count endpoint probed, again
-    for ctx in ladder:
+    for i, ctx in enumerate(ladder):
         print(f"   {ctx:,} tokens: starting PolyStrata, then a prompt filling it ...", flush=True)
         rec = poly_hold(model, c, ctx, logdir, calibrated, after)
         tried.append(rec)
@@ -709,6 +710,21 @@ def poly_fit(model, c, logdir, after=None, higher=False):
             print(f"   {B}{ctx:,} tokens hold{N}  {D}(the full prompt read at {f['pp']:,} tokens/s in {f['wall_s'] / 60:.1f} min){N}", flush=True)
             return ctx, tried, ""
         print(f"   {ctx:,} does not hold: {rec.get('error')}", flush=True)
+        if i == 0 and ladder[0] > L.POLY_DEFAULT and len(ladder) > 1:
+            # Kyle 12-08 (Qwen 4: "262k by default", else the largest that fits): the default above 131,072 did not hold;
+            # the low step first, then the largest between it and the default (poly_search, halving)
+            low = poly_hold(model, c, ladder[1], logdir, calibrated, after)
+            tried.append(low)
+            if low.get("error") == "nogpu" or low.get("unmeasured") or not low["ok"]:
+                break
+            print(f"   {B}{ladder[1]:,} tokens hold{N}: looking for the largest context between it and {ladder[0]:,} ...", flush=True)
+            lo, more, _note, _srch = poly_search(model, c, logdir, known_lo=ladder[1], known_hi=ladder[0])
+            tried += more
+            return max(lo or 0, ladder[1]), tried, ""
+    if tried and (tried[-1].get("error") == "nogpu"):
+        return None, tried, "the model loaded without using the graphics card (none of its experts on the GPU): see the message above"
+    if tried and tried[-1].get("unmeasured"):
+        return None, tried, f"not measured: at {tried[-1]['ctx']:,} tokens, {tried[-1]['error']}"
     return None, tried, f"no context held, from {ladder[0]:,} down to {ladder[-1]:,} tokens"
 
 
@@ -973,7 +989,7 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
             top = poly_ladder(model, c)[0]
         if tried and tried[-1].get("unmeasured") and not held:     # neither held nor failed: nothing to save
             print(f"{R}   {note}{N}  (logs: {logdir}; llm-tune measures it again next time)"); return None
-        rec = {"engine": "polystrata", "max_ctx": held or 0, "suggested": min(held or 0, L.POLY_DEFAULT), "ladder_top": top, "speed": None, "gpu": gname,
+        rec = {"engine": "polystrata", "max_ctx": held or 0, "suggested": min(held or 0, L.poly_suggest_top(model["name"])), "ladder_top": top, "speed": None, "gpu": gname,
                "measured": time.strftime("%Y-%m-%d %H:%M"), "tried": [{k: v for k, v in t.items() if k != "after"} for t in tried],
                "config": {"draft": c["mtp"], "small_card": c["small_card"], "kv": c["kv"], "experts_mib": c.get("experts_mib")}}
         if srch: rec["search"] = srch
@@ -1407,7 +1423,7 @@ def qwen4_bench(st, models, redo=False, budget_min=None):
             print("   measured before (llm-tune --qwen4 --redo measures it again)"); rec = old
         else:
             held, tried, note = poly_fit(m, c, logdir, after=qwen4_speeds)
-            rec = {"engine": "polystrata", "max_ctx": held or 0, "suggested": min(held or 0, L.POLY_DEFAULT), "ladder_top": poly_ladder(m, c)[0],
+            rec = {"engine": "polystrata", "max_ctx": held or 0, "suggested": min(held or 0, L.poly_suggest_top(m["name"])), "ladder_top": poly_ladder(m, c)[0],
                    "speed": None, "gpu": None, "measured": time.strftime("%Y-%m-%d %H:%M"),
                    "tried": [{k: v for k, v in t.items() if k != "after"} for t in tried],
                    "config": {"draft": c["mtp"], "small_card": False, "kv": c["kv"], "experts_mib": c.get("experts_mib")}}
@@ -1516,11 +1532,20 @@ class Watchdog:
         self._stop.set(); self._t.join(2)
 
 
-def cfg_ladder(ctx, native=None):
-    """The config's own context, then one step down (one smaller rung of CFG_LADDER), never above the model's maximum."""
+def cfg_ladder(ctx, native=None, known=None):
+    """The config's own context, then one step down, never above the model's maximum: the largest context llm-tune saw
+    hold here below it (`known`: Qwen 4's 262,144 default, else the largest that fits, Kyle 12-08), else one smaller rung
+    of CFG_LADDER."""
     top = min(ctx, native) if native else ctx
-    lower = [x for x in CFG_LADDER if x < top][:1]
+    lower = [known] if known and known < top else [x for x in CFG_LADDER if x < top][:1]
     return [top] + lower
+
+
+def held_here(name, draft):
+    """The largest context llm-tune saw hold on this laptop for this model, with this drafting setting or without drafting
+    (the step down tries both), from its records' max_ctx; None when there is none."""
+    tuned = load_tuned()
+    return max(int((tuned.get(f"{name}|{L.poly_tune_key(d)}") or {}).get("max_ctx") or 0) for d in {bool(draft), False}) or None
 
 
 def cfg_short_speed(n=3):
@@ -1572,7 +1597,7 @@ def cfg_check(model, cfg, logdir, gname):
         native = int(L.gguf_meta(model["path"]).get("context_length") or 0) or None
         # the largest context that fits first (Kyle 11-27): with drafting on (where it was faster) and, if that misses, off
         # at the same context, before one step down
-        attempts = [(x, d) for x in cfg_ladder(cfg["ctx"], native) for d in ([True, False] if chosen else [False])]
+        attempts = [(x, d) for x in cfg_ladder(cfg["ctx"], native, held_here(model["name"], chosen)) for d in ([True, False] if chosen else [False])]
         for ctx, draft in attempts:
             if TIMED_OUT[0]: break
             c = dict(c, mtp=draft, draft_path=L.poly_draft_file(model) if draft else None, key=L.poly_tune_key(draft))
@@ -1607,7 +1632,7 @@ def cfg_check(model, cfg, logdir, gname):
         key = f"{model['name']}|{L.poly_tune_key(chosen)}"
         old = load_tuned().get(key) or {}
         if not old.get("ladder_top") or old["ladder_top"] <= cfg["ctx"]:
-            save(key, {"engine": "polystrata", "max_ctx": rec["ctx_held"], "suggested": min(rec["ctx_held"], L.POLY_DEFAULT),
+            save(key, {"engine": "polystrata", "max_ctx": rec["ctx_held"], "suggested": min(rec["ctx_held"], L.poly_suggest_top(model["name"])),
                        "ladder_top": cfg["ctx"], "gpu": gname, "measured": rec["at"], "minutes": rec["minutes"], "quick": "configs",
                        "speed": {"256": {"reading": None, "writing": rec["decode"]}, "24576": {"reading": None, "writing": rec["decode_deep"]},
                                  str(rec["prompt_n"] or rec["ctx_held"]): {"reading": rec["prompt"], "writing": None}},

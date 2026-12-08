@@ -11,6 +11,8 @@
     llm-configs.py reset ID        a kit config back to the kit's settings
     llm-configs.py delete ID       one of your own configs
     llm-configs.py launch ID       the launch one config makes (what LL-Dash and llm-tune start), as JSON
+    llm-configs.py keep-free on|off  keep 8 GB of RAM free for other programs while a model runs (llm-launch --keep-free; the
+                                   dashboard's toggle), as JSON; list says whether it is on and what it cost in the lab
 
 A config: name, model (one of the kit's PolyStrata model files, llm-launch.py POLY), thinking (a level of llm-launch.py
 THINKING, for a model that takes one), driver (true: opencode with kit.json's setup, the task driver and its system
@@ -32,6 +34,8 @@ CHECKS = os.path.join(L.STATE_DIR, "config-checks.json")      # llm-tune --confi
 FIELDS = ("model", "thinking", "driver", "ctx", "kv", "draft", "sampling")
 READING_FIELDS = ("model", "thinking", "driver", "ctx", "kv", "sampling")   # what the lab's reading depends on
 CTX_CHOICES = (32768, 65536, 131072, 196608, 262144, 393216, 524288, 786432, 1048576)   # above 262,144: Qwen 4 (12-07); a start caps it at the model's own maximum
+# listing() adds each model's largest context the lab saw hold (Qwen 4: 327,680) and the largest llm-tune found holding here
+# (Kyle 12-08: Qwen 4 at 262,144 by default; the larger ones stay a choice)
 SAMPLING_RANGE = {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0), "top_k": (0, 1000), "min_p": (0.0, 1.0), "presence_penalty": (-2.0, 2.0)}
 LEVELS = {name: val for name, val, _ in L.THINKING}
 DEFAULT_PORT = 8080
@@ -201,6 +205,43 @@ def launch_for(c, path, chk=None):
             "config": c["id"], "configName": c["name"], "driver": bool(c["driver"])}
 
 
+def held_here(name):
+    """{drafting setting: the largest context llm-tune saw hold on this laptop} for a PolyStrata model file."""
+    out = {}
+    for draft in (False, True):
+        rec = L.tuned_for(f"{name}|{L.poly_tune_key(draft)}") or {}
+        if rec.get("max_ctx"): out[draft] = int(rec["max_ctx"])
+    return out
+
+
+def ctx_more(c, chk):
+    """{ctx, src} when more than this config's context is known to fit: the largest llm-tune found holding here (its
+    drafting setting as checked, else any), else the lab's (the model's ctx_max); None otherwise."""
+    info = L.POLY.get(c["model"]) or {}
+    here = held_here(c["model"])
+    d = (chk or {}).get("draft")
+    top = here.get(bool(d)) if d is not None and bool(d) in here else max(here.values(), default=None)
+    if top: return {"ctx": top, "src": "here"} if top > c["ctx"] else None
+    lab = info.get("ctx_max")
+    return {"ctx": int(lab), "src": "lab"} if lab and lab > c["ctx"] else None
+
+
+def keep_free_view(st=None):
+    """The keep-8-GB-free mode for the dashboard's toggle: whether it is on, what it does and what it cost in the lab."""
+    st = L.load_state() if st is None else st
+    return {"on": L.keep_free_on(st), "gb": round(L.KEEP_FREE_MIB / 1024), "label": f"Keep {round(L.KEEP_FREE_MIB / 1024)} GB of RAM free for other programs",
+            "about": (f"Off (the default): a model takes the RAM free when it starts, so open your programs first; it gives RAM back"
+                      f" when less than about 3 GB is free. On: it leaves {round(L.KEEP_FREE_MIB / 1024)} GB free for your other programs"
+                      f" while it runs, and reads more of the model from the SSD. From the next start."),
+            "cost": L.keep_free_cost_words() or None, "measured": L.KEEP_FREE_COST}
+
+
+def keep_free(v):
+    if v not in ("on", "off"): return {"error": "keep-free: on or off"}
+    st = L.load_state(); st["keep_free"] = v == "on"; L.save_state(st)
+    return {"keep_free": keep_free_view(st)}
+
+
 def view(c, base, st, found, checks, queue, poly_ok):
     info = L.POLY.get(c["model"]) or {}
     path = found.get(c["model"])
@@ -226,7 +267,7 @@ def view(c, base, st, found, checks, queue, poly_ok):
         "speed": speed_view(chk), "serving_key": serving_key(c),
         "draft_file": bool(L.poly_draft_file({"name": c["model"], "path": path, "dir": os.path.dirname(path)})) if path else False,
         "launch": launch_for(c, path, chk) if path else None, "problems": problems,
-        "tune_first": tune_first(c), "gate": gate,
+        "tune_first": tune_first(c), "gate": gate, "ctx_more": ctx_more(c, chk),
     }
 
 
@@ -247,11 +288,13 @@ def listing():
     found = found_models(st)
     checks, queue, poly_ok = load_checks(), L.load_queue(), L.poly_installed()
     doc = kit_configs()
+    more = {int(i["ctx_max"]) for i in L.POLY.values() if i.get("ctx_max")} | {x for n in L.POLY for x in held_here(n).values()}
     return {"version": doc.get("version"), "readings_at": doc.get("readings_at"),
             "configs": [view(c, base, st, found, checks, queue, poly_ok) for c, base in all_configs()],
             "models": models_view(found), "levels": [{"name": n, "effort": v, "note": note} for n, v, note in L.THINKING],
-            "ctx_choices": list(CTX_CHOICES), "sampling_keys": list(SAMPLING_RANGE), "active": L.read_active(),
-            "poly_installed": poly_ok}
+            "ctx_choices": sorted(set(CTX_CHOICES) | {x for x in more if 8192 <= x <= 1048576 and not x % 1024}),
+            "sampling_keys": list(SAMPLING_RANGE), "active": L.read_active(),
+            "poly_installed": poly_ok, "keep_free": keep_free_view(st)}
 
 
 # ------------------------------------------------------------------ changing them
@@ -328,6 +371,7 @@ def main(argv):
     if cmd == "list": out = listing()
     elif cmd == "save": out = save(json.loads(sys.stdin.read() or "null"))
     elif cmd in ("reset", "delete", "launch") and len(argv) > 1: out = {"reset": reset, "delete": delete, "launch": launch}[cmd](argv[1])
+    elif cmd == "keep-free" and len(argv) > 1: out = keep_free(argv[1])
     else:
         print(__doc__); return 2
     print(json.dumps(out))

@@ -11,6 +11,8 @@
     python3 llm-launch.py --ram            how much system RAM a model that runs partly from RAM may use (asked the first
                                            time such a model is chosen; this asks again)
     python3 llm-launch.py --sidebar off    no task list in opencode's sidebar (on brings it back)
+    python3 llm-launch.py --keep-free on   keep 8 GB of RAM free for other programs while a model on PolyStrata runs (it writes
+                                           more slowly; off, the default: it takes the RAM free when it starts)
     python3 llm-launch.py --thinking high  how much Inkling 2 Mini thinks before it answers: low, balanced (the default),
                                            medium, high or max. This start uses it and keeps it as the default (the
                                            question still comes when you choose Inkling, with it pre-selected)
@@ -405,9 +407,11 @@ POLY = {
 # Qwen 4 35B-A3B (Kyle 12-07: the kit prioritizes Qwen 4, and "likely prefer Q4 unless there's a big speed or
 # context penalty"). Measured by the lab on PolyStrata v0.2.20-poly.12 at this laptop's limits (an RTX 3060 held to the 8 GB
 # card's 7,790 MiB, 11 GiB of RAM with no swap, K/V q8_0, effort high, the maker's sampling, a 6 GiB expert arena): both
-# sizes loaded, called tools and held 262,144 tokens (a 232,891-token prompt read at about 566-569 tokens/s); 131,072 is
-# the default (ctx), 262,144 the larger choice (ctx_max) until llm-tune's search finds more here (the file's own maximum is
-# 1,048,576; 12-08: 327,680 held, the largest at these limits). Writing speed: UD-IQ4_XS 42 tokens/s short, 33 after a 48K prompt, drafting off (its own MTP block measured a
+# sizes loaded, called tools and held 262,144 tokens (a 232,891-token prompt read at about 566-569 tokens/s). ctx (Kyle
+# 12-08: "262k by default"): 262,144 is Qwen 4's default (QWEN4_CTX), or the largest context that held on this laptop where
+# llm-tune found 262,144 does not (poly_here_ctx); larger ones (ctx_max: 327,680, the largest at these limits, or what
+# llm-tune's search finds here) stay a choice (the file's own maximum is 1,048,576).
+# Writing speed: UD-IQ4_XS 42 tokens/s short, 33 after a 48K prompt, drafting off (its own MTP block measured a
 # tie: 39 / 36); UD-IQ3_XXS 48-51 short, 37 after 48K with its MTP block on (43-48 / 35 off). IQ4_XS reads about twice as
 # much from the SSD per answer (its experts outside the card are bigger). arena_gb: the routed experts PolyStrata counted
 # (IQ4_XS without its MTP layer, IQ3_XXS with it); beside_gb: set so poly_held_gb gives the experts it put on the card at
@@ -420,9 +424,10 @@ POLY = {
 # guard off, a fixed arena held up to 7,168 MiB at 131,072 and 6,912 at 262,144 and 327,680.) So the launcher passes nothing.
 # ctx_max / ctx_lab_max: 327,680 held by both sizes at those limits (a 294,441-token prompt); every longer prompt ran out of
 # GPU memory for the attention cache at 327,680 tokens, though the file allows 1,048,576.
+QWEN4_CTX = 262144
 _Q4 = {"family": "Qwen 4 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "arch": "qwen4exp", "effort": "high",
        "server_mib": POLY_SERVER_MIB_QWEN4, "reserve_mib": {},
-       "ctx": POLY_DEFAULT, "ctx_src": "measured", "ctx_max": 327680, "ctx_lab_max": 327680, "lookup": True,
+       "ctx": QWEN4_CTX, "ctx_src": "measured", "ctx_max": 327680, "ctx_lab_max": 327680, "lookup": True,
        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY.update({
     "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf": dict(_Q4, size="UD-IQ4_XS", rank=4, arena_gb=17.39, beside_gb=4.3, draft_default=False,
@@ -1235,6 +1240,41 @@ def poly_server_mib(name=None, ctx=None):
 # and the RAM limit set with llm-launch --ram (optional; never asked).
 POLY_ENGINE_RESERVE_MIB = 4096
 
+# KEEP 8 GB FREE (Kyle 12-08: "I think a fixed 'keep 8gb free' would be helpful"): an optional mode, off by default (the
+# default stays PolyStrata sizing itself: open the programs first, then start the model). On, the models on PolyStrata
+# leave 8 GB of RAM free for other programs while they run. PolyStrata v0.2.20-poly.12 (its source): its RAM guard's floor
+# is --conversation-cache-min-free-mib N (default 2,560); with less than N + min(512, N / 4) MiB free it gives RAM back --
+# its checkpoint buffers and the RAM pages of the experts outside the GPU, which are then read from the SSD as needed (only
+# --lock-experts pins them) -- until N + 768 is free again, and it makes no new checkpoint buffers below it. The RAM it
+# takes at a start is not a setting (the RAM free then less 4 GiB, a constant), so the launcher sizes that part itself:
+# --ram-experts-mib = the RAM free now less the 8 GB and the 1 GB the default leaves between its start (4 GiB) and its
+# guard (3 GiB), at least 1,024 (PolyStrata's own least); nothing when every expert fits beside them. Saved as "keep_free"
+# in state.json: llm-launch --keep-free on|off, the dashboard's toggle (llm-configs.py keep-free on|off). Both of the
+# launcher's starts (llm-launch, lldash-serve) use it; llm-tune measures the default (it never reads it).
+KEEP_FREE_MIB = 8192            # kept free: the guard gives RAM back below this
+KEEP_FREE_FLOOR_MIB = 7680      # --conversation-cache-min-free-mib: 7,680 + 512 = 8,192
+KEEP_FREE_SLACK_MIB = 1024      # beside the experts at the start, as the default leaves (4 GiB start, 3 GiB guard)
+# What it cost in the lab (filled from the 12-08 check: Qwen 4 UD-IQ4_XS at 262,144 tokens, an 8 GB card's limits and
+# 11 GiB of RAM, the default and the mode started back to back): writing speed, tokens/s
+KEEP_FREE_COST = None
+
+
+def keep_free_on(st):
+    return bool((st or {}).get("keep_free"))
+
+
+def keep_free_mib(st):
+    """The RAM to keep free for other programs (MiB), or None (the default: PolyStrata sizes itself)."""
+    return KEEP_FREE_MIB if keep_free_on(st) else None
+
+
+def keep_free_cost_words():
+    """What the mode cost in the lab, in words ('' before it was measured)."""
+    c = KEEP_FREE_COST
+    if not c: return ""
+    return (f"slower: about {c['on_short']:g} tokens/s written instead of {c['off_short']:g} on short answers, {c['on_48k']:g} instead of "
+            f"{c['off_48k']:g} after a 48K prompt ({c['where']})")
+
 
 def poly_reserve_mib(name, ctx):
     """The RAM to keep beside the experts at this context where the lab measured PolyStrata's own 4 GiB too thin (the entry's
@@ -1246,15 +1286,20 @@ def poly_reserve_mib(name, ctx):
     return v if v and v > POLY_ENGINE_RESERVE_MIB else None
 
 
-def poly_auto_arena(name, draft, ctx, st=None, avail=None):
+def poly_auto_arena(name, draft, ctx, st=None, avail=None, keep=None):
     """(--ram-experts-mib, or None to let PolyStrata size itself, and how, in plain words), worked out fresh at each start
-    from the RAM free now."""
+    from the RAM free now. keep: the RAM to keep free for other programs (keep_free_mib: the 8 GB mode), else None."""
     avail = meminfo().get("MemAvailable") if avail is None else avail
     outside = poly_outside_gb(POLY[name]) * 1e9 / 2**20
     reserve = poly_reserve_mib(name, ctx)
-    if avail is None: return None, "PolyStrata takes what is free when it starts"
+    if keep: reserve = max(reserve or 0, keep + KEEP_FREE_SLACK_MIB)
+    if avail is None: return (1024, f"1 GB for its experts, keeping {gib(keep)} free (the free RAM could not be read)") if keep else (None, "PolyStrata takes what is free when it starts")
     fits = outside + (reserve or POLY_ENGINE_RESERVE_MIB) <= avail
-    if fits: mib, own, how = None, outside, f"all its experts fit in the {gib(avail)} free now"
+    if fits: mib, own, how = None, outside, f"all its experts fit in the {gib(avail)} free now" + (f", with {gib(keep)} kept free" if keep else "")
+    elif keep:
+        mib = own = max(1024, avail - reserve)
+        how = (f"{gib(own)} for its experts, keeping {gib(keep)} free for other programs: the {gib(avail)} free now, less those"
+               f" {gib(keep)} and {gib(KEEP_FREE_SLACK_MIB)} beside them (llm-launch --keep-free off: it takes what is free)")
     elif reserve:
         mib = own = max(1024, avail - reserve)
         how = f"{gib(own)} for its experts: the {gib(avail)} free now, less {gib(reserve)} it needs beside them at {ctx:,} tokens"
@@ -1397,6 +1442,23 @@ def poly_default_ctx(model, c, st=None):
     return more if more and chose else base
 
 
+def poly_suggest_top(name):
+    """The most llm-tune's record proposes for a PolyStrata model (its "suggested"): the model's own default (Qwen 4:
+    262,144, Kyle 12-08), never less than POLY_DEFAULT (131,072: what every record proposed at most before)."""
+    return max(POLY_DEFAULT, int((POLY.get(name) or {}).get("ctx") or 0))
+
+
+def poly_here_ctx(rec, want):
+    """The context to propose on this laptop for a default of `want`, from llm-tune's record here: `want` when it held
+    here (or more did), or when the record never tried it (it held at the top it was given, smaller than `want`: a record
+    made when the default was 131,072); else the largest that held here (Kyle 12-08: "262,144 when it fits, else the
+    largest that fits"). None without a record that held anything."""
+    held = int((rec or {}).get("max_ctx") or 0)
+    if not held: return None
+    if held >= want or poly_measured_below(rec, want): return want
+    return held
+
+
 def poly_measured_below(rec, want):
     """Whether a PolyStrata record's fit test stopped short of `want`: its top context held, so a larger one was never
     tried (one checked up to 131,072 when 262,144 is wanted now). A record whose top did not hold is not."""
@@ -1464,9 +1526,16 @@ def choose_poly(st, model):
     budget = menu_budget(st)                            # for the size advice only (the RAM limit, or this laptop's suggestion)
     out = poly_outside_gb(info)
     avail = meminfo().get("MemAvailable")
-    print(f"\n{B}System RAM{N}: it takes what is free when it starts, so open the programs you will use first (the browser, the"
-          f" editor), then start the model. {D}(a fixed limit, if you want one: llm-launch --ram){N}")
-    if avail is not None and out * 1e9 / 2**20 + POLY_ENGINE_RESERVE_MIB > avail:
+    keep = keep_free_mib(st)
+    if keep:
+        cost = keep_free_cost_words()
+        print(f"\n{B}System RAM{N}: {gib(keep)} kept free for other programs while it runs (llm-launch --keep-free off: it takes what"
+              f" is free when it starts)." + (f" {D}{cost[0].upper() + cost[1:]}.{N}" if cost else ""))
+    else:
+        print(f"\n{B}System RAM{N}: it takes what is free when it starts, so open the programs you will use first (the browser, the"
+              f" editor), then start the model. {D}(to keep 8 GB free for other programs while it runs: llm-launch --keep-free on;"
+              f" a fixed limit: llm-launch --ram){N}")
+    if not keep and avail is not None and out * 1e9 / 2**20 + POLY_ENGINE_RESERVE_MIB > avail:
         print(f"   About {max(0.1, out - max(0, avail - POLY_ENGINE_RESERVE_MIB) * 2**20 / 1e9):.1f} GB of its experts will not fit in the RAM"
               f" free now: they are read from the SSD when a word needs them. The answers are the same, but it writes more slowly.")
     adv = poly_advice(model["name"], budget, [m["name"] for m in scan_models(st)])
@@ -1501,7 +1570,7 @@ def choose_poly(st, model):
     print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
     mine = tuned_for(f"{model['name']}|{poly_tune_key(draft, small)}")      # llm-tune on this machine, these settings
     if mine and mine.get("suggested"):
-        here = min(mine["suggested"], suggested)
+        here = poly_here_ctx(mine, suggested) or suggested         # 262,144 for Qwen 4 where it held (or was not tried yet) here
         print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): {mine.get('max_ctx') or here:,} tokens held through a full prompt")
         if mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
         if here < suggested:                            # less than the default: what held here, saying so
@@ -1517,7 +1586,7 @@ def choose_poly(st, model):
                                              if info["ctx_src"] == "expected"
                                              else "PolyStrata's own default for these models (not measured on a laptop like this one yet)"))
         print(f"   {D}llm-tune measures what holds on this laptop ({suggested:,} tokens: about {poly_tune_minutes(suggested)} minutes).{N}")
-    limit = suggested
+    limit = plain = suggested                            # the default here; more_ctx records a larger one chosen over it
     if held and held > suggested:                       # Kyle 11-28 (latest): the larger one only when asked for
         print(f"   More is possible: up to {held:,} tokens ({held_src}). Which of the two is stronger is still being tested"
               + (" (for Inkling 2 Mini, about the same so far)." if info["family"].startswith("Inkling") else "."))
@@ -1525,7 +1594,7 @@ def choose_poly(st, model):
             suggested = limit = held
             found = offer_search(model, mine, native, held)        # Kyle 12-07: "use more context" runs the search
             if found and found > held: suggested = limit = found
-        mem["more_ctx"] = suggested > POLY_DEFAULT
+        mem["more_ctx"] = suggested > plain             # (was "> 131,072": Qwen 4's 262,144 default is not "more")
     if last and last > limit:                            # more than holds: it could fail once a request grows that long
         print(f"   {D}You used {last:,} last time; {suggested:,} is proposed now.{N}"); last = None
     if last: print(f"   You used {last:,} last time.")
@@ -1536,11 +1605,12 @@ def choose_poly(st, model):
             if native and ctx > native: ctx = native
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
-    flag, how = poly_auto_arena(model["name"], draft, ctx, st, avail)            # worked out from the RAM free now, for this context
+    flag, how = poly_auto_arena(model["name"], draft, ctx, st, avail, keep)      # worked out from the RAM free now, for this context
     print(f"   {D}RAM: {how}.{N}")
     thinking = choose_thinking(st) if info.get("thinking") else None     # only where the model's template takes one
     return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False, "ctx": ctx,
-            "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0, "thinking": thinking}
+            "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0, "thinking": thinking,
+            "min_free_mib": KEEP_FREE_FLOOR_MIB if keep else None}
 
 
 SEARCH_MAX_MIN = 120          # llm-tune's search for the largest context: its time limit per model (llm-tune.py SEARCH_BUDGET_MIN)
@@ -1593,13 +1663,15 @@ def poly_sampling(name, c):
 
 def poly_config(model, c, port, pack, log):
     """PolyStrata's run config for one model (its server reads it): the engine and its arguments (--ram-experts-mib only
-    when the RAM budget caps what PolyStrata would hold: poly_ram_flag), the tokenizer pack, the CUDA libraries, the
+    when the RAM budget caps what PolyStrata would hold: poly_ram_flag, or in the keep-free mode, with its RAM guard's floor
+    --conversation-cache-min-free-mib: c["min_free_mib"]), the tokenizer pack, the CUDA libraries, the
     maker's sampling in full, "answer_room": false, full quality unless the small-card settings were chosen, and the
     thinking level as "reasoning_effort" where the model takes one (thinking_effort; 0.4 for balanced or no level), or
     the model's fixed effort (Qwen 4: "high") and its "arch" where its entry has them."""
     info = POLY[model["name"]]
     args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
             "--kv", poly_kv(model["name"], c)] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
+    if c.get("min_free_mib"): args += ["--conversation-cache-min-free-mib", str(int(c["min_free_mib"]))]   # the keep-free mode
     if c.get("mtp") and c.get("draft_path"): args += ["--draft-model", c["draft_path"]]
     elif not c.get("mtp") and info["draft_kind"] == "own": args.append("--no-draft")       # the block in the model's own file
     if c.get("small_card") and info.get("small_card"): args += info["small_card"]
@@ -3481,6 +3553,14 @@ def main():
         st = load_state(); b = ask_ram_budget(st, again=True)
         if b: print(f"   models that run partly from system RAM may use {gib(b)} at most")
         return 0
+    if "--keep-free" in sys.argv:
+        v = (sys.argv + [""])[sys.argv.index("--keep-free") + 1]
+        if v not in ("on", "off"): print("llm-launch --keep-free on | off"); return 1
+        st = load_state(); st["keep_free"] = v == "on"; save_state(st)
+        cost = keep_free_cost_words()
+        print(f"   {gib(KEEP_FREE_MIB)} of RAM kept free for other programs while a model on PolyStrata runs, from the next start"
+              + (f" ({cost})" if cost else "") if v == "on" else
+              "   off: a model on PolyStrata takes the RAM free when it starts (open your programs first), from the next start"); return 0
     if "--sidebar" in sys.argv:
         v = (sys.argv + [""])[sys.argv.index("--sidebar") + 1]
         if v not in ("on", "off"): print("llm-launch --sidebar on | off"); return 1

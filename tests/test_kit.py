@@ -1136,7 +1136,8 @@ class TestPolyStrata(unittest.TestCase):
         for name, info in L.POLY.items():
             if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf") or name.startswith(("Qwen3.6", "Qwen4-35B-A3B")):
                 top = 327680 if name.startswith("Qwen4") else 262144                                        # Qwen 4: the lab's 12-08 search
-                self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max"), info.get("ctx_max_draft")), (131072, "measured", top, None), name)
+                dflt = 262144 if name.startswith("Qwen4") else 131072                                       # Kyle 12-08: Qwen 4 at 262K by default
+                self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max"), info.get("ctx_max_draft")), (dflt, "measured", top, None), name)
             elif not name.startswith("Inkling-2-Mini-UD-Q3") and not info.get("experimental"):
                 self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max")), (65536, "default", None), name)
         r = open(os.path.join(KIT, "README.md")).read()
@@ -1894,13 +1895,13 @@ class TestTunePolyStrata(unittest.TestCase):
                     pick = T.qwen4_bench({"ram_budget_mib": 11264}, [m3, m4])
             tuned = json.load(open(os.path.join(t, "tuned.json")))
             r4, r3 = tuned[f"{q4}|engine=polystrata,draft=off"], tuned[f"{q3}|engine=polystrata,draft=on"]
-            self.assertEqual([x["ctx"] for x in r4["tried"]], [131072, 327680, 1048576, 655360, 851968, 720896])   # from the lab's 327,680
+            self.assertEqual([x["ctx"] for x in r4["tried"]], [262144, 327680, 1048576, 655360, 851968, 720896])   # from the lab's 327,680
             self.assertEqual((r4["max_ctx"], r4["search"]["hi"], r4["search"]["done"]), (655360, 720896, True))
-            self.assertEqual([x["ctx"] for x in r3["tried"]], [131072, 720896])          # one prompt above the other's largest
+            self.assertEqual([x["ctx"] for x in r3["tried"]], [262144, 720896])          # one prompt above the other's largest
             self.assertEqual(r3["max_ctx"], 720896)
-            self.assertEqual(sorted(r4["speed"], key=int), ["256", "48000", str(int(131072 * 0.97) - 600)])
-            self.assertEqual([(c, m) for c, m, e, k in self.starts][:1], [(131072, False)])  # IQ4_XS first, drafting off
-            self.assertIn((131072, True), [(c, m) for c, m, e, k in self.starts])           # IQ3_XXS with its MTP block
+            self.assertEqual(sorted(r4["speed"], key=int), ["256", "48000", str(int(262144 * 0.97) - 600)])
+            self.assertEqual([(c, m) for c, m, e, k in self.starts][:1], [(262144, False)])  # IQ4_XS first, drafting off, its 262K default
+            self.assertIn((262144, True), [(c, m) for c, m, e, k in self.starts])           # IQ3_XXS with its MTP block
             self.assertEqual(pick["pick"], q3); self.assertIn("larger context", pick["why"])
             self.assertEqual(L.qwen4_pick()["pick"], q3)
 
@@ -1964,8 +1965,8 @@ class TestTunePolyStrata(unittest.TestCase):
         self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 327680)                     # a card and RAM like the lab's (12-08)
         est, why = T.poly_estimate(m, c, 6500, 12000)                                       # less GPU memory free here
         self.assertLess(est, 327680); self.assertEqual(est % 32768, 0); self.assertIn("6,500 MiB", why)
-        est, why = T.poly_estimate(m, c, 7790, 4000)                                        # little RAM free now
-        self.assertEqual(est, 131072); self.assertIn("RAM", why)
+        est, why = T.poly_estimate(m, c, 7790, 4000)                                        # little RAM free now: its default
+        self.assertEqual(est, 262144); self.assertIn("RAM", why)
         with mock.patch.dict(L.POLY[self.Q4], ctx_lab_max=917504):
             self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 917504)                 # the lab's own search result
         held, tried, note, sm = self.run_search(name=self.Q4, native=1048576, budget_min=20)   # 1,048,576 would not finish in time
@@ -2562,7 +2563,7 @@ class TestStartupCheck(unittest.TestCase):
     def test_the_readme_says_where_a_larger_context_was_measured(self):
         r = open(os.path.join(KIT, "README.md")).read()
         self.assertNotIn("only where it held here", r)
-        self.assertIn("The launcher then proposes 131,072, or less if only less held here (and says so), and offers the larger context where it held.", r)
+        self.assertIn("The launcher then proposes the default (131,072; Qwen 4: 262,144), or less if only less held here (and says so), and offers the larger context where it held.", r)
 
     def test_check_models_asks_again_after_never(self):
         st = {"startup_check": {"never": True, "downloads_declined": ["x"]}}
@@ -3774,3 +3775,165 @@ class TestQwen4First(unittest.TestCase):
         self.assertIn("desktop (the screen, sound and the background helpers) uses about 0.8 GB", lines[0])
         self.assertIn("web browsers about 1.5 GB; 8.8 GB of the 15.4 GB is free", lines[0])
         self.assertEqual(json.load(open(os.path.join(self.t, "desktop-ram.json")))["browsers"], 1500)
+
+
+class TestQwen4At262kAndKeepFree(unittest.TestCase):
+    """Kyle 12-08: Qwen 4 at 262,144 tokens by default ("262k by default"), else the largest context that fits here; the
+    larger ones (327,680 in the lab, or what llm-tune's search finds here) stay a choice. And "a fixed 'keep 8gb free'":
+    an optional mode, off by default, that keeps 8 GB of RAM free for other programs while a model on PolyStrata runs
+    (PolyStrata's RAM guard floor, --conversation-cache-min-free-mib, plus the experts' RAM sized from what is free at the
+    start); the default stays PolyStrata sizing itself."""
+    IQ4, IQ3 = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+    INK = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+        self.p = [mock.patch.object(L, "STATE_DIR", self.t), mock.patch.object(L, "STATE_FILE", os.path.join(self.t, "state.json")),
+                  mock.patch.object(L, "QWEN4_PICK_FILE", os.path.join(self.t, "pick.json"))]
+        for x in self.p: x.start()
+
+    def tearDown(self):
+        for x in self.p: x.stop()
+        self.tmp.cleanup()
+
+    def model(self, name, native=1048576):
+        p = write_gguf(os.path.join(self.t, name), {"token_embd.weight": MIB}, {"general.architecture": "x", "x.context_length": native})
+        return {"path": p, "name": name, "size": 1, "dir": self.t, "repo": "x"}
+
+    def choose(self, st, m, tuned=None, answers=None, avail=14000):
+        asked, printed = [], []
+        def yes(q, default=True):
+            asked.append((q, default)); return answers.pop(0) if answers else default
+        with mock.patch.object(L, "load_tuned", lambda: tuned or {}), mock.patch.object(L, "yes", yes), \
+             mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch.object(L, "scan_models", lambda st: [m]), \
+             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": avail, "MemTotal": 15770}), \
+             mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            c = L.choose_poly(st, m)
+        return c, asked, "\n".join(printed)
+
+    # ---- 262,144 by default
+    def test_qwen4_defaults_to_262144_and_the_others_keep_theirs(self):
+        for n in (self.IQ4, self.IQ3):
+            self.assertEqual((L.POLY[n]["ctx"], L.POLY[n]["ctx_max"], L.POLY[n]["ctx_src"]), (262144, 327680, "measured"), n)
+            self.assertEqual(L.poly_default_ctx(self.model(n), {"mtp": L.POLY[n]["draft_default"]}), 262144, n)
+            self.assertEqual(L.poly_suggest_top(n), 262144)
+        self.assertEqual(L.POLY[self.INK]["ctx"], 131072)                       # Inkling etc. keep 131,072 (Kyle 11-28)
+        self.assertEqual((L.poly_suggest_top(self.INK), L.poly_suggest_top("Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf")), (131072, 131072))
+        with open(os.path.join(KIT, "configs.json")) as f: cfgs = {c["id"]: c for c in json.load(f)["configs"]}
+        self.assertEqual((cfgs["qwen4"]["ctx"], cfgs["qwen4-light"]["ctx"], cfgs["strong"]["ctx"]), (262144, 262144, 131072))
+        profiles = importlib.util.spec_from_file_location("make_profiles", os.path.join(KIT, "make-profiles.py"))
+        P = importlib.util.module_from_spec(profiles); profiles.loader.exec_module(P)
+        with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            got = P.kit_engine_profiles(self.model(self.IQ4), {})                # LL-Dash's profiles: 262,144 the default one
+        self.assertEqual(sorted((v["ctx"], v["kitDefault"]) for v in got.values()), [(262144, True), (327680, False)])
+
+    def test_what_held_here_decides_below_262144(self):
+        here = L.poly_here_ctx
+        self.assertIsNone(here(None, 262144)); self.assertIsNone(here({"max_ctx": 0}, 262144))
+        # a record made when the default was 131,072 (it held at its top): 262,144 was never tried here
+        self.assertEqual(here({"max_ctx": 131072, "suggested": 131072, "ladder_top": 131072}, 262144), 262144)
+        self.assertEqual(here({"max_ctx": 327680, "suggested": 131072, "ladder_top": 393216}, 262144), 262144)   # a search found more
+        self.assertEqual(here({"max_ctx": 229376, "ladder_top": 262144}, 262144), 229376)    # tried, did not hold: the largest that did
+
+    def test_the_launcher_proposes_262144_and_offers_327680_no_by_default(self):
+        m = self.model(self.IQ4)
+        st = {}
+        c, asked, out = self.choose(st, m)
+        self.assertEqual(c["ctx"], 262144)
+        self.assertIn(("Use up to 327,680 tokens?", False), asked)
+        self.assertIs(st["models"][self.IQ4].get("more_ctx"), False)           # no: 262,144 is not "more" (it was > 131,072)
+        c, asked, out = self.choose(st, m)
+        self.assertEqual(c["ctx"], 262144); self.assertIn(("Use up to 327,680 tokens?", False), asked)   # and stays so
+        c, asked, out = self.choose(st, m, answers=[False, True])               # drafting off; yes to more
+        self.assertEqual(c["ctx"], 327680); self.assertIs(st["models"][self.IQ4]["more_ctx"], True)
+        key = f"{self.IQ4}|engine=polystrata,draft=off"
+        old = {key: {"engine": "polystrata", "max_ctx": 131072, "suggested": 131072, "ladder_top": 131072, "measured": "2026-12-07 22:00"}}
+        c, asked, out = self.choose({}, m, tuned=old)                            # measured when the default was 131,072
+        self.assertEqual(c["ctx"], 262144); self.assertNotIn("did not hold", out)
+        low = {key: {"engine": "polystrata", "max_ctx": 229376, "suggested": 229376, "ladder_top": 262144, "measured": "2026-12-08 12:00"}}
+        c, asked, out = self.choose({}, m, tuned=low)                            # 262,144 did not fit here: the largest that did
+        self.assertEqual(c["ctx"], 229376); self.assertIn("262,144 did not hold on this laptop", out)
+        self.assertFalse(any(q.startswith("Use up to") for q, _ in asked))      # nothing larger to offer
+
+    def test_llm_tune_finds_the_largest_below_262144_when_it_does_not_hold(self):
+        t = TestTunePolyStrata("test_the_quick_check_is_the_default_then_one_step_down"); t.setUp()
+        try:
+            held, tried, note = t.run_fit(name=self.IQ4)
+            self.assertEqual((held, [x["ctx"] for x in tried]), (262144, [262144]))
+            held, tried, note = t.run_fit(name=self.IQ4, fails=lambda ctx: ctx > 230000)
+            self.assertEqual((held, [x["ctx"] for x in tried]), (229376, [262144, 65536, 163840, 196608, 229376]))
+            held, tried, note = t.run_fit(name=self.IQ4, fails=lambda ctx: ctx > 65536)
+            self.assertEqual((held, [x["ctx"] for x in tried]), (65536, [262144, 65536, 163840, 98304]))
+            held, tried, note = t.run_fit(name=self.IQ4, fails=lambda ctx: True)
+            self.assertEqual((held, [x["ctx"] for x in tried]), (None, [262144, 65536])); self.assertIn("no context held", note)
+            held, tried, note = t.run_fit(fails=(131072,))                      # Inkling (131,072): one step down, as before
+            self.assertEqual((held, [x["ctx"] for x in tried]), (65536, [131072, 65536]))
+        finally:
+            t.tearDown()
+
+    def test_the_configs_check_steps_down_to_what_held_here(self):
+        self.assertEqual(T.cfg_ladder(262144, 1048576), [262144, 131072])
+        self.assertEqual(T.cfg_ladder(262144, 1048576, 229376), [262144, 229376])
+        self.assertEqual(T.cfg_ladder(262144, 1048576, 327680), [262144, 131072])
+        self.assertEqual(T.cfg_ladder(131072), [131072, 65536])
+
+    # ---- keep 8 GB free
+    def test_keep_free_is_off_by_default_and_matches_polystratas_guard(self):
+        self.assertFalse(L.keep_free_on({})); self.assertIsNone(L.keep_free_mib({}))
+        self.assertEqual(L.keep_free_mib({"keep_free": True}), 8192)
+        f = L.KEEP_FREE_FLOOR_MIB                                                # PolyStrata's soft floor: N + min(512, N / 4)
+        self.assertEqual(f + min(512, f // 4), L.KEEP_FREE_MIB)
+        with mock.patch.object(L, "load_tuned", lambda: {}):
+            mib, how = L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=11264, keep=8192)
+            self.assertEqual(mib, 11264 - 8192 - 1024); self.assertIn("keeping 8.0 GB free", how)
+            self.assertEqual(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=9000, keep=8192)[0], 1024)   # PolyStrata's least
+            self.assertIsNone(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=40000, keep=8192)[0])       # every expert fits beside it
+            self.assertIsNone(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=11264)[0])                  # off: it sizes itself
+            self.assertEqual(L.poly_auto_arena(self.IQ4, False, 262144, {"ram_budget_mib": 6144}, avail=20000, keep=8192)[0], 1024)   # a limit still caps it
+
+    def test_keep_free_puts_the_guards_floor_in_the_run_config(self):
+        m = self.model(self.IQ4)
+        with mock.patch.object(L, "POLY_HOME", os.path.join(self.t, "ps")), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 11264, "MemTotal": 15770}):
+            c = dict(L.poly_default_config({}, m), ctx=262144)
+            a = L.poly_config(m, c, 8090, "/p/pack", "/p/engine.log")["args"]
+            self.assertNotIn("--conversation-cache-min-free-mib", a); self.assertNotIn("--ram-experts-mib", a)
+            a = L.poly_config(m, dict(c, experts_mib=2048, min_free_mib=L.KEEP_FREE_FLOOR_MIB), 8090, "/p/pack", "/p/engine.log")["args"]
+            self.assertEqual((a[a.index("--conversation-cache-min-free-mib") + 1], a[a.index("--ram-experts-mib") + 1]), ("7680", "2048"))
+
+    def test_the_launcher_uses_it_and_tuning_measures_the_default(self):
+        m = self.model(self.IQ4)
+        with mock.patch.object(L, "POLY_HOME", os.path.join(self.t, "ps")):
+            c, asked, out = self.choose({"keep_free": True}, m, avail=11264)
+            self.assertEqual((c["min_free_mib"], c["experts_mib"], c["ctx"]), (7680, 2048, 262144))
+            self.assertIn("8.0 GB kept free for other programs", out); self.assertIn("--keep-free off", out)
+            c, asked, out = self.choose({}, m, avail=11264)
+            self.assertEqual((c["min_free_mib"], c["experts_mib"]), (None, None)); self.assertIn("--keep-free on", out)
+            with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 11264, "MemTotal": 15770}), mock.patch.object(L, "load_tuned", lambda: {}):
+                d = L.poly_default_config({"keep_free": True}, m)                  # llm-tune's and the profiles' config
+            self.assertEqual((d.get("min_free_mib"), d["experts_mib"]), (None, None))
+
+    def test_the_flag_turns_it_on_and_off(self):
+        def run(*argv):
+            with mock.patch.object(L.sys, "argv", ["llm-launch.py", *argv]), mock.patch("builtins.print"):
+                return L.main()
+        self.assertEqual(run("--keep-free", "on"), 0); self.assertIs(L.load_state()["keep_free"], True)
+        self.assertEqual(run("--keep-free", "off"), 0); self.assertIs(L.load_state()["keep_free"], False)
+        self.assertEqual(run("--keep-free", "maybe"), 1)
+        self.assertIn("--keep-free on", L.__doc__)
+
+    def test_lldash_serve_starts_with_it(self):
+        import importlib.machinery, io, contextlib
+        loader = importlib.machinery.SourceFileLoader("lldash_serve_kf", os.path.join(KIT, "lldash-serve"))
+        spec = importlib.util.spec_from_loader("lldash_serve_kf", loader); S = importlib.util.module_from_spec(spec); loader.exec_module(S)
+        p = self.model(self.IQ4)["path"]
+        for st, floor in (({"keep_free": True}, "7680"), ({}, None)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(S.L, "load_state", lambda st=st: dict(st)), \
+                 mock.patch.object(S.L, "meminfo", lambda: {"MemAvailable": 11264, "MemTotal": 15770}), mock.patch.object(S.L, "load_tuned", lambda: {}):
+                self.assertEqual(S.main(["--model", p, "--ctx", "262144", "--port", "8190", "--check"]), 0)
+            text = out.getvalue(); a = json.loads(text[text.index("{"):])["args"]
+            if floor:
+                self.assertEqual((a[a.index("--conversation-cache-min-free-mib") + 1], a[a.index("--ram-experts-mib") + 1]), (floor, "2048"))
+                self.assertIn("8.0 GB of RAM kept free (2.0 GB for its experts)", text)
+            else:
+                self.assertNotIn("--conversation-cache-min-free-mib", a); self.assertNotIn("kept free", text)

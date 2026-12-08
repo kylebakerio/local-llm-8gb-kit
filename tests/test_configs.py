@@ -26,6 +26,7 @@ class Scratch(unittest.TestCase):
         self.patches = [mock.patch.object(C, "MINE", os.path.join(self.t, "my-configs.json")),
                         mock.patch.object(C, "CHECKS", os.path.join(self.t, "config-checks.json")),
                         mock.patch.object(L, "STATE_DIR", self.t), mock.patch.object(L, "ACTIVE", os.path.join(self.t, "active.json")),
+                        mock.patch.object(L, "STATE_FILE", os.path.join(self.t, "state.json")),          # never the real state.json
                         mock.patch.object(L, "QUEUE", os.path.join(self.t, "queue.json")),
                         mock.patch.object(L, "poly_installed", lambda: True)]
         for p in self.patches: p.start()
@@ -59,7 +60,8 @@ class TestSavedConfigs(Scratch):
         self.assertEqual([c["id"] for c in doc["configs"]], list(want))
         for c in doc["configs"]:
             self.assertEqual((c["model"], c["thinking"], c["driver"]), want[c["id"]], c["id"])
-            self.assertEqual((c["ctx"], c["kv"], c["draft"], c["sampling"]), (131072, "q8_0", "auto", {}), c["id"])
+            want_ctx = 262144 if c["id"].startswith("qwen4") else 131072                         # Kyle 12-08: Qwen 4 at 262K by default
+            self.assertEqual((c["ctx"], c["kv"], c["draft"], c["sampling"]), (want_ctx, "q8_0", "auto", {}), c["id"])
         self.assertEqual(C.LEVELS["balanced"], 0.4); self.assertEqual(C.LEVELS["high"], 0.9); self.assertEqual(C.LEVELS["max"], 0.99)
         self.assertEqual([c["id"] for c in doc["configs"] if c.get("tune_first")], ["strongest"])     # Kyle 12-04
         bad = []; load_check_kit().check_configs(doc, bad)
@@ -423,6 +425,38 @@ class TestLldashServeConfigs(Scratch):
             self.assertEqual(code, 2, (bad, err))
 
 
+class TestKeepFreeAndContexts(Scratch):
+    """Kyle 12-08: the dashboard's toggle for keeping 8 GB of RAM free (llm-configs.py keep-free on|off; listed with what
+    it does and what it cost in the lab), and Qwen 4's larger contexts offered in the editor and said on its card."""
+    def test_the_toggle_turns_it_on_and_off(self):
+        kf = C.listing()["keep_free"]
+        self.assertEqual((kf["on"], kf["gb"]), (False, 8)); self.assertIn("Keep 8 GB of RAM free", kf["label"])
+        self.assertIn("open your programs first", kf["about"]); self.assertIn("From the next start", kf["about"])
+        self.assertIs(C.keep_free("on")["keep_free"]["on"], True)
+        self.assertIs(L.load_state()["keep_free"], True); self.assertIs(C.listing()["keep_free"]["on"], True)
+        self.assertIs(C.keep_free("off")["keep_free"]["on"], False); self.assertIs(L.load_state()["keep_free"], False)
+        self.assertIn("error", C.keep_free("maybe"))
+        with contextlib.redirect_stdout(io.StringIO()) as out: code = C.main(["keep-free", "on"])
+        self.assertEqual((code, json.loads(out.getvalue())["keep_free"]["on"]), (0, True))
+        with mock.patch.object(L, "KEEP_FREE_COST", {"off_short": 38.4, "on_short": 30.1, "off_48k": 31.3, "on_48k": 22.0, "where": "the lab"}):
+            self.assertEqual(C.keep_free_view()["cost"], "slower: about 30.1 tokens/s written instead of 38.4 on short answers, 22 instead of 31.3 after a 48K prompt (the lab)")
+
+    def test_the_editor_offers_the_larger_contexts_and_the_card_says_more_fits(self):
+        qw, q3 = self.model(QW4), self.model(Q3)
+        got = C.listing(); views = self.listing(qw, q3)
+        self.assertIn(327680, got["ctx_choices"]); self.assertEqual(got["ctx_choices"], sorted(got["ctx_choices"]))
+        self.assertEqual((views["qwen4"]["launch"]["ctx"], views["qwen4"]["ctx_more"]), (262144, {"ctx": 327680, "src": "lab"}))
+        self.assertEqual(views["strong"]["ctx_more"], {"ctx": 262144, "src": "lab"})
+        with open(os.path.join(self.t, "tuned.json"), "w") as f:
+            json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 360448, "ladder_top": 393216}}, f)
+        with self.here(qw): got = C.listing()
+        self.assertIn(360448, got["ctx_choices"])
+        self.assertEqual(next(c for c in got["configs"] if c["id"] == "qwen4")["ctx_more"], {"ctx": 360448, "src": "here"})
+        with open(os.path.join(self.t, "tuned.json"), "w") as f:
+            json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 262144, "ladder_top": 294912}}, f)
+        self.assertIsNone(self.listing(qw)["qwen4"]["ctx_more"])                       # 262,144 is the most that held here
+
+
 class TestTuneConfigs(Scratch):
     """llm-tune --configs: one check per engine setting, drafting compared only where a draft model is here, the config's
     context filled (one step down if it does not fit), stopped at the time cap, saved where the cards read it."""
@@ -517,6 +551,20 @@ class TestTuneConfigs(Scratch):
         self.assertEqual((rec["ok"], rec["ctx_held"]), (False, None))
         self.assertIn("did not finish", rec["note"])                                       # not "does not fit"
         self.assertTrue(self.stopped)
+
+    def test_a_qwen4_config_steps_down_to_the_largest_that_held_here(self):
+        """Kyle 12-08: Qwen 4 at 262,144 when it fits, else the largest that fits: the one step down is what llm-tune saw
+        hold here below it (else 131,072)."""
+        qw = self.model(QW4)
+        with open(os.path.join(self.t, "tuned.json"), "w") as f:
+            json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 229376, "ladder_top": 262144}}, f)
+        code, out = self.run_tune(ids=("qwen4",), models=(qw,), fails=(262144,))
+        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][0])]
+        self.assertEqual((rec["ok"], rec["ctx"], rec["ctx_held"]), (True, 262144, 229376), out)
+        self.assertEqual([s[1] for s in self.starts if s[1] != 262144], [229376])          # not 131,072
+        v = self.listing(qw)["qwen4"]
+        self.assertEqual(v["launch"]["ctx"], 229376)
+        self.assertIn("262,144 tokens did not fit here (tuning): it starts at 229,376", v["problems"])
 
     def test_not_while_a_model_runs(self):
         L.write_active({"config": "strong", "pid": os.getpid(), "port": 8080})
