@@ -21,7 +21,7 @@ is not done yet; Stop stops it (a search goes on next time). No terminal needed.
 
 **Code on a project:** an agent chat in the dashboard (on once in `lmdash-cli
 setup`) or `llm-launch --attach` in your folder. "How the agent works": in
-interactive it asks in the chat. New: it finds the cause before it edits.
+interactive it asks in the chat. New: after a change it checks edge cases once.
 
 **Your phone:** in `lmdash-cli setup` choose Tailscale, open the https address
 on the phone, then "Install app" (Android) or "Add to Home Screen" (iPhone).
