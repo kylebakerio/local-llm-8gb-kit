@@ -1582,9 +1582,14 @@ def cfg_check(model, cfg, logdir, gname):
     t0 = time.time()
     info = L.POLY[model["name"]]
     c = dict(L.poly_default_config(st, model), kv=cfg["kv"], sampling=dict(cfg["sampling"]), thinking=cfg["thinking"], small_card=False)
+    # Kyle 12-08 ("[the laptop's] own tuning can determine the speed it allows"): with the keep-8-GB-free mode on, measured with it
+    # (its experts' RAM from what is free now, the guard's floor), saved under its own key (llm-configs.py check_key)
+    keep = L.keep_free_on(st)
+    c = L.keep_free_apply(dict(c, ctx=cfg["ctx"]), model["name"], st)
     has_draft = info["draft_kind"] == "own" or bool(L.poly_draft_file(model))
     rec = {"ok": False, "ctx": cfg["ctx"], "ctx_held": None, "draft": None, "draft_compare": None, "decode": None, "decode_deep": None,
-           "prompt": None, "prompt_n": None, "gpu": gname, "at": time.strftime("%Y-%m-%d %H:%M"), "minutes": None, "note": None}
+           "prompt": None, "prompt_n": None, "gpu": gname, "at": time.strftime("%Y-%m-%d %H:%M"), "minutes": None, "note": None,
+           "keep_free": keep}
     _CPT[0], COUNT[0] = 3.4, None
     calibrated, tried = [False], []
     with Watchdog(CFG_CAP_S):
@@ -1630,7 +1635,7 @@ def cfg_check(model, cfg, logdir, gname):
     rec["tried"] = tried
     chosen = rec["draft"]
     # llm-launch's own record (tuned.json), for the model's own K/V cache, unless a larger measurement is already there
-    if rec["ok"] and cfg["kv"] == info["kv"]:
+    if rec["ok"] and cfg["kv"] == info["kv"] and not keep:      # (the keep-free mode's speeds stay out of the default's record)
         key = f"{model['name']}|{L.poly_tune_key(chosen)}"
         old = load_tuned().get(key) or {}
         if not old.get("ladder_top") or old["ladder_top"] <= cfg["ctx"]:
@@ -1666,7 +1671,7 @@ def configs_main(ids):
         cfg, bad = C.validate(c, c)
         if bad: skipped.append((c["name"], "; ".join(bad))); continue
         if cfg["model"] not in models: skipped.append((c["name"], "its model is not downloaded")); continue
-        groups.setdefault(C.serving_key(cfg), (cfg, []))[1].append(c["name"])
+        groups.setdefault(C.check_key(cfg, st), (cfg, []))[1].append(c["name"])     # (the keep-free mode: its own keys)
     for name, why in skipped: print(f"   {D}not measured: {name} ({why}){N}")
     if ids and not groups: print("nothing to measure"); return 1
     plan = [{"key": k, "configs": names, "model": C.model_label(cfg["model"]), "ctx": cfg["ctx"]} for k, (cfg, names) in groups.items()]
@@ -1758,7 +1763,7 @@ def plan_steps(st=None):
         for c, _base in C.all_configs():
             cfg, bad = C.validate(c, c)
             if bad or cfg["model"] not in models_by: continue
-            groups.setdefault(C.serving_key(cfg), (cfg, []))[1].append(c["name"])
+            groups.setdefault(C.check_key(cfg, st), (cfg, []))[1].append(c["name"])   # with keep-8-GB-free on: its own checks
         checks = C.load_checks()
     except Exception:
         groups, checks = {}, {}

@@ -12,7 +12,8 @@
     llm-configs.py delete ID       one of your own configs
     llm-configs.py launch ID       the launch one config makes (what LL-Dash and llm-tune start), as JSON
     llm-configs.py keep-free on|off  keep 8 GB of RAM free for other programs while a model runs (llm-launch --keep-free; the
-                                   dashboard's toggle), as JSON; list says whether it is on and what it cost in the lab
+                                   dashboard's toggle), as JSON; list says whether it is on (the setups' speeds are
+                                   then the ones llm-tune --configs measured with it on: check_key)
 
 A config: name, model (one of the kit's PolyStrata model files, llm-launch.py POLY), thinking (a level of llm-launch.py
 THINKING, for a model that takes one), driver (true: opencode with kit.json's setup, the task driver and its system
@@ -135,6 +136,19 @@ def serving_key(c):
     return f"{c['model']}|ctx={c['ctx']}|kv={c['kv']}|draft={'auto' if d == 'auto' else 'on' if d else 'off'}"
 
 
+def check_key(c, st=None):
+    """The key of the check whose speeds a card shows: serving_key, plus "|keep_free=on" while the keep-8-GB-free mode is
+    on (Kyle 12-08: "[the laptop's] own tuning can determine the speed it allows": llm-tune --configs then measures with it on)."""
+    return serving_key(c) + ("|keep_free=on" if L.keep_free_on(L.load_state() if st is None else st) else "")
+
+
+def checks_for(c, checks, st=None):
+    """(the check for this config's speeds in the RAM mode in use, the check for whether its context fits): the second
+    falls back to the default mode's check, since the fit is the GPU's (the keep-free mode changes only the RAM)."""
+    own = checks.get(check_key(c, st))
+    return own, own or checks.get(serving_key(c))
+
+
 def load_checks():
     return _read(CHECKS, {})
 
@@ -249,8 +263,9 @@ def keep_free_view(st=None):
     return {"on": L.keep_free_on(st), "gb": round(L.KEEP_FREE_MIB / 1024), "label": f"Keep {round(L.KEEP_FREE_MIB / 1024)} GB of RAM free for other programs",
             "about": (f"Off (the default): a model takes the RAM free when it starts, so open your programs first; it gives RAM back"
                       f" when less than about 3 GB is free. On: it leaves {round(L.KEEP_FREE_MIB / 1024)} GB free for your other programs"
-                      f" while it runs, and reads more of the model from the SSD. From the next start."),
-            "cost": L.keep_free_cost_words() or None, "measured": L.KEEP_FREE_COST}
+                      f" while it runs and reads more of the model from the SSD, so it writes more slowly; \"Tune this laptop\" then"
+                      f" measures each setup's speed with it on. From the next start."),
+            "cost": None}
 
 
 def keep_free(v):
@@ -262,7 +277,7 @@ def keep_free(v):
 def view(c, base, st, found, checks, queue, poly_ok):
     info = L.POLY.get(c["model"]) or {}
     path = found.get(c["model"])
-    chk = checks.get(serving_key(c))
+    own, chk = checks_for(c, checks, st)                  # own: this RAM mode's speeds; chk: whether it fits (either mode)
     changed = bool(base) and settings(c) != settings(base) or (bool(base) and c.get("name") != base.get("name"))
     low = fit_here(c, chk)
     stepped = bool(low)                                                              # it starts at a smaller context here
@@ -282,7 +297,7 @@ def view(c, base, st, found, checks, queue, poly_ok):
         "sampling_effective": sampling, "sampling_own": not c["sampling"],
         "lab": lab, "lab_state": "measured" if lab else ("stepped" if stepped and base and base.get("lab") else "changed" if base and base.get("lab") else "none"),
         "model_here": bool(path), "download": None if path else download_view(c["model"], st, queue),
-        "speed": speed_view(chk), "serving_key": serving_key(c),
+        "speed": speed_view(own), "serving_key": check_key(c, st),
         "draft_file": bool(L.poly_draft_file({"name": c["model"], "path": path, "dir": os.path.dirname(path)})) if path else False,
         "launch": launch_for(c, path, chk) if path else None, "problems": problems,
         "tune_first": tune_first(c), "gate": gate, "ctx_more": ctx_more(c, chk),
@@ -378,7 +393,7 @@ def launch(cid):
     if not c: return {"error": f"no config {cid}"}
     found = found_models(L.load_state())
     if c["model"] not in found: return {"error": f"{c['model']} is not here yet: download it first"}
-    chk = load_checks().get(serving_key(c))
+    chk = checks_for(c, load_checks())[1]
     gate = tune_gate(c, chk)
     if gate: return {"error": f"{c['name']}: {gate}"}
     return {"launch": launch_for(c, found[c["model"]], chk)}

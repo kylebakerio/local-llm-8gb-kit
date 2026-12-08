@@ -22,6 +22,7 @@ class FakeC:
     def all_configs(self): return [(c, c) for c in self.configs]
     def validate(self, c, base): return dict(c), []
     def serving_key(self, c): return f"{c['model']}|ctx={c['ctx']}"
+    def check_key(self, c, st=None): return self.serving_key(c)
     def load_checks(self): return self.checks
 
 

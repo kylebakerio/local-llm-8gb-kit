@@ -177,7 +177,7 @@ def refuse_gated(cid):
     C = configs_mod()
     c, _ = C.config_by_id(cid)
     if not c: return
-    gate = C.tune_gate(c, C.load_checks().get(C.serving_key(c)))
+    gate = C.tune_gate(c, C.checks_for(c, C.load_checks())[1])
     if gate: fail(f"{c['name']}: {gate}")
 
 

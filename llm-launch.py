@@ -1250,13 +1250,13 @@ POLY_ENGINE_RESERVE_MIB = 4096
 # --ram-experts-mib = the RAM free now less the 8 GB and the 1 GB the default leaves between its start (4 GiB) and its
 # guard (3 GiB), at least 1,024 (PolyStrata's own least); nothing when every expert fits beside them. Saved as "keep_free"
 # in state.json: llm-launch --keep-free on|off, the dashboard's toggle (llm-configs.py keep-free on|off). Both of the
-# launcher's starts (llm-launch, lldash-serve) use it; llm-tune measures the default (it never reads it).
+# launcher's starts (llm-launch, lldash-serve) use it. Kyle 12-08: "Don't test the 'keep 8gb free' mode outside of making
+# sure it loads, just push it as a config, [the laptop's] own tuning can determine the speed it allows": no lab speed; the
+# dashboard's setups check (llm-tune --configs) measures each setup with it while it is on (cfg_check, keep_free_apply), kept apart
+# from the default's; the other tuning steps (fit, the largest context, the Qwen 4 sizes) measure the default.
 KEEP_FREE_MIB = 8192            # kept free: the guard gives RAM back below this
 KEEP_FREE_FLOOR_MIB = 7680      # --conversation-cache-min-free-mib: 7,680 + 512 = 8,192
 KEEP_FREE_SLACK_MIB = 1024      # beside the experts at the start, as the default leaves (4 GiB start, 3 GiB guard)
-# What it cost in the lab (filled from the 12-08 check: Qwen 4 UD-IQ4_XS at 262,144 tokens, an 8 GB card's limits and
-# 11 GiB of RAM, the default and the mode started back to back): writing speed, tokens/s
-KEEP_FREE_COST = None
 
 
 def keep_free_on(st):
@@ -1268,12 +1268,13 @@ def keep_free_mib(st):
     return KEEP_FREE_MIB if keep_free_on(st) else None
 
 
-def keep_free_cost_words():
-    """What the mode cost in the lab, in words ('' before it was measured)."""
-    c = KEEP_FREE_COST
-    if not c: return ""
-    return (f"slower: about {c['on_short']:g} tokens/s written instead of {c['off_short']:g} on short answers, {c['on_48k']:g} instead of "
-            f"{c['off_48k']:g} after a 48K prompt ({c['where']})")
+def keep_free_apply(c, name, st, avail=None):
+    """The launch config c with the keep-free mode's flags when it is on (its experts' RAM from what is free now, for c's
+    context, and the guard's floor), else c as it is: llm-tune --configs measures a setup this way (keep_free_tune)."""
+    keep = keep_free_mib(st)
+    if not keep: return c
+    return dict(c, experts_mib=poly_auto_arena(name, c.get("mtp"), c.get("ctx") or POLY[name]["ctx"], st, avail, keep)[0],
+                min_free_mib=KEEP_FREE_FLOOR_MIB)
 
 
 def poly_reserve_mib(name, ctx):
@@ -1528,9 +1529,8 @@ def choose_poly(st, model):
     avail = meminfo().get("MemAvailable")
     keep = keep_free_mib(st)
     if keep:
-        cost = keep_free_cost_words()
         print(f"\n{B}System RAM{N}: {gib(keep)} kept free for other programs while it runs (llm-launch --keep-free off: it takes what"
-              f" is free when it starts)." + (f" {D}{cost[0].upper() + cost[1:]}.{N}" if cost else ""))
+              f" is free when it starts). {D}It reads more of the model from the SSD, so it writes more slowly.{N}")
     else:
         print(f"\n{B}System RAM{N}: it takes what is free when it starts, so open the programs you will use first (the browser, the"
               f" editor), then start the model. {D}(to keep 8 GB free for other programs while it runs: llm-launch --keep-free on;"
@@ -3557,9 +3557,8 @@ def main():
         v = (sys.argv + [""])[sys.argv.index("--keep-free") + 1]
         if v not in ("on", "off"): print("llm-launch --keep-free on | off"); return 1
         st = load_state(); st["keep_free"] = v == "on"; save_state(st)
-        cost = keep_free_cost_words()
-        print(f"   {gib(KEEP_FREE_MIB)} of RAM kept free for other programs while a model on PolyStrata runs, from the next start"
-              + (f" ({cost})" if cost else "") if v == "on" else
+        print(f"   {gib(KEEP_FREE_MIB)} of RAM kept free for other programs while a model on PolyStrata runs, from the next start (it"
+              f" writes more slowly; the dashboard's \"Tune this laptop\" measures each setup's speed with it on)" if v == "on" else
               "   off: a model on PolyStrata takes the RAM free when it starts (open your programs first), from the next start"); return 0
     if "--sidebar" in sys.argv:
         v = (sys.argv + [""])[sys.argv.index("--sidebar") + 1]

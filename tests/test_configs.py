@@ -438,8 +438,25 @@ class TestKeepFreeAndContexts(Scratch):
         self.assertIn("error", C.keep_free("maybe"))
         with contextlib.redirect_stdout(io.StringIO()) as out: code = C.main(["keep-free", "on"])
         self.assertEqual((code, json.loads(out.getvalue())["keep_free"]["on"]), (0, True))
-        with mock.patch.object(L, "KEEP_FREE_COST", {"off_short": 38.4, "on_short": 30.1, "off_48k": 31.3, "on_48k": 22.0, "where": "the lab"}):
-            self.assertEqual(C.keep_free_view()["cost"], "slower: about 30.1 tokens/s written instead of 38.4 on short answers, 22 instead of 31.3 after a 48K prompt (the lab)")
+        # Kyle 12-08: "[the laptop's] own tuning can determine the speed it allows": no lab speed beside the switch
+        self.assertIsNone(C.keep_free_view()["cost"]); self.assertFalse(hasattr(L, "KEEP_FREE_COST"))
+        self.assertIn("Tune this laptop", C.keep_free_view()["about"])
+
+    def test_with_it_on_the_cards_speeds_are_measured_with_it_and_the_fit_carries_over(self):
+        """The setups' check measures in the RAM mode in use, kept apart (check_key); whether a context fits is the GPU's, so
+        the default mode's check still decides it."""
+        q3 = self.model(Q3, draft=True)
+        base = C.serving_key(C.kit_configs()["configs"][3])
+        C.save_check(base, {"ok": True, "ctx": 131072, "ctx_held": 65536, "draft": False, "decode": 30.0, "at": "2026-12-08 10:00"})
+        v = self.listing(q3)["strong"]
+        self.assertEqual((v["speed"]["decode"], v["launch"]["ctx"], v["serving_key"]), (30.0, 65536, base))
+        C.keep_free("on")
+        v = self.listing(q3)["strong"]
+        self.assertEqual((v["speed"], v["launch"]["ctx"], v["serving_key"]), (None, 65536, base + "|keep_free=on"))   # run tuning; the fit stays
+        C.save_check(base + "|keep_free=on", {"ok": True, "ctx": 131072, "ctx_held": 65536, "draft": False, "decode": 21.0, "at": "2026-12-08 12:30"})
+        self.assertEqual(self.listing(q3)["strong"]["speed"]["decode"], 21.0)
+        C.keep_free("off")
+        self.assertEqual(self.listing(q3)["strong"]["speed"]["decode"], 30.0)
 
     def test_the_editor_offers_the_larger_contexts_and_the_card_says_more_fits(self):
         qw, q3 = self.model(QW4), self.model(Q3)
@@ -587,6 +604,22 @@ class TestTuneConfigs(Scratch):
         v = self.listing(qw)["qwen4"]
         self.assertEqual(v["launch"]["ctx"], 229376)
         self.assertIn("262,144 tokens did not fit here (tuning): it starts at 229,376", v["problems"])
+
+    def test_with_keep_free_on_the_check_runs_with_it_and_keeps_it_apart(self):
+        q3 = self.model(Q3, draft=True)
+        seen = []
+        real = T.poly_start
+        def poly_start(model, c, ctx, logdir):
+            seen.append((c.get("min_free_mib"), c.get("experts_mib"))); return real(model, c, ctx, logdir)
+        with mock.patch.object(T, "poly_start", poly_start), mock.patch.object(L, "keep_free_on", lambda st: True), \
+             mock.patch.object(L, "keep_free_mib", lambda st: L.KEEP_FREE_MIB):
+            code, out = self.run_tune(ids=("strong",), models=(q3,))
+        self.assertTrue(seen and all(x == (L.KEEP_FREE_FLOOR_MIB, 14000 - 9216) for x in seen), seen)   # every start with its flags
+        checks = json.load(open(C.CHECKS))
+        key = C.serving_key(C.kit_configs()["configs"][3])
+        self.assertEqual(list(checks), [key + "|keep_free=on"], out)
+        self.assertIs(checks[key + "|keep_free=on"]["keep_free"], True)
+        self.assertFalse(os.path.exists(os.path.join(self.t, "tuned.json")))           # the default's record is not touched
 
     def test_not_while_a_model_runs(self):
         L.write_active({"config": "strong", "pid": os.getpid(), "port": 8080})
