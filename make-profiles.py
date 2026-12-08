@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Write LL-Dash's config and launch profiles for the models on this machine (run by install-lldash.sh; safe to re-run
+"""Write LM-Dash's config and launch profiles for the models on this machine (run by install-lmdash.sh; safe to re-run
 after downloading another model).
 
   make-profiles.py [--lab ~/llm-lab]
 
   - <lab>/dashboard/dashboard.config.json, when there is none: the PrismML llama-server at ~/llama-prism, ~/models,
     the dashboard on 127.0.0.1:3000 only (its API can start programs; nothing else on the network should reach it).
-    Always: "launcher": {"kit": <this folder>} (added to a config that has none), so LL-Dash finds the kit -- its agent
-    setup for opencode and its lldash-serve, which starts the PolyStrata / EXL3 models.
+    Always: "launcher": {"kit": <this folder>} (added to a config that has none), so LM-Dash finds the kit -- its agent
+    setup for opencode and its lmdash-serve, which starts the PolyStrata / EXL3 models.
   - <lab>/logs/profiles.json: one profile per tested model file found (Hugging Face downloads and ~/models), with MTP
     on and off where the file has an MTP head, each at the context tested to fit in 8 GB, the K/V cache llm-launch
     would use there (q8_0 where it holds that context, q4_0 where it does not; never f16), the model's own recommended
     sampling written out in full, and the image projector (when it is next to the model) on the CPU. The one llm-launch
     proposes is marked kitDefault (its MTP default). Profiles you made yourself are kept; ones this script made before
     are updated.
-  - the mixture-of-experts models the kit runs on PolyStrata (2026-12-02), and the tested EXL3 model: LL-Dash starts
-    them through this kit's lldash-serve (engine "kit"), as llm-launch would -- the default context (kitDefault) and the
+  - the mixture-of-experts models the kit runs on PolyStrata (2026-12-02), and the tested EXL3 model: LM-Dash starts
+    them through this kit's lmdash-serve (engine "kit"), as llm-launch would -- the default context (kitDefault) and the
     larger one the lab saw hold, drafting as llm-launch proposes it; for Inkling 2 Mini the thinking level (balanced,
-    0.4, unless LL-Dash's Simple launcher is told another).
+    0.4, unless LM-Dash's Simple launcher is told another).
 The numbers and settings come from llm-launch.py (the same folder), so the launcher and the dashboard agree."""
 import importlib.util, json, os, re, sys, time
 
@@ -41,7 +41,7 @@ def sampling_fields(model):
     return fields, rest
 
 
-# short, typeable profile names: <model>[-mtp]-<context in thousands>k, e.g. bonsai2.5-27b-97k (lldash-cli start takes a prefix)
+# short, typeable profile names: <model>[-mtp]-<context in thousands>k, e.g. bonsai2.5-27b-97k (lmdash-cli start takes a prefix)
 SLUG = {"Ternary-Bonsai-2.5-27B-PTQ1_0.gguf": "bonsai2.5-27b", "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf": "bonsai2.5-27b",
         "Ornith-1.5-9B-Q4_K_M.gguf": "ornith1.5-9b", "Ternary-Bonsai-2-9B-PTQ1_0.gguf": "bonsai2-9b",
         "Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf": "bonsai2-9b", "Ternary-Bonsai-2-9B-PQ2_0.gguf": "bonsai2-9b",
@@ -86,7 +86,7 @@ def profiles_for(model):
 
 
 def kit_engine_profiles(model, st=None):
-    """Profiles LL-Dash starts through lldash-serve (engine "kit"): a PolyStrata model at its default context (the one
+    """Profiles LM-Dash starts through lmdash-serve (engine "kit"): a PolyStrata model at its default context (the one
     llm-launch proposes) and the larger one the lab saw hold, drafting as llm-launch proposes it, Inkling's thinking level
     balanced; the tested EXL3 model with MTP off and on at the contexts the lab measured. {} for anything else."""
     st = st if st is not None else L.load_state()
@@ -142,7 +142,7 @@ def main():
             if changed:
                 with open(cfg_file + ".tmp", "w") as f: json.dump(cfg, f, indent=2)
                 os.replace(cfg_file + ".tmp", cfg_file)
-                print(f"{cfg_file}: launcher.kit = {HERE} (LL-Dash finds the kit's agent setup and its lldash-serve there)")
+                print(f"{cfg_file}: launcher.kit = {HERE} (LM-Dash finds the kit's agent setup and its lmdash-serve there)")
     pf = os.path.join(logs, "profiles.json")
     try: doc = json.load(open(pf))
     except (OSError, ValueError): doc = {"version": 3, "profiles": {}}

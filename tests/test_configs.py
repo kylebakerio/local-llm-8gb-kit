@@ -204,12 +204,12 @@ class TestStrongestTuneFirst(Scratch):
             C.save({"id": "strongest", "model": Q3})                                     # Strongest changed to another model: still gated
             self.assertTrue(self.listing(iq4, q3)["strongest"]["tune_first"])
 
-    def test_lldash_serve_refuses_a_gated_config(self):
-        """The dashboard's disabled Start is not the stop: lldash-serve, which starts it, refuses too."""
+    def test_lmdash_serve_refuses_a_gated_config(self):
+        """The dashboard's disabled Start is not the stop: lmdash-serve, which starts it, refuses too."""
         import importlib.machinery
         iq4 = self.model(IQ4)
-        loader = importlib.machinery.SourceFileLoader("lldash_serve", os.path.join(KIT, "lldash-serve"))
-        S = importlib.util.module_from_spec(importlib.util.spec_from_loader("lldash_serve", loader)); loader.exec_module(S)
+        loader = importlib.machinery.SourceFileLoader("lmdash_serve", os.path.join(KIT, "lmdash-serve"))
+        S = importlib.util.module_from_spec(importlib.util.spec_from_loader("lmdash_serve", loader)); loader.exec_module(S)
         argv = ["--model", iq4["path"], "--ctx", "131072", "--port", "8190", "--thinking", "max", "--config", "strongest"]
         def run():
             err = io.StringIO()
@@ -277,7 +277,7 @@ class TestKitPlumbing(Scratch):
         self.assertIsNone(L.read_active(8080))
 
     def test_attach_finds_the_dashboards_port(self):
-        # LL-Dash serves its model on its own port (8097, or one after it) since 12-07: --attach with no --port goes there
+        # LM-Dash serves its model on its own port (8097, or one after it) since 12-07: --attach with no --port goes there
         L.write_active({"config": "strong", "driver": True, "port": 8097, "pid": os.getpid(), "model": "/m/" + Q3, "ctx": 131072})
         try:
             self.assertEqual(L.attach_port(), 8097)
@@ -331,7 +331,7 @@ class TestKitPlumbing(Scratch):
 
     def test_the_first_start_without_the_dashboard_offers_to_install_it(self):
         """The upgrade path: the kit updates in the terminal, the dashboard is not installed yet: the launcher says what it
-        is and offers install-lldash.sh (yes by default), then opens it; no, or a failed install (Node.js missing), goes
+        is and offers install-lmdash.sh (yes by default), then opens it; no, or a failed install (Node.js missing), goes
         on to the terminal menu."""
         class Menu(Exception): pass
         def run(answer, rc=0, installs=True):
@@ -351,7 +351,7 @@ class TestKitPlumbing(Scratch):
                 except Menu: got["code"] = "menu"
             return got
         g = run("")                                                                       # Enter: yes
-        self.assertEqual((g["calls"], g["ran"], g["code"]), ([["bash", L.LLDASH_SCRIPT]], ["/dash"], 0))
+        self.assertEqual((g["calls"], g["ran"], g["code"]), ([["bash", L.LMDASH_SCRIPT]], ["/dash"], 0))
         g = run("n")
         self.assertEqual((g["calls"], g["ran"], g["code"]), ([], [], "menu"))
         g = run("y", rc=1, installs=False)                                                # no Node.js: the installer says how
@@ -381,6 +381,8 @@ class TestKitPlumbing(Scratch):
              mock.patch.object(L, "open_browser", lambda url: True), mock.patch("builtins.print"):
             self.assertEqual(L.run_dashboard("/dash", node="/usr/bin/node"), 0)
         self.assertEqual(len(envs), 2)
+        self.assertEqual((envs[0]["LMDASH_SUPERVISED"], envs[0]["LMDASH_KIT_DIR"]), ("1", L.KIT))
+        # the names from before LM-Dash too: a dashboard bundle not updated yet reads LLDASH_SUPERVISED / LLDASH_KIT_DIR
         self.assertEqual((envs[0]["LLDASH_SUPERVISED"], envs[0]["LLDASH_KIT_DIR"]), ("1", L.KIT))
 
     def test_the_dashboard_update_installs_the_pinned_bundle(self):
@@ -392,16 +394,16 @@ class TestKitPlumbing(Scratch):
             self.assertTrue(L.update_dashboard())
             open(os.path.join(d, "BUNDLE"), "w").write(L.dashboard_bundle_wanted() + "\n")
             self.assertFalse(L.update_dashboard())
-        self.assertEqual(calls, [["bash", L.LLDASH_SCRIPT, "--update"]])
+        self.assertEqual(calls, [["bash", L.LMDASH_SCRIPT, "--update"]])
         st = json.dumps(L.kit_status())
         self.assertIn('"wanted"', st)
 
 
-class TestLldashServeConfigs(Scratch):
+class TestLmdashServeConfigs(Scratch):
     def serve(self, argv):
         import importlib.machinery
-        loader = importlib.machinery.SourceFileLoader("lldash_serve", os.path.join(KIT, "lldash-serve"))
-        spec = importlib.util.spec_from_loader("lldash_serve", loader)
+        loader = importlib.machinery.SourceFileLoader("lmdash_serve", os.path.join(KIT, "lmdash-serve"))
+        spec = importlib.util.spec_from_loader("lmdash_serve", loader)
         S = importlib.util.module_from_spec(spec); loader.exec_module(S)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \

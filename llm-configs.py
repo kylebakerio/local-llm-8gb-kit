@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""llm-configs: the saved configs the dashboard offers (Kyle 12-03), read and changed for LL-Dash.
+"""llm-configs: the saved configs the dashboard offers (Kyle 12-03), read and changed for LM-Dash.
 
     llm-configs.py list            everything the dashboard shows, as JSON: each config (the kit's own eight from
                                    configs.json, with your changes, and the ones you saved yourself), whether its model is
@@ -10,7 +10,7 @@
                                    one, saves a config of your own
     llm-configs.py reset ID        a kit config back to the kit's settings
     llm-configs.py delete ID       one of your own configs
-    llm-configs.py launch ID       the launch one config makes (what LL-Dash and llm-tune start), as JSON
+    llm-configs.py launch ID       the launch one config makes (what LM-Dash and llm-tune start), as JSON
     llm-configs.py keep-free on|off  keep 8 GB of RAM free for other programs while a model runs (llm-launch --keep-free; the
                                    dashboard's toggle), as JSON; list says whether it is on (the setups' speeds are
                                    then the ones llm-tune --configs measured with it on: check_key)
@@ -226,7 +226,7 @@ def fit_here(c, chk=None):
 
 
 def launch_for(c, path, chk=None):
-    """The launch this config makes (LL-Dash posts it to /api/start; lldash-serve gets its fields as arguments)."""
+    """The launch this config makes (LM-Dash posts it to /api/start; lmdash-serve gets its fields as arguments)."""
     draft = (chk or {}).get("draft") if c["draft"] == "auto" else c["draft"]
     low = fit_here(c, chk)
     ctx = low if low and not tune_first(c) else c["ctx"]   # tuning found the context does not fit here (fit_here; the

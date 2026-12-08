@@ -902,7 +902,7 @@ class TestNoF16(unittest.TestCase):
             T.start("srv", {"path": "/x", "name": "x"}, 4096, {"mtp": False, "draft_n": 2, "proj": None, "proj_gpu": False, "kv": "q8_0"}, "/dev/null")
         self.assertEqual(seen, ["q8_0"])
 
-    def test_tabby_and_lldash_profiles(self):
+    def test_tabby_and_lmdash_profiles(self):
         m = {"path": "/m/turboderp__Qwen3.8-27B-exl3__SCP_1.75bpw/", "name": "x", "exl3": {"sig": "model-00001-of-00002.safetensors:8587658013"}}
         for mode in ("8,8", "4,4"):
             c = L.exl3_config(m, 20480, True, 2, mode, 8081)
@@ -1688,7 +1688,7 @@ class TestCalibratedContexts1127(unittest.TestCase):
         self.assertEqual((asked, c["mtp"], c["ctx"]), ([], False, 57344))                # not offered: it does not fit
         self.assertIn("does not fit", text)
 
-    def test_the_1_bit_files_get_lldash_profiles(self):
+    def test_the_1_bit_files_get_lmdash_profiles(self):
         P = load("make_profiles", "make-profiles.py")
         with tempfile.TemporaryDirectory() as t:
             profs = {}
@@ -1706,7 +1706,7 @@ class TestCalibratedContexts1127(unittest.TestCase):
                     "| Ternary-Bonsai-2.5-27B-PTQ1_0-mtp, q8_0 K/V cache | off / on | 53,248 / 27,648 | 53,248 / 26,624 |", "| Bonsai 2.5 27B | 62.3 (at 50,176) | 34.0 (at 97,280) |",
                     "| Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0-mtp | off | 96,256 | 96,256 |", "| Bonsai 2.5 27B Uncensored | 57.3 (at 50,176) | 34.1 (at 50,176) |"):
             self.assertIn(row, r)
-        for f in ("README.md", "install-lldash.sh", "make-profiles.py"):
+        for f in ("README.md", "install-lmdash.sh", "make-profiles.py"):
             text = open(os.path.join(KIT, f)).read()
             for old in ("88,064", "88064", "-88k", "-mtp-41k", "41,984", "57,000 tokens", "34,816", "30,000 tokens", "390 MiB",
                         "estimated from the Uncensored", "not measured in this limit yet"):
@@ -3330,18 +3330,18 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestLldashServe(unittest.TestCase):
-    """lldash-serve (2026-12-02): LL-Dash's Simple launcher starts the kit's PolyStrata / EXL3 models through it, exactly
+class TestLmdashServe(unittest.TestCase):
+    """lmdash-serve (2026-12-02): LM-Dash's Simple launcher starts the kit's PolyStrata / EXL3 models through it, exactly
     as llm-launch starts them -- the same run config (RAM budget, K/V, sampling, drafting, the thinking level as a number:
     balanced 0.4 unless told another), the same start and checks, no questions. And make-profiles.py writes the profiles
-    LL-Dash starts that way, plus "launcher": {"kit": ...} so LL-Dash finds the kit."""
+    LM-Dash starts that way, plus "launcher": {"kit": ...} so LM-Dash finds the kit."""
     INK = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
 
     def setUp(self):
         import importlib.machinery
         self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
-        loader = importlib.machinery.SourceFileLoader("lldash_serve", os.path.join(KIT, "lldash-serve"))
-        spec = importlib.util.spec_from_loader("lldash_serve", loader)
+        loader = importlib.machinery.SourceFileLoader("lmdash_serve", os.path.join(KIT, "lmdash-serve"))
+        spec = importlib.util.spec_from_loader("lmdash_serve", loader)
         self.S = importlib.util.module_from_spec(spec); loader.exec_module(self.S)
 
     def tearDown(self): self.tmp.cleanup()
@@ -3379,7 +3379,7 @@ class TestLldashServe(unittest.TestCase):
     def test_only_the_kits_engine_models(self):
         bonsai = write_gguf(os.path.join(self.t, "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"), {"token_embd.weight": MIB}, {"general.architecture": "qwen3"})
         code, _, err = self.run_main(["--model", bonsai, "--ctx", "65536", "--port", "8190", "--check"])
-        self.assertEqual(code, 2); self.assertIn("LL-Dash starts llama.cpp models itself", err)
+        self.assertEqual(code, 2); self.assertIn("LM-Dash starts llama.cpp models itself", err)
         code, _, err = self.run_main(["--model", os.path.join(self.t, "nothing.gguf"), "--ctx", "65536", "--port", "8190", "--check"])
         self.assertEqual(code, 2); self.assertIn("no model file", err)
         q = self.model("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf")
@@ -3443,13 +3443,13 @@ class TestLldashServe(unittest.TestCase):
 
 
 class TestLocalBinOnThePath(unittest.TestCase):
-    """install-lldash.sh puts lldash, lldash-cli and llm-launch in ~/.local/bin; it (and every kit update, which need not
+    """install-lmdash.sh puts lmdash, lmdash-cli and llm-launch in ~/.local/bin; it (and every kit update, which need not
     reinstall the dashboard) puts ~/.local/bin on the PATH (Kyle 12-04): one marked block in ~/.profile and ~/.bashrc,
     written once, with $HOME left for the shell (no home path in the file) and a guard, so sourcing it twice adds it once."""
     BASE = "/usr/bin:/bin"
 
     def run_path_only(self, home, path=BASE):
-        return subprocess.run(["bash", os.path.join(KIT, "install-lldash.sh"), "--path-only"], capture_output=True, text=True,
+        return subprocess.run(["bash", os.path.join(KIT, "install-lmdash.sh"), "--path-only"], capture_output=True, text=True,
                               env={"HOME": home, "PATH": path}, timeout=30)
 
     def shell_path(self, home, cmd):
@@ -3483,7 +3483,7 @@ class TestLocalBinOnThePath(unittest.TestCase):
             self.assertNotIn("source ~/.bashrc", r.stdout)
 
     def test_the_installer_and_every_update_do_it(self):
-        src = open(os.path.join(KIT, "install-lldash.sh")).read()
+        src = open(os.path.join(KIT, "install-lmdash.sh")).read()
         self.assertIn(L.PATH_MARK, src)
         self.assertLess(src.index("local_bin_on_path\n"), src.index('[ "$UPDATE" = 1 ]'), "the --update run does it too")
         self.assertLess(src.index('"--path-only"'), src.index("command -v node"), "--path-only needs no Node.js and no download")
@@ -3497,7 +3497,75 @@ class TestLocalBinOnThePath(unittest.TestCase):
                 if installed:
                     os.makedirs(os.path.join(h, ".local", "bin")); open(os.path.join(h, ".local", "bin", "llm-launch"), "w").close()
                 self.assertTrue(L.post_update())
-            self.assertEqual(["bash", L.LLDASH_SCRIPT, "--path-only"] in calls, installed)
+            self.assertEqual(["bash", L.LMDASH_SCRIPT, "--path-only"] in calls, installed)
+
+
+class TestLmDashRename(unittest.TestCase):
+    """Kyle 12-08: the dashboard is LM-Dash (it was LL-Dash). An installed kit keeps working through an update: the old
+    file names are links to the new (an llm-launch from before runs install-lldash.sh and reads its BUNDLE= line; a
+    dashboard bundle from before starts the kit's lldash-serve), the old commands, LLDASH_HOME and the PATH block from
+    before still count, and --path-only adds the new command names beside the old ones."""
+    BASE = "/usr/bin:/bin"
+
+    def test_the_old_file_names_are_links_to_the_new(self):
+        for old, new in (("install-lldash.sh", "install-lmdash.sh"), ("lldash-serve", "lmdash-serve")):
+            p = os.path.join(KIT, old)
+            self.assertTrue(os.path.islink(p), old)
+            self.assertEqual(os.readlink(p), new, old)
+            self.assertEqual(os.path.realpath(p), os.path.realpath(os.path.join(KIT, new)))
+            self.assertTrue(os.access(p, os.X_OK), old)
+
+    def test_an_llm_launch_from_before_finds_the_new_bundle_through_the_old_name(self):
+        """lldash-20261208c's llm-launch read install-lldash.sh's BUNDLE= (re '^BUNDLE=(\\S+)') and compared it with
+        the installed one: through the link it sees the new bundle, so its update installs it."""
+        old = re.search(r'^BUNDLE=(\S+)', open(os.path.join(KIT, "install-lldash.sh")).read(), re.M).group(1)
+        self.assertEqual(old, L.dashboard_bundle_wanted())
+        self.assertTrue(old.startswith("lmdash-dashboard-"), old)
+        rel = re.search(r'^REL=(\S+)', open(os.path.join(KIT, "install-lmdash.sh")).read(), re.M).group(1)
+        self.assertRegex(rel, r"^lmdash-\d{8}[a-z]?$")
+
+    def test_lldash_home_still_names_the_folder(self):
+        code = "import importlib.util,sys; s=importlib.util.spec_from_file_location('L', sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.LMDASH_HOME)"
+        run = lambda env: subprocess.run([sys.executable, "-c", code, os.path.join(KIT, "llm-launch.py")], capture_output=True, text=True,
+                                         env=dict({"PATH": os.environ["PATH"], "HOME": "/h"}, **env), timeout=60).stdout.strip().splitlines()[-1]
+        self.assertEqual(run({}), "/h/llm-lab")
+        self.assertEqual(run({"LLDASH_HOME": "/old"}), "/old")
+        self.assertEqual(run({"LMDASH_HOME": "/new", "LLDASH_HOME": "/old"}), "/new")
+
+    def test_path_only_keeps_the_old_block_and_adds_the_new_commands(self):
+        with tempfile.TemporaryDirectory() as h:
+            lab = os.path.join(h, "llm-lab", "dashboard"); os.makedirs(lab); open(os.path.join(lab, "server4.js"), "w").close()
+            b = os.path.join(h, ".local", "bin"); os.makedirs(b)
+            for n in ("lldash", "lldash-cli", "llm-launch"):                           # what lldash-20261208c's installer wrote
+                with open(os.path.join(b, n), "w") as f: f.write("#!/usr/bin/env bash\n")
+            block = f"\n{L.OLD_PATH_MARK}\ncase x in esac\n# <<< local-llm-8gb-kit <<<\n"
+            for name in (".profile", ".bashrc"):
+                with open(os.path.join(h, name), "w") as f: f.write("# already there\n" + block)
+            r = subprocess.run(["bash", os.path.join(KIT, "install-lmdash.sh"), "--path-only"], capture_output=True, text=True,
+                               env={"HOME": h, "PATH": self.BASE}, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for name in (".profile", ".bashrc"):
+                with open(os.path.join(h, name)) as f: text = f.read()
+                self.assertEqual((text.count(L.OLD_PATH_MARK), text.count(L.PATH_MARK)), (1, 0), f"{name}: no second block")
+            for n in ("lmdash", "lmdash-cli", "lldash", "lldash-cli", "llm-launch"):
+                p = os.path.join(b, n)
+                self.assertTrue(os.access(p, os.X_OK), n)
+            self.assertIn(f'cd "{lab}" && exec node server4.js', open(os.path.join(b, "lmdash")).read())
+            self.assertEqual(open(os.path.join(b, "lmdash")).read(), open(os.path.join(b, "lldash")).read())
+            self.assertIn(os.path.join(lab, "dash-cli", "cli.js"), open(os.path.join(b, "lmdash-cli")).read())
+            self.assertIn(f'exec python3 "{os.path.realpath(KIT)}/llm-launch.py"', open(os.path.join(b, "llm-launch")).read())
+        with tempfile.TemporaryDirectory() as h:                                      # no dashboard installed: only the PATH block
+            r = subprocess.run(["bash", os.path.join(KIT, "install-lldash.sh"), "--path-only"], capture_output=True, text=True,
+                               env={"HOME": h, "PATH": self.BASE}, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(h, ".local", "bin", "lmdash")))
+            with open(os.path.join(h, ".bashrc")) as f: self.assertEqual(f.read().count(L.PATH_MARK), 1)
+
+    def test_kit_status_says_supervised_for_either_name(self):
+        for env, want in (({}, False), ({"LMDASH_SUPERVISED": "1"}, True), ({"LLDASH_SUPERVISED": "1"}, True)):
+            clean = {k: v for k, v in os.environ.items() if k not in ("LMDASH_SUPERVISED", "LLDASH_SUPERVISED")}
+            with mock.patch.dict(os.environ, dict(clean, **env), clear=True), mock.patch.object(L, "updates_waiting", lambda timeout=8: []):
+                self.assertIs(L.kit_status()["dashboard"]["supervised"], want, env)
 
 
 class TestWhatsNew(unittest.TestCase):
@@ -3824,7 +3892,7 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
         profiles = importlib.util.spec_from_file_location("make_profiles", os.path.join(KIT, "make-profiles.py"))
         P = importlib.util.module_from_spec(profiles); profiles.loader.exec_module(P)
         with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
-            got = P.kit_engine_profiles(self.model(self.IQ4), {})                # LL-Dash's profiles: 262,144 the default one
+            got = P.kit_engine_profiles(self.model(self.IQ4), {})                # LM-Dash's profiles: 262,144 the default one
         self.assertEqual(sorted((v["ctx"], v["kitDefault"]) for v in got.values()), [(262144, True), (327680, False)])
 
     def test_what_held_here_decides_below_262144(self):
@@ -3936,10 +4004,10 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
         self.assertEqual(run("--keep-free", "maybe"), 1)
         self.assertIn("--keep-free on", L.__doc__)
 
-    def test_lldash_serve_starts_with_it(self):
+    def test_lmdash_serve_starts_with_it(self):
         import importlib.machinery, io, contextlib
-        loader = importlib.machinery.SourceFileLoader("lldash_serve_kf", os.path.join(KIT, "lldash-serve"))
-        spec = importlib.util.spec_from_loader("lldash_serve_kf", loader); S = importlib.util.module_from_spec(spec); loader.exec_module(S)
+        loader = importlib.machinery.SourceFileLoader("lmdash_serve_kf", os.path.join(KIT, "lmdash-serve"))
+        spec = importlib.util.spec_from_loader("lmdash_serve_kf", loader); S = importlib.util.module_from_spec(spec); loader.exec_module(S)
         p = self.model(self.IQ4)["path"]
         for st, floor in (({"keep_free": True}, "7680"), ({}, None)):
             out = io.StringIO()

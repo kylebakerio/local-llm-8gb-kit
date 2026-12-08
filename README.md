@@ -38,7 +38,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
   - Part of Qwen 4 is read from the SSD as it runs: the answers are the same, only slower. The more RAM is free when it starts, the more of it stays in RAM, the less it reads from the SSD and the faster it writes. **Open the programs you will use first (the browser, the editor), then start the model: it takes what is free.** (In the lab, 1 GB more RAM for its experts made it write about 10% faster and read about a quarter less from the SSD.)
 - **PolyStrata is updated to v0.2.20-poly.12** (it runs Qwen 4 and fixes problems on small cards). After this update the launcher offers to run `setup.sh` once, which updates it (or run `bash install-polystrata.sh`). Until then the models on PolyStrata wait for it.
 - **`llm-tune` finds the largest context by itself.** Before, it tried 262,144, 196,608, 131,072 and 65,536 only. Now, when you ask for it, it starts from what this laptop's free GPU memory and RAM suggest, tries the model's own maximum, and narrows down to the largest that holds, within a time limit it states first (at most 2 hours per model). The quick check it runs by default is unchanged.
-- **The dashboard is the way in now.** Once LL-Dash is installed (`bash install-lldash.sh`, once, from a terminal), `llm-launch` starts it and opens it in the browser; the terminal menu is `llm-launch --menu`. Its left panel offers eight **saved setups**, each a whole setup (model, thinking level, task driver on or off, context, K/V cache, drafting, sampling):
+- **The dashboard is the way in now.** Once LM-Dash is installed (`bash install-lmdash.sh`, once, from a terminal), `llm-launch` starts it and opens it in the browser; the terminal menu is `llm-launch --menu`. Its left panel offers eight **saved setups**, each a whole setup (model, thinking level, task driver on or off, context, K/V cache, drafting, sampling):
 
   | Setup | Model | Thinking | opencode |
   |---|---|---|---|
@@ -329,7 +329,7 @@ Qwen 4 35B-A3B (the kit's first choice), Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, G
 
 **Measuring them on this laptop:** `llm-tune` checks each PolyStrata model with the settings the launcher gives it. PolyStrata starts at any context and only fails when a request grows past what fits, so the check fills the context with one long prompt, then sends two shorter requests, and the context holds only if all three are answered. It checks the model's default context, 131,072 tokens (Qwen 4: 262,144), then 65,536 only if that does not hold (Qwen 4: then the largest context between 65,536 and 262,144 that holds). At 131,072 the long prompt takes about 3 to 7 minutes of reading (about 330 to 740 tokens a second in the lab; this laptop may differ), and it shows how long it has run. It asks first whether to find the largest context too (*Also find the largest context?*; see *Measure your own card: llm-tune*), and it does so anyway for a model where you answered yes to *Use up to 262,144 tokens?* in the launcher. It also measures writing speed for a short prompt and after about 24,000 tokens. The launcher then proposes the default (131,072; Qwen 4: 262,144), or less if only less held here (and says so), and offers the larger context where it held.
 
-**In LL-Dash:** its Simple launcher starts these models too, through this kit's `lldash-serve`, which starts them exactly as the launcher does (the same run config, RAM budget and checks; Inkling's thinking level from the same five, balanced by default). `llm-launch --attach` works with them when the dashboard started one of its saved setups (it reads which one runs); **not covered yet:** attaching to one started from a launch profile, and images.
+**In LM-Dash:** its Simple launcher starts these models too, through this kit's `lmdash-serve`, which starts them exactly as the launcher does (the same run config, RAM budget and checks; Inkling's thinking level from the same five, balanced by default). `llm-launch --attach` works with them when the dashboard started one of its saved setups (it reads which one runs); **not covered yet:** attaching to one started from a launch profile, and images.
 
 ### EXL3 models (experimental)
 
@@ -355,7 +355,7 @@ EXL3 is a different way of packing a model into fewer bits, run by a different e
   - The K/V cache is 8-bit where it holds the context: estimated up to about 22,500 tokens with MTP off and 13,300 with it on, since only the 4-bit cache has been measured. Above that it is 4-bit.
   - Sampling is set in TabbyAPI's model settings: temperature 1.0, top-p 0.95, top-k 20, min-p 0, presence penalty 0.
   - If the context does not fit, the launcher shows TabbyAPI's error. Try a smaller one.
-- **In LL-Dash:** the tested EXL3 model gets profiles too (MTP off and on), started through `lldash-serve` as the launcher starts it.
+- **In LM-Dash:** the tested EXL3 model gets profiles too (MTP off and on), started through `lmdash-serve` as the launcher starts it.
 - **Not covered yet:** `llm-tune` measures llama.cpp models only, and `llm-launch --attach` does not work with it.
 
 ## Measure your own card: llm-tune
@@ -434,12 +434,14 @@ If any model came out moderate or heavy, the run ends with what helps:
 
 After a change, measure again with `llm-tune --redo --one` and compare.
 
-## Optional: the LL-Dash dashboard
+## Optional: the LM-Dash dashboard
 
-LL-Dash is a web dashboard for starting and stopping models and watching the GPU. It comes with a terminal version, `lldash-cli`.
+LM-Dash is a web dashboard for starting and stopping models and watching the GPU. It comes with a terminal version, `lmdash-cli`.
+It was called LL-Dash until 2026-12-08: `lldash`, `lldash-cli`, `install-lldash.sh`, `lldash-serve` and `LLDASH_HOME` still work
+the same (releases from before then are tagged `lldash-YYYYMMDD`, newer ones `lmdash-YYYYMMDD`).
 
 ```bash
-cd ~/local-llm-8gb-kit && bash install-lldash.sh
+cd ~/local-llm-8gb-kit && bash install-lmdash.sh
 ```
 
 It needs Node.js 18 or newer. Pop 22.04's built-in Node is too old; if so, the installer prints the two commands to get Node 20.
@@ -448,22 +450,22 @@ The installer:
 - downloads the dashboard from this repo's release and checks it;
 - installs it in `~/llm-lab`;
 - sets it to listen on `127.0.0.1:3000` only, so nothing else on the network can reach it;
-- writes one launch profile for each tested model it finds, with the same settings as the launcher (the K/V cache it would use at that context, and the sampling in full), the PolyStrata and EXL3 models included (LL-Dash starts those through `lldash-serve`, as the launcher would);
+- writes one launch profile for each tested model it finds, with the same settings as the launcher (the K/V cache it would use at that context, and the sampling in full), the PolyStrata and EXL3 models included (LM-Dash starts those through `lmdash-serve`, as the launcher would);
 - tells the dashboard where this kit is (`launcher.kit`), so its Simple launcher uses the kit's opencode setup;
 - adds these commands to `~/.local/bin`, and puts that folder on your PATH (a marked block at the end of `~/.profile` and `~/.bashrc`, written once; each kit update checks it too). Before the first use, open a new terminal or run `source ~/.bashrc`:
 
 | Command | What it does |
 |---|---|
-| `lldash` | Start the dashboard, then open http://127.0.0.1:3000 and launch a model from the left panel (Simple: the tested setups, like the launcher; Advanced: every setting) |
-| `lldash-cli launch` | The launcher's questions in LL-Dash: a model, its context, its thinking level, how the agent works; then opencode, and "Stop the model server?" after |
-| `lldash-cli start bonsai2.5-27b-97k` | Start a profile by its name, or the start of it if that is unique, and wait until it is ready |
-| `lldash-cli stop` | Stop it |
-| `lldash-cli profile list` | List the launch profiles: `<model>[-mtp]-<context>k`, for example `bonsai2.5-27b-97k`, `bonsai2.5-27b-mtp-50k`, `ornith1.5-9b-249k` |
+| `lmdash` | Start the dashboard, then open http://127.0.0.1:3000 and launch a model from the left panel (Simple: the tested setups, like the launcher; Advanced: every setting) |
+| `lmdash-cli launch` | The launcher's questions in LM-Dash: a model, its context, its thinking level, how the agent works; then opencode, and "Stop the model server?" after |
+| `lmdash-cli start bonsai2.5-27b-97k` | Start a profile by its name, or the start of it if that is unique, and wait until it is ready |
+| `lmdash-cli stop` | Stop it |
+| `lmdash-cli profile list` | List the launch profiles: `<model>[-mtp]-<context>k`, for example `bonsai2.5-27b-97k`, `bonsai2.5-27b-mtp-50k`, `ornith1.5-9b-249k` |
 | `llm-launch --attach` | Open opencode on the model the dashboard is serving: for a saved setup, its own choice (the task driver, or plain opencode); otherwise the same opencode setup as the launcher (`--plain` / `--driver` choose for this start). The K/V cache and sampling are whatever the setup or profile set. |
 
 After downloading another tested model, run `python3 ~/local-llm-8gb-kit/make-profiles.py` to add its profile.
 
-**Using it from your phone or another computer, and agent chats.** Run `lldash-cli setup` (or open
+**Using it from your phone or another computer, and agent chats.** Run `lmdash-cli setup` (or open
 http://127.0.0.1:3000/setup on this computer). It asks a few questions: it sets a password for the dashboard, lets you
 reach it from your other devices with Tailscale (no domain needed; it then checks the dashboard answers there and asks
 for its password), and turns on agent chats (an AI agent working in folders you choose, from the dashboard's chat). The
@@ -588,7 +590,7 @@ Where a model's file carries its makers' sampling, the launcher uses those value
   - **The interaction-mode plugin** (`plugins/interaction-mode.js`), started in the mode you chose. In autonomous mode it changes nothing in the prompt and leaves the question tool out. Plan first and interactive (untested) replace the prompt's *Questions* section. It adds the `/autonomous`, `/plan-first` and `/interactive` commands, and records each switch in `~/.local/share/opencode/interaction-mode/`.
   - **The task list in the sidebar** (`plugins/driver-tui-0.2.0.tsx`, a plugin for opencode's window only), in place of opencode's Todo panel. The launcher writes it to `~/.config/llm-launch/tui.json` and names that file in `OPENCODE_TUI_CONFIG` for its own sessions. Your own `~/.config/opencode/tui.json` still applies and is not touched. `llm-launch --sidebar off` turns it off.
 
-- **`~/.profile` and `~/.bashrc`** (`install-lldash.sh`): one marked block in each that puts `~/.local/bin` on the PATH, for `llm-launch`, `lldash` and `lldash-cli`.
+- **`~/.profile` and `~/.bashrc`** (`install-lmdash.sh`): one marked block in each that puts `~/.local/bin` on the PATH, for `llm-launch`, `lmdash` and `lmdash-cli`.
 - **`~/.config/llm-launch/`:** your choices (the RAM budget, the sidebar and Inkling's thinking level among them), downloaded plugins (the task driver), `tui.json` for the sidebar, and `llm-tune`'s measurements.
 - **`~/models/<repo>/`:** the models you download from the launcher's menu.
 - **`~/polystrata/`:** PolyStrata, if you installed it, with each model's tokenizer, made once from the model file.

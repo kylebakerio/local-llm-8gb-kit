@@ -19,11 +19,11 @@ Updates: llm-launch asks, or "Check for updates" in the dashboard.
 laptop, each setup's speed, the largest context. "Tune all setups" runs what
 is not done yet; Stop stops it (a search goes on next time). No terminal needed.
 
-**Code on a project:** an agent chat in the dashboard (on once in `lldash-cli
+**Code on a project:** an agent chat in the dashboard (on once in `lmdash-cli
 setup`) or `llm-launch --attach` in your folder. "How the agent works": in
 interactive it asks in the chat. New: it finds the cause before it edits.
 
-**Your phone:** in `lldash-cli setup` choose Tailscale, open the https address
+**Your phone:** in `lmdash-cli setup` choose Tailscale, open the https address
 on the phone, then "Install app" (Android) or "Add to Home Screen" (iPhone).
 
 **Hugging Face sign-in:** `llm-launch --hf-login` once; `--hf-logout` undoes it.

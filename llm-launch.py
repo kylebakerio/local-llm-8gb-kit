@@ -19,7 +19,7 @@
     python3 llm-launch.py --inventory      find the models this kit tested anywhere in your home folder, say what is known
                                            about each, and add their folders to the search path (setup.sh runs this)
     python3 llm-launch.py --attach [--port N]
-                                     a model server is already running (e.g. started from LL-Dash): just open opencode on
+                                     a model server is already running (e.g. started from LM-Dash): just open opencode on
                                      it, with the same opencode setup (the port: the dashboard's running config, else 8080)
 
 It asks, in order:
@@ -1250,7 +1250,7 @@ POLY_ENGINE_RESERVE_MIB = 4096
 # --ram-experts-mib = the RAM free now less the 8 GB and the 1 GB the default leaves between its start (4 GiB) and its
 # guard (3 GiB), at least 1,024 (PolyStrata's own least); nothing when every expert fits beside them. Saved as "keep_free"
 # in state.json: llm-launch --keep-free on|off, the dashboard's toggle (llm-configs.py keep-free on|off). Both of the
-# launcher's starts (llm-launch, lldash-serve) use it. Kyle 12-08: "Don't test the 'keep 8gb free' mode outside of making
+# launcher's starts (llm-launch, lmdash-serve) use it. Kyle 12-08: "Don't test the 'keep 8gb free' mode outside of making
 # sure it loads, just push it as a config, [the laptop's] own tuning can determine the speed it allows": no lab speed; the
 # dashboard's setups check (llm-tune --configs) measures each setup with it while it is on (cfg_check, keep_free_apply), kept apart
 # from the default's; the other tuning steps (fit, the largest context, the Qwen 4 sizes) measure the default.
@@ -2175,7 +2175,7 @@ def post_update():
 
 
 def update_dashboard():
-    """After an update: when this kit pins a newer dashboard bundle than the one installed, install it (install-lldash.sh:
+    """After an update: when this kit pins a newer dashboard bundle than the one installed, install it (install-lmdash.sh:
     downloaded from the kit's GitHub release and checked by its sha256; your dashboard settings are kept). Asked first
     from a terminal; the dashboard's own update runs it, then asks to restart. False when nothing was installed."""
     d = dashboard_dir()
@@ -2183,8 +2183,8 @@ def update_dashboard():
     if not d or not want or dashboard_bundle_installed(d) == want: return False
     print(f"{B}Dashboard:{N} this kit has a newer version ({want}).")
     if not NONINTERACTIVE[0] and not yes("Install it now?", default=True):
-        print(f"   Later:  bash {LLDASH_SCRIPT}"); return False
-    ok = subprocess.call(["bash", LLDASH_SCRIPT, "--update"]) == 0
+        print(f"   Later:  bash {LMDASH_SCRIPT}"); return False
+    ok = subprocess.call(["bash", LMDASH_SCRIPT, "--update"]) == 0
     print("   " + ("installed: restart the dashboard to use it" if ok else f"{R}it did not install{N} (see above)"))
     return ok
 
@@ -3302,11 +3302,11 @@ def _on_signal(signum, _frame):
     sys.exit(128 + signum)
 
 
-ACTIVE = os.path.join(STATE_DIR, "active.json")    # the saved config the dashboard started (lldash-serve writes it)
+ACTIVE = os.path.join(STATE_DIR, "active.json")    # the saved config the dashboard started (lmdash-serve writes it)
 
 
 def read_active(port=None):
-    """The saved config lldash-serve is serving now ({config, name, driver, port, pid, model, ctx, ...}), or None: none
+    """The saved config lmdash-serve is serving now ({config, name, driver, port, pid, model, ctx, ...}), or None: none
     written, its process gone, or another port than the one asked about."""
     try:
         with open(ACTIVE) as f: a = json.load(f)
@@ -3334,8 +3334,8 @@ def clear_active(pid=None):
 
 
 def attach_port():
-    """The port --attach opens opencode on when none is given: the saved config the dashboard is serving (LL-Dash puts its
-    own model server on 8097, or a free port after it, since 2026-12-07; lldash-serve records it in active.json), else
+    """The port --attach opens opencode on when none is given: the saved config the dashboard is serving (LM-Dash puts its
+    own model server on 8097, or a free port after it, since 2026-12-07; lmdash-serve records it in active.json), else
     DEFAULT_PORT (a model llm-launch started itself)."""
     a = read_active()
     try: return int(a["port"]) if a and a.get("port") else DEFAULT_PORT
@@ -3343,12 +3343,12 @@ def attach_port():
 
 
 def attach(port, plain=None):
-    """Open opencode on a model server that is already running (LL-Dash started it, or another llm-launch). When the
+    """Open opencode on a model server that is already running (LM-Dash started it, or another llm-launch). When the
     dashboard started one of its saved configs, that config says whether opencode gets the task driver (its setup from
     kit.json) or runs plain (no system prompt, no driver: the "Fastest" config); --plain / --driver choose for this start."""
     if not check_opencode_config(): return 1
     if not health(port):
-        print(f"{R}No model server answering on port {port}.{N} Start one (LL-Dash, or llm-launch without --attach)."); return 1
+        print(f"{R}No model server answering on port {port}.{N} Start one (LM-Dash, or llm-launch without --attach)."); return 1
     active = read_active(port)
     path, ctx = "", None
     try:
@@ -3384,25 +3384,27 @@ def attach(port, plain=None):
     return subprocess.call([opencode_bin(), "-m", f"{PROVIDER}/{mid}"], env=env)
 
 
-# ------------------------------------------------------------------ the dashboard (LL-Dash) as the way in (Kyle 12-03)
+# ------------------------------------------------------------------ the dashboard (LM-Dash) as the way in (Kyle 12-03)
 # The kit becomes the way updates arrive (configs, model downloads, plugin releases, the dashboard itself), and the
-# dashboard becomes the interface. llm-launch with no options starts LL-Dash (install-lldash.sh puts it in
+# dashboard becomes the interface. llm-launch with no options starts LM-Dash (install-lmdash.sh puts it in
 # ~/llm-lab/dashboard) and opens it in the browser; the terminal menu is llm-launch --menu. The dashboard asks for a
 # restart after an update that replaced its files: it exits with RESTART_CODE and is started again here.
-LLDASH_HOME = os.environ.get("LLDASH_HOME") or os.path.join(HOME, "llm-lab")
+# LMDASH_HOME, or LLDASH_HOME (its name before the dashboard became LM-Dash, 2026-12-08); the folder stays ~/llm-lab
+LMDASH_HOME = os.environ.get("LMDASH_HOME") or os.environ.get("LLDASH_HOME") or os.path.join(HOME, "llm-lab")
 RESTART_CODE = 75
-LLDASH_SCRIPT = os.path.join(KIT, "install-lldash.sh")
-PATH_MARK = "# >>> local-llm-8gb-kit: ~/.local/bin on the PATH (lldash, lldash-cli, llm-launch) >>>"   # install-lldash.sh writes it
+LMDASH_SCRIPT = os.path.join(KIT, "install-lmdash.sh")   # install-lldash.sh: a link to it, for an llm-launch from before the rename
+PATH_MARK = "# >>> local-llm-8gb-kit: ~/.local/bin on the PATH (lmdash, lmdash-cli, llm-launch) >>>"   # install-lmdash.sh writes it
+OLD_PATH_MARK = "# >>> local-llm-8gb-kit: ~/.local/bin on the PATH (lldash, lldash-cli, llm-launch) >>>"   # before 12-08: also counts
 WHATSNEW_FILE = os.path.join(KIT, "WHATSNEW.md")
 WHATSNEW_SEEN = os.path.join(STATE_DIR, "whatsnew-seen")      # the sha256 of the WHATSNEW.md text shown last
 
 
 def ensure_local_bin_on_path():
-    """Every kit update (Kyle 12-04): ~/.local/bin, where install-lldash.sh put lldash, lldash-cli and llm-launch, on the
-    PATH (install-lldash.sh --path-only: a marked block in ~/.profile and ~/.bashrc, written once). An update that keeps
+    """Every kit update (Kyle 12-04): ~/.local/bin, where install-lmdash.sh put lmdash, lmdash-cli and llm-launch, on the
+    PATH (install-lmdash.sh --path-only: a marked block in ~/.profile and ~/.bashrc, written once). An update that keeps
     the same dashboard bundle does not run the installer, so this runs on its own. Only once the commands are there."""
-    if not os.path.isfile(os.path.join(HOME, ".local", "bin", "llm-launch")) or not os.path.isfile(LLDASH_SCRIPT): return False
-    return subprocess.call(["bash", LLDASH_SCRIPT, "--path-only"]) == 0
+    if not os.path.isfile(os.path.join(HOME, ".local", "bin", "llm-launch")) or not os.path.isfile(LMDASH_SCRIPT): return False
+    return subprocess.call(["bash", LMDASH_SCRIPT, "--path-only"]) == 0
 
 
 def whatsnew_once():
@@ -3431,7 +3433,7 @@ def whatsnew_once():
 
 
 def dashboard_dir():
-    d = os.path.join(LLDASH_HOME, "dashboard")
+    d = os.path.join(LMDASH_HOME, "dashboard")
     return d if os.path.isfile(os.path.join(d, "server4.js")) else None
 
 
@@ -3442,14 +3444,14 @@ def dashboard_port(d):
 
 
 def dashboard_bundle_wanted():
-    """The dashboard bundle install-lldash.sh installs (its BUNDLE= line), or None."""
-    try: m = re.search(r'^BUNDLE=(\S+)', open(LLDASH_SCRIPT).read(), re.M)
+    """The dashboard bundle install-lmdash.sh installs (its BUNDLE= line), or None."""
+    try: m = re.search(r'^BUNDLE=(\S+)', open(LMDASH_SCRIPT).read(), re.M)
     except OSError: return None
     return m.group(1).strip('"\'') if m else None
 
 
 def dashboard_bundle_installed(d=None):
-    """The bundle install-lldash.sh last installed (it writes the name into the dashboard's BUNDLE file), or None."""
+    """The bundle install-lmdash.sh last installed (it writes the name into the dashboard's BUNDLE file), or None."""
     d = d or dashboard_dir()
     try: return open(os.path.join(d, "BUNDLE")).read().strip() or None if d else None
     except OSError: return None
@@ -3469,7 +3471,7 @@ def open_browser(url):
 
 
 def run_dashboard(d, node=None):
-    """LL-Dash in the foreground (Ctrl-C stops it, and any model it started), opened in the browser once it answers;
+    """LM-Dash in the foreground (Ctrl-C stops it, and any model it started), opened in the browser once it answers;
     started again when it exits with RESTART_CODE (after an update)."""
     node = node or shutil.which("node")
     port = dashboard_port(d); url = f"http://127.0.0.1:{port}/"
@@ -3478,12 +3480,14 @@ def run_dashboard(d, node=None):
         if not open_browser(url): print("   open that address in your browser")
         return 0
     if not node:
-        print(f"{R}Node.js is not on the PATH{N} (the dashboard needs it): open a new terminal, or see bash {LLDASH_SCRIPT}.\n"
+        print(f"{R}Node.js is not on the PATH{N} (the dashboard needs it): open a new terminal, or see bash {LMDASH_SCRIPT}.\n"
               f"   The terminal menu works without it: llm-launch --menu"); return 1
     print(f"{B}Starting the dashboard:{N} {url}  {D}(Ctrl-C here stops it, and any model it started; the old terminal menu: llm-launch --menu){N}")
     opened = False
     while True:
-        p = subprocess.Popen([node, "server4.js"], cwd=d, env=dict(os.environ, LLDASH_SUPERVISED="1", LLDASH_KIT_DIR=KIT))
+        # both names: a dashboard bundle from before the LM-Dash rename (one not updated yet) reads the LLDASH_ ones
+        p = subprocess.Popen([node, "server4.js"], cwd=d, env=dict(os.environ, LMDASH_SUPERVISED="1", LMDASH_KIT_DIR=KIT,
+                                                                    LLDASH_SUPERVISED="1", LLDASH_KIT_DIR=KIT))
         if not opened:
             t0 = time.time()
             while p.poll() is None and time.time() - t0 < 60 and not _answers(url): time.sleep(0.5)
@@ -3507,8 +3511,8 @@ def offer_dashboard():
     print(f"\n{B}This kit now works from a dashboard in your browser{N}: six saved setups (Fastest, Strong, Stronger, Strongest,"
           f" Uncensored), a speed check for this laptop, and updates. It is installed once, from here.")
     if not yes("Install the dashboard now?", default=True):
-        print(f"   {D}Later: run llm-launch again (it asks again), or  bash {LLDASH_SCRIPT}. The terminal menu goes on.{N}"); return None
-    rc = subprocess.call(["bash", LLDASH_SCRIPT])
+        print(f"   {D}Later: run llm-launch again (it asks again), or  bash {LMDASH_SCRIPT}. The terminal menu goes on.{N}"); return None
+    rc = subprocess.call(["bash", LMDASH_SCRIPT])
     d = dashboard_dir()
     if rc != 0 or not d:
         print(f"\n{R}The dashboard did not install{N} (see above; usually Node.js: do what it says, then run llm-launch again)."
@@ -3532,7 +3536,7 @@ def kit_status(fetch=False):
     return {"kit": {"version": head, "clone": kit_is_clone(), "setup": kit.get("setup")},
             "updates": (updates_waiting(timeout=20) if fetch else None), "checked": bool(fetch),
             "dashboard": {"installed": dashboard_bundle_installed(d) if d else None, "wanted": dashboard_bundle_wanted(),
-                          "supervised": os.environ.get("LLDASH_SUPERVISED") == "1"},
+                          "supervised": "1" in (os.environ.get("LMDASH_SUPERVISED"), os.environ.get("LLDASH_SUPERVISED"))},
             "plugins": plugins, "setup_needed": kit.get("setup_version", 1) > done}
 
 
@@ -3643,7 +3647,7 @@ def main():
         return attach(port, plain=True if "--plain" in sys.argv else False if "--driver" in sys.argv else None)
     whatsnew_once()                                  # how to start, once per version of WHATSNEW.md (a terminal start only)
     dash = dashboard_dir()
-    if not dash and "--menu" not in sys.argv and not NONINTERACTIVE[0] and sys.stdin.isatty() and os.path.isfile(LLDASH_SCRIPT):
+    if not dash and "--menu" not in sys.argv and not NONINTERACTIVE[0] and sys.stdin.isatty() and os.path.isfile(LMDASH_SCRIPT):
         dash = offer_dashboard()                     # the first start after this update: the dashboard is not there yet
     if dash and "--menu" not in sys.argv and not NONINTERACTIVE[0]:
         return run_dashboard(dash)
