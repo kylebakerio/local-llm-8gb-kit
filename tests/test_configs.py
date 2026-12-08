@@ -8,6 +8,7 @@ from test_kit import KIT, L, T, MIB, NEED_RELEASE, write_gguf   # noqa: E402  (o
 
 C = T.cfg_mod()
 Q3, IQ4, UNC = "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Inkling-2-Mini-UD-IQ4_XS.gguf", "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf"
+QW4, QW3 = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
 DSPARK = ("dspark-Inkling-2-Mini-Q8_0.gguf", 402278560)
 
 
@@ -50,9 +51,10 @@ class Scratch(unittest.TestCase):
 
 
 class TestSavedConfigs(Scratch):
-    def test_the_six_configs_kyle_named(self):
+    def test_the_eight_configs_kyle_named(self):
         doc = C.kit_configs()
-        want = {"fastest": (Q3, "balanced", False), "strong": (Q3, "balanced", True), "stronger": (Q3, "high", True),
+        want = {"qwen4": (QW4, None, True), "qwen4-light": (QW3, None, True),               # Kyle 12-07: Qwen 4 first
+                "fastest": (Q3, "balanced", False), "strong": (Q3, "balanced", True), "stronger": (Q3, "high", True),
                 "strongest": (IQ4, "max", True), "uncensored-fast": (UNC, "balanced", True), "uncensored-strong": (UNC, "high", True)}
         self.assertEqual([c["id"] for c in doc["configs"]], list(want))
         for c in doc["configs"]:
@@ -69,7 +71,7 @@ class TestSavedConfigs(Scratch):
         v = self.listing()["uncensored-strong"]
         self.assertEqual((v["lab"], v["lab_state"]), (None, "none"))
         doc2 = json.loads(json.dumps(doc))
-        doc2["configs"][5]["lab"] = dict(doc2["configs"][4]["lab"])          # someone copies the fast one's number in
+        doc2["configs"][7]["lab"] = dict(doc2["configs"][6]["lab"])          # someone copies the fast one's number in
         bad = []; load_check_kit().check_configs(doc2, bad)
         self.assertTrue(any("uncensored-strong" in b for b in bad), bad)
 
@@ -85,13 +87,13 @@ class TestSavedConfigs(Scratch):
         text = open(os.path.join(KIT, "configs.json")).read()
         for word in ("speed", "tok/s", "tokens/s", "decode", "prompt_per_second", "estimate"):
             self.assertNotIn(word, text.lower().replace("speeds are never copied", ""), word)
-        doc = C.kit_configs(); doc["configs"][0]["lab"]["speed"] = 39.0
+        doc = C.kit_configs(); doc["configs"][2]["lab"]["speed"] = 39.0
         bad = []; load_check_kit().check_configs(doc, bad)
         self.assertTrue(any("speed" in b for b in bad), bad)
         q3 = self.model(Q3)
         views = self.listing(q3)
         self.assertTrue(all(v["speed"] is None for v in views.values()))           # nothing measured here: no speed
-        key = C.serving_key(C.kit_configs()["configs"][0])
+        key = C.serving_key(C.kit_configs()["configs"][2])
         C.save_check(key, {"ok": True, "ctx": 131072, "ctx_held": 131072, "draft": False, "decode": 31.5, "decode_deep": 28.0,
                            "prompt": 402, "at": "2026-12-03 18:00", "minutes": 9.5})
         views = self.listing(q3)
@@ -119,7 +121,7 @@ class TestSavedConfigs(Scratch):
         self.assertTrue(mine["id"].startswith("my-"))
         views = self.listing()
         self.assertEqual((views["fastest"]["name"], views[mine["id"]]["builtin"], views[mine["id"]]["lab"]), ("Quick", False, None))
-        self.assertIn("error", C.delete("strong"))                                       # the kit's six: reset, not delete
+        self.assertIn("error", C.delete("strong"))                                       # the kit's own: reset, not delete
         self.assertEqual(C.delete(mine["id"]), {"deleted": mine["id"]})
         self.assertEqual(C.reset("fastest"), {"reset": "fastest"})
         self.assertEqual(json.load(open(C.MINE))["overrides"], {})
@@ -127,7 +129,7 @@ class TestSavedConfigs(Scratch):
         self.assertNotIn("error", r)
 
     def test_what_a_config_may_not_be(self):
-        base = C.kit_configs()["configs"][1]
+        base = C.kit_configs()["configs"][3]
         for change, word in (({"kv": "f16"}, "kv"), ({"kv": "q4_1"}, "kv"), ({"thinking": "huge"}, "thinking"), ({"ctx": 1000}, "ctx"),
                              ({"ctx": 131073}, "ctx"), ({"driver": "yes"}, "driver"), ({"model": "other.gguf"}, "model"),
                              ({"sampling": {"temperature": 5}}, "temperature"), ({"sampling": {"top_k": 1.5}}, "top_k"),
@@ -145,7 +147,7 @@ class TestSavedConfigs(Scratch):
         keys = {c["id"]: C.serving_key(c) for c in C.kit_configs()["configs"]}
         self.assertEqual(len({keys["fastest"], keys["strong"], keys["stronger"]}), 1)
         self.assertEqual(keys["uncensored-fast"], keys["uncensored-strong"])
-        self.assertEqual(len(set(keys.values())), 3)
+        self.assertEqual(len(set(keys.values())), 5)                       # + the two Qwen 4 sizes (12-07)
         q3 = self.model(Q3, draft=True)
         v = self.listing(q3)["fastest"]
         self.assertEqual({k: v["launch"][k] for k in ("engine", "kitEngine", "ctx", "draft", "kv", "thinking", "config", "driver", "port")},
@@ -173,7 +175,7 @@ class TestStrongestTuneFirst(Scratch):
             self.assertTrue(v["tune_first"]); self.assertIsNotNone(v["launch"])          # offered, with its launch drawn
             self.assertRegex(v["gate"], r"^Run tuning first.*131,072 tokens"); self.assertIn(v["gate"], v["problems"])
             self.assertIn("Run tuning first", C.launch("strongest")["error"])
-            self.assertEqual([c["gate"] for k, c in self.listing(iq4).items() if k != "strongest" and not c["tune_first"]], [None] * 5)
+            self.assertEqual([c["gate"] for k, c in self.listing(iq4).items() if k != "strongest" and not c["tune_first"]], [None] * 7)
             for rec, why in (({"ok": False, "ctx": 131072, "ctx_held": None, "note": "no context fit"}, "did not show it fitting"),
                              ({"ok": False, "ctx": 131072, "note": "did not finish within 30 minutes (stopped)"}, "within 30 minutes"),
                              ({"ok": True, "ctx": 131072, "ctx_held": 65536, "draft": False, "decode": 20.0}, "do not fit here")):
@@ -468,11 +470,11 @@ class TestTuneConfigs(Scratch):
         self.assertEqual(code, 0, out)
         checks = json.load(open(C.CHECKS))
         self.assertEqual(len(checks), 3)
-        rec = checks[C.serving_key(C.kit_configs()["configs"][0])]
+        rec = checks[C.serving_key(C.kit_configs()["configs"][2])]
         self.assertEqual(rec["configs"], ["Fastest", "Strong", "Stronger"])
         self.assertEqual((rec["ok"], rec["ctx_held"], rec["draft"], rec["draft_compare"]), (True, 131072, True, {"off": 38.0, "on": 42.0}))
         self.assertEqual((rec["decode"], rec["decode_deep"], rec["prompt"]), (42.0, 38.0, 410))
-        self.assertEqual(json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][4])]["draft_compare"], None)   # no draft model
+        self.assertEqual(json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][6])]["draft_compare"], None)   # no draft model
         events = [json.loads(l[3:]) for l in out.splitlines() if l.startswith("@@ ")]
         self.assertEqual(events[0]["event"], "plan"); self.assertEqual(len(events[0]["groups"]), 3)
         self.assertEqual(events[-1], {"event": "done", "minutes": events[-1]["minutes"], "ok": True})
@@ -485,7 +487,7 @@ class TestTuneConfigs(Scratch):
     def test_drafting_off_when_it_is_slower_and_a_step_down(self):
         q3 = self.model(Q3, draft=True)
         code, out = self.run_tune(ids=("strong",), models=(q3,), draft_tps=(30.0, 38.0), fails=(131072,))
-        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][1])]
+        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][3])]
         self.assertEqual((rec["draft"], rec["ctx_held"], rec["ok"]), (False, 65536, True))
         self.assertEqual([s[1] for s in self.starts], [131072, 131072, 131072, 65536])     # off, on, the fill, one step down
         self.assertIn("did not fit here", self.listing(q3)["strong"]["problems"][0])
@@ -501,7 +503,7 @@ class TestTuneConfigs(Scratch):
                 return real_hold(model, c, ctx, logdir, calibrated, after)
             es.enter_context(mock.patch.object(T, "poly_hold", hold))
             with contextlib.redirect_stdout(io.StringIO()): code = T.configs_main(["strong"])
-        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][1])]
+        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][3])]
         self.assertEqual((code, rec["ok"], rec["ctx_held"], rec["draft"]), (0, True, 131072, False))   # the full context, drafting off
         self.assertEqual(rec["draft_compare"], {"off": 38.0, "on": 42.0})
         self.assertEqual(self.listing(q3)["strong"]["lab"]["strength"], 43.6)                         # its own context: the reading stays
@@ -510,7 +512,7 @@ class TestTuneConfigs(Scratch):
         unc = self.model(UNC)
         with mock.patch.object(T, "CFG_CAP_S", 0.3):
             code, out = self.run_tune(ids=("uncensored-fast",), models=(unc,), block=True)
-        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][4])]
+        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][6])]
         self.assertEqual(code, 1)
         self.assertEqual((rec["ok"], rec["ctx_held"]), (False, None))
         self.assertIn("did not finish", rec["note"])                                       # not "does not fit"

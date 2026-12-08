@@ -230,11 +230,12 @@ def check(kit, fetch=False):
     return bad
 
 
-CONFIG_IDS = ("fastest", "strong", "stronger", "strongest", "uncensored-fast", "uncensored-strong")   # Kyle 12-03
+CONFIG_IDS = ("qwen4", "qwen4-light",                     # Kyle 12-07: Qwen 4 first, the recommended choice
+              "fastest", "strong", "stronger", "strongest", "uncensored-fast", "uncensored-strong")   # Kyle 12-03
 
 
 def check_configs(doc, bad):
-    """configs.json (the dashboard's saved configs): the six Kyle named, each valid for llm-configs.py (a kit model, a
+    """configs.json (the dashboard's saved configs): the eight Kyle named, Qwen 4's two first, each valid for llm-configs.py (a kit model, a
     thinking level, never 16-bit K/V, ...), a lab reading only as numbers with its problem count, and no speed of any
     kind (Kyle 12-03: the lab's speeds do not apply to another machine; only this machine's own tuning is shown)."""
     import importlib.util
@@ -257,6 +258,8 @@ def check_configs(doc, bad):
             bad.append(f"configs.json {c.get('id')}: has a speed field (only this machine's own tuning shows speeds)")
     if not any(c.get("id") == "strongest" and c.get("tune_first") is True for c in doc.get("configs") or []):
         bad.append("configs.json strongest: tune_first (Kyle 12-04: it starts only after tuning shows it fits here)")
+    if (doc.get("configs") or [{}])[0].get("model", "").startswith("Qwen4-35B-A3B-UD-IQ4_XS") is not True:
+        bad.append("configs.json: the first config is Qwen 4 UD-IQ4_XS, the recommended choice (Kyle 12-07)")
     if any(c.get("id") == "uncensored-strong" and c.get("lab") for c in doc.get("configs") or []):
         bad.append("configs.json uncensored-strong: the lab has no reading for it (never another config's number)")
 

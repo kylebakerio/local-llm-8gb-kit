@@ -15,10 +15,25 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
 ## What changed in this update
 
-- **The dashboard is the way in now.** Once LL-Dash is installed (`bash install-lldash.sh`, once, from a terminal), `llm-launch` starts it and opens it in the browser; the terminal menu is `llm-launch --menu`. Its left panel offers six **saved setups**, each a whole setup (model, thinking level, task driver on or off, context, K/V cache, drafting, sampling):
+- **Qwen 4 35B-A3B is the kit's first choice now.** On a laptop like this one (an 8 GB card, 16 GB of RAM) the lab found it faster than Inkling 2 Mini, with room for a longer context. It is first in the model list, in the download menu and in the dashboard's saved setups. Inkling 2 Mini and the other models stay available. It runs on PolyStrata (see *Models on PolyStrata*), in two sizes:
+
+  | Size | Download | In the lab, on a laptop like this one |
+  |---|---|---|
+  | **UD-IQ4_XS (recommended)** | 20.5 GB, plus 11.5 GB for its n-gram table | the higher-quality size; writes about 42 tokens/s, 33 after a 48K prompt; held 262,144 tokens |
+  | UD-IQ3_XXS (lighter) | 17.2 GB, plus the same n-gram table | with its own drafting on, about 48-51 tokens/s, 37 after a 48K prompt; held 262,144 tokens; reads about half as much from the SSD |
+
+  - Both sizes use the same n-gram table file. If you get the second size later, the launcher links the table you already have instead of downloading 11.5 GB again.
+  - **Which size suits this laptop:** `llm-tune --qwen4` measures both here (writing speed short and after a 48K prompt, and the largest context each holds). It recommends UD-IQ4_XS unless UD-IQ3_XXS writes at least 25% faster after the 48K prompt, or holds a larger context. The launcher then says which one it recommends, and why, beside each size.
+  - **More context:** Qwen 4 is built for up to 1,048,576 tokens. 131,072 is the default; the lab saw 262,144 hold. When you answer yes to *Use up to 262,144 tokens?*, the launcher offers to find the largest context that holds on this laptop (see *Measure your own card: llm-tune*).
+  - Part of Qwen 4 is read from the SSD as it runs: the answers are the same, only slower. Its server needs a little more RAM beside the model than the others, so the launcher leaves it 5 GB of your RAM setting instead of 3.
+- **PolyStrata is updated to v0.2.20-poly.12** (it runs Qwen 4 and fixes problems on small cards). After this update the launcher offers to run `setup.sh` once, which updates it (or run `bash install-polystrata.sh`). Until then the models on PolyStrata wait for it.
+- **`llm-tune` finds the largest context by itself.** Before, it tried 262,144, 196,608, 131,072 and 65,536 only. Now, when you ask for it, it starts from what this laptop's free GPU memory and RAM suggest, tries the model's own maximum, and narrows down to the largest that holds, within a time limit it states first (at most 2 hours per model). The quick check it runs by default is unchanged.
+- **The dashboard is the way in now.** Once LL-Dash is installed (`bash install-lldash.sh`, once, from a terminal), `llm-launch` starts it and opens it in the browser; the terminal menu is `llm-launch --menu`. Its left panel offers eight **saved setups**, each a whole setup (model, thinking level, task driver on or off, context, K/V cache, drafting, sampling):
 
   | Setup | Model | Thinking | opencode |
   |---|---|---|---|
+  | Qwen 4 (recommended) | Qwen 4 35B-A3B UD-IQ4_XS | its own (high) | task driver |
+  | Qwen 4 (lighter) | Qwen 4 35B-A3B UD-IQ3_XXS | its own (high) | task driver |
   | Fastest | Inkling 2 Mini UD-Q3_K_XL | balanced 0.4 | plain (no system prompt, no task driver) |
   | Strong | Inkling 2 Mini UD-Q3_K_XL | balanced 0.4 | task driver v4.3-2 + v1.3 prompt |
   | Stronger | Inkling 2 Mini UD-Q3_K_XL | high 0.9 | task driver |
@@ -71,7 +86,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 - **The highest quality that fits is the default.** For a model offered in several sizes, the download menu recommends the biggest whose experts fit the RAM you allowed; a smaller size says *smaller and faster, a little less accurate*. PolyStrata's small-card settings, which make writing faster but change the answers a little, are offered as *faster, lower quality, not recommended*, and are off by default.
 - **Drafting is on by default where it is not slower.** MTP and the draft models make writing faster. The launcher now turns them on by default, with the context that fits beside them. Off, with room for more context, is the other choice, and your answer is remembered. Each question says what was measured: *measured faster*, *measured slower*, or *not measured yet*.
   - Off by default: Bonsai 2.5 27B (both files), whose MTP leaves half the context (see below); Bonsai 2 9B's `PQ2_0-MTP` file, which read the prompt slower with MTP on (1,403 against 1,729 tokens/s); the EXL3 model, whose 40K prompt took longer with MTP on (105.4 against 103.2 s) and whose head cuts its context to about 25,600 from 43,008; Ornith 1.5 35B-A3B and Gemma 4 26B-A4B, whose drafting measured slower for short prompts and about even after 24K; Inkling 2 Mini, whose draft model measured about 8% slower (and does not fit beside 262,144 tokens, only 131,072); and Qwen3.8-27B UD-IQ1_S, whose separate MTP head leaves 16,384 tokens of context on 8 GB. UD-IQ1_M's head does not fit at all, so MTP is not offered for it.
-  - On by default: Qwen 3.6 (PolyStrata) and Ornith 1.5 9B (not measured yet).
+  - On by default: Qwen 3.6 and Qwen 4 UD-IQ3_XXS (PolyStrata), and Ornith 1.5 9B (not measured yet).
   - Drafting on with a smaller context is a default under test. It goes if it costs answer quality or total time.
 - **New contexts, measured in the calibrated limit.** Bonsai 2.5 27B now gets 97,280 tokens with MTP off (the laptop itself held 100,352). With MTP on it gets 50,176, also measured there. The Qwen3.8-27B 1-bit files get 84,992 (UD-IQ1_S) and 57,344 (UD-IQ1_M). The EXL3 model gets 43,008 with MTP off and an estimated 25,600 with it on.
 - **The model list says a line about each model:** what it is good at and what to expect, from our tests so far.
@@ -255,18 +270,19 @@ Plan first and interactive each replace the prompt's *Questions* section with th
 
 ### Models on PolyStrata (mixture of experts; experimental)
 
-Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mixture-of-experts models. Each layer holds many small "experts", and only a few of them run for each word. These models are bigger than the card, so the experts the GPU has no room for stay in system RAM and run on the CPU. The kit runs them on **PolyStrata** (github.com/simplexai-labs/PolyStrata), an engine built for this, instead of llama.cpp. **It is experimental:** our tests of these models on it are still running.
+Qwen 4 35B-A3B (the kit's first choice), Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mixture-of-experts models. Each layer holds many small "experts", and only a few of them run for each word. These models are bigger than the card, so the experts the GPU has no room for stay in system RAM and run on the CPU. The kit runs them on **PolyStrata** (github.com/simplexai-labs/PolyStrata), an engine built for this, instead of llama.cpp. **It is experimental:** our tests of these models on it are still running.
 
 **Install it:** `bash install-polystrata.sh`, or say yes when `setup.sh` asks.
-- It installs into `~/polystrata` only, with no sudo: PolyStrata v0.2.20-poly.6, its ready-made engine, and Python 3.12 with its packages. Every download is checked against its published checksum.
+- It installs into `~/polystrata` only, with no sudo: PolyStrata v0.2.20-poly.12, its ready-made engine, and Python 3.12 with its packages. Every download is checked against its published checksum.
 - **It needs NVIDIA driver 580 or newer** (CUDA 13). `nvidia-smi` shows yours. The installer checks that first and says so if it is older; see step 2 above to update it.
 - About 0.6 GB to download, about 1 GB on disk.
-- PolyStrata's engine was built on Ubuntu 22.04, the system Pop!_OS 22.04 is based on. We checked that the engine, its CUDA libraries and its Python packages install and start on Pop!_OS 22.04. It has not yet run a model on an NVIDIA card through this kit.
+- PolyStrata's engine was built on Ubuntu 22.04, the system Pop!_OS 22.04 is based on. We checked that the engine, its CUDA libraries and its Python packages install and start on Pop!_OS 22.04.
 
-**The files.** The download menu has three sizes of each model. It recommends the one PolyStrata's own installer picks for an 8 GB card and 16 GB of RAM:
+**The files.** The download menu has three sizes of each model (two of Qwen 4). It recommends the one PolyStrata's own installer picks for an 8 GB card and 16 GB of RAM (for Qwen 4: UD-IQ4_XS, unless `llm-tune --qwen4` picks the other size on this laptop):
 
 | Model | Recommended file | Download | Context the launcher suggests |
 |---|---|---|---|
+| Qwen 4 35B-A3B | UD-IQ4_XS (or UD-IQ3_XXS, the lighter size) | 20.5 GB (17.2 GB), plus 11.5 GB for the n-gram table both sizes share | 131,072; up to 262,144 (measured by the lab); `llm-tune` can find more (the model's maximum is 1,048,576) |
 | Qwen 3.6 35B-A3B | UD-Q2_K_XL | 12.6 GB | 131,072; up to 262,144 (measured by the lab) |
 | Ornith 1.5 35B-A3B | APEX-I-MINI | 14.4 GB | 131,072; up to 262,144 (measured by the lab) |
 | Gemma 4 26B-A4B | UD-Q3_K_M | 12.7 GB, plus 0.5 GB for its draft model | 131,072; up to 262,144 (measured by the lab) |
@@ -283,23 +299,24 @@ Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B and Inkling 2 Mini are mix
 - *How much of the RAM may it use?* More RAM makes it faster, but leaves less for your other programs.
 - It suggests all of the RAM but 3.5 GB (a fifth on a bigger machine), which leaves room for the desktop, opencode and a browser. On a 16 GB laptop that is about 11.8 GB.
 - It remembers the answer. To change it: `llm-launch --ram`.
-- PolyStrata chooses by itself how much RAM to hold for the experts the GPU has no room for. Your answer is a ceiling: when PolyStrata would hold more than it, less about 3 GB for its server, the launcher caps it there. That 3 GB is our estimate.
+- PolyStrata chooses by itself how much RAM to hold for the experts the GPU has no room for. Your answer is a ceiling: when PolyStrata would hold more than it, less about 3 GB for its server, the launcher caps it there. That 3 GB is our estimate. For Qwen 4 it is 5 GB, as measured: with 11 GB allowed, 8 GB for its experts was too much once a long prompt came in, 6 GB held.
 - If less RAM is free than you allowed, the launcher says so before starting. Close the web browser and other large programs first.
 
 **Settings, at full quality by default:**
 - **K/V cache:** 8 bits: q8_0, or for Gemma 4 the same rule in PolyStrata's own layout. Never the full-size fp16 cache. PolyStrata offers no smaller one for these models, and at these contexts none is needed.
-- **Drafting:** Qwen 3.6 and Ornith carry their draft block in the model file; Gemma 4 and Inkling 2 Mini come with a draft model, downloaded with them. Off means no draft model or draft block. For Ornith and Gemma 4, PolyStrata's own guessing from text already in the conversation (prompt lookup), which never changes the answer, still runs with it off.
+- **Drafting:** Qwen 4, Qwen 3.6 and Ornith carry their draft block in the model file; Gemma 4 and Inkling 2 Mini come with a draft model, downloaded with them. Off means no draft model or draft block. For Ornith and Gemma 4, PolyStrata's own guessing from text already in the conversation (prompt lookup), which never changes the answer, still runs with it off.
   - On by default for Qwen 3.6, which wrote 130 tokens/s with it against 90 without on the lab's 8 GB laptop.
+  - Qwen 4: on by default for UD-IQ3_XXS, which wrote 48-51 tokens/s with it against 43-48 without (37 against 35 after a 48K prompt); off by default for UD-IQ4_XS, where it was about the same (39 against 42 short, 36 against 33 after 48K). PolyStrata's own guessing from the conversation still runs with it off.
   - Off by default for Ornith and Gemma 4: with it on, both wrote slower for short prompts and about even after 24K. Ornith wrote 67.9 tokens/s with it against 72.9 without for short prompts, and 60.3 against 59.3 after 24K; Gemma 4 wrote 23.8 against 27.0, and 18.3 against 18.4. On is the other choice, and the question gives these numbers. Both held 262,144 tokens with drafting on, so drafting does not limit their context.
   - Off by default for Inkling 2 Mini: its draft model made it about 8% slower there. With it, 131,072 tokens fit but 262,144 does not, so with drafting on its context is 131,072. With drafting on, at 131,072 tokens, it solved 8 of the 16 problems in the lab's tests; with drafting off, 9 of 16 at 131,072 and 18 of 31 at 262,144.
   - If PolyStrata does not start with drafting on, the launcher suggests it off for the next try.
 - **Small-card settings:** for an 8 GB card, PolyStrata's own setup turns on settings that make writing faster but change the answers a little. For Qwen 3.6 it leaves out some of a word's experts; for Inkling 2 Mini it also stores some numbers more coarsely. The launcher asks, marks them *faster, lower quality, not recommended*, and the default is no.
 - **Sampling:** the makers' values, written into PolyStrata's settings (the table under *Coding tests*). Inkling 2 Mini's top-k of 0 means no limit; PolyStrata's engine applies its own limit of 64.
-- **Thinking (Inkling 2 Mini only):** how much the model thinks before it answers. The launcher asks, after the context: low 0.2, balanced 0.4 (default, as tested), medium 0.7, high 0.9 (the model's own default) or max 0.99 (slowest, most tokens). Your answer is remembered, and Enter keeps it; `llm-launch --thinking LEVEL` starts with that level and keeps it as the default. Higher levels took several times more tokens for little or no gain in our tests. Every level, balanced included, is written into its settings as `reasoning_effort`, so balanced means 0.4 on every file, as in our tests. Other models have no such setting and are not asked.
+- **Thinking:** Qwen 4 thinks at its own default level, high, as in the lab's tests; the launcher does not ask. **Inkling 2 Mini:** how much the model thinks before it answers. The launcher asks, after the context: low 0.2, balanced 0.4 (default, as tested), medium 0.7, high 0.9 (the model's own default) or max 0.99 (slowest, most tokens). Your answer is remembered, and Enter keeps it; `llm-launch --thinking LEVEL` starts with that level and keeps it as the default. Higher levels took several times more tokens for little or no gain in our tests. Every level, balanced included, is written into its settings as `reasoning_effort`, so balanced means 0.4 on every file, as in our tests. Other models have no such setting and are not asked.
 - PolyStrata's `answer_room` setting is off, as in the lab's runs.
 - **A start check:** once the model has loaded, the launcher reads PolyStrata's own line on how many of the model's experts went to the GPU. If none did, or the line is missing, it stops with a message instead of letting the model run very slowly on the CPU.
 
-**Measuring them on this laptop:** `llm-tune` checks each PolyStrata model with the settings the launcher gives it. PolyStrata starts at any context and only fails when a request grows past what fits, so the check fills the context with one long prompt, then sends two shorter requests, and the context holds only if all three are answered. It checks the model's default context, 131,072 tokens, then 65,536 only if that does not hold. At 131,072 the long prompt takes about 7 minutes of reading at the lab's speed (about 330 tokens a second; this laptop may differ), and it shows how long it has run. It asks first whether to check the larger contexts too (*Also measure up to 262,144 tokens?*: 262,144, then 196,608, 131,072 and 65,536, stopping at the first that holds; about 13 minutes for 262,144), and it checks them anyway for a model where you answered yes to *Use up to 262,144 tokens?* in the launcher. It also measures writing speed for a short prompt and after about 24,000 tokens. The launcher then proposes 131,072, or less if only less held here (and says so), and offers the larger context where it held.
+**Measuring them on this laptop:** `llm-tune` checks each PolyStrata model with the settings the launcher gives it. PolyStrata starts at any context and only fails when a request grows past what fits, so the check fills the context with one long prompt, then sends two shorter requests, and the context holds only if all three are answered. It checks the model's default context, 131,072 tokens, then 65,536 only if that does not hold. At 131,072 the long prompt takes about 3 to 7 minutes of reading (about 330 to 740 tokens a second in the lab; this laptop may differ), and it shows how long it has run. It asks first whether to find the largest context too (*Also find the largest context?*; see *Measure your own card: llm-tune*), and it does so anyway for a model where you answered yes to *Use up to 262,144 tokens?* in the launcher. It also measures writing speed for a short prompt and after about 24,000 tokens. The launcher then proposes 131,072, or less if only less held here (and says so), and offers the larger context where it held.
 
 **In LL-Dash:** its Simple launcher starts these models too, through this kit's `lldash-serve`, which starts them exactly as the launcher does (the same run config, RAM budget and checks; Inkling's thinking level from the same five, balanced by default). `llm-launch --attach` works with them when the dashboard started one of its saved setups (it reads which one runs); **not covered yet:** attaching to one started from a launch profile, and images.
 
@@ -349,7 +366,18 @@ llm-tune --speed        # the speed test only, at the context the fit test found
 llm-tune --redo         # measure again what was measured before
 llm-tune --one          # pick one model and its settings (MTP, images on the CPU or the GPU)
 llm-tune --fit --one    # they combine
+llm-tune --max-context  # also find the largest context each model on PolyStrata holds here (at most 2 hours per model)
+llm-tune --qwen4        # compare the two Qwen 4 sizes here and pick the one the launcher recommends
 ```
+
+**The largest context (models on PolyStrata).** A model's file says how much context it was built for: Qwen 4, 1,048,576 tokens. How much of that fits depends on the laptop: the attention cache grows with the context and lives in GPU memory. When you ask for it (`--max-context`, or yes to *Also find the largest context?* or to *Use up to ... tokens?* in the launcher), `llm-tune` searches:
+1. It starts at an estimate: what the lab saw hold on a card and RAM like this laptop's, less if this laptop has less GPU memory free, and only the default if little RAM is free.
+2. If that holds, it tries the model's maximum.
+3. Then it halves the gap between the largest context that held and the smallest that did not, until they are 32,768 tokens apart (65,536 above 262,144).
+4. Each try fills the context with one long prompt; at 1,048,576 that is close to an hour. It stops at its time limit (2 hours per model) and says which range it did not try.
+It tells you each step as it goes. The launcher then offers the largest context that held.
+
+**Which Qwen 4 size.** `llm-tune --qwen4` (also offered when you run `llm-tune` with a Qwen 4 file here) measures each size you have: how fast it writes on short answers and after a 48K prompt, and the largest context it holds. It recommends **UD-IQ4_XS** (the higher-quality size) **unless UD-IQ3_XXS writes at least 25% faster after the 48K prompt, or holds a larger context**, and says why. The launcher shows that recommendation beside each size. About 20 minutes per size, plus the context search.
 
 It lists what it will measure and roughly how long that takes, asks once, then runs on its own. A model that does not fit at all is recorded as such.
 
@@ -362,7 +390,7 @@ It lists what it will measure and roughly how long that takes, asks once, then r
 
 Most of the time goes into reading long prompts. Rough times per model and setting:
 - Bonsai and the 9B models: fit 5 to 15 minutes, speed 10 to 15.
-- The models on PolyStrata: about 9 minutes to check 131,072 tokens, about 15 for 262,144 when you chose it or ask for it (and more for each smaller context it has to try), plus a few minutes for speed. They are measured with the launcher's settings for them (see *Models on PolyStrata*).
+- The models on PolyStrata: about 9 minutes to check 131,072 tokens (and more if it has to try 65,536), plus a few minutes for speed; the search for the largest context takes from 15 minutes to its 2-hour limit per model. They are measured with the launcher's settings for them (see *Models on PolyStrata*).
 
 Measuring everything can take several hours. Keep the laptop plugged in. `Ctrl-C` stops it, and the model server with it; finished measurements stay saved.
 

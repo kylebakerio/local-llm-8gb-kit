@@ -5,12 +5,13 @@ browser. Keep that terminal open: closing it (or Ctrl-C) stops the dashboard
 and any model it started. Command not found? Open a new terminal, or run
 `source ~/.bashrc`. The old terminal menu is still there: `llm-launch --menu`.
 
-**Pick a setup** in the dashboard and press Start: **Fastest** (quick
-questions), **Strong** (everyday coding), **Stronger** (harder jobs, much
-slower), **Strongest** (a 15.7 GB download; it starts once tuning shows it
-fits this laptop), **Uncensored (fast)** and **Uncensored (strong)** (for
-what the others refuse). "Tune all setups" measures their speed here.
-Updates: llm-launch asks at each start, or press "Check for updates".
+**Pick a setup** in the dashboard and press Start. New, the first choice:
+**Qwen 4 (recommended)** (faster, more context) and **Qwen 4 (lighter)**.
+Also: **Fastest** (quick questions), **Strong** (everyday coding),
+**Stronger** (harder jobs, much slower), **Strongest** (a 15.7 GB download;
+it starts once tuning shows it fits this laptop), and **Uncensored (fast)**
+and **Uncensored (strong)** (for what the others refuse). "Tune all setups"
+measures their speed here. Updates: llm-launch asks, or "Check for updates".
 
 **Code on a project:** start a setup, then run `llm-launch --attach` in your
 project folder, or use an agent chat in the dashboard (turn them on once in

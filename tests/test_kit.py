@@ -658,7 +658,7 @@ class TestBuildPin(unittest.TestCase):
         self.assertIn(f'else cu=12.4; sha={self.SHA["12.4"]}; fi', s)
         self.assertIn('releases/download/$PRISM/$t', s)
         self.assertNotIn("12178", s)
-        with open(os.path.join(KIT, "kit.json")) as f: self.assertEqual(json.load(f)["setup_version"], 4)   # 4: the mainline engine step
+        with open(os.path.join(KIT, "kit.json")) as f: self.assertEqual(json.load(f)["setup_version"], 5)   # 4: the mainline engine step; 5: PolyStrata v0.2.20-poly.12 (12-07)
 
     def test_the_readme_install_steps_match(self):
         r = self.read("README.md")
@@ -1031,7 +1031,8 @@ class TestPolyStrata(unittest.TestCase):
         return {"path": p, "name": name, "size": 1, "dir": self.t, "repo": "x"}
 
     def test_the_downloads_are_setups_pins_and_only_moe_files_run_there(self):
-        ds = [d for d in L.DOWNLOADS if d.get("needs") == "polystrata" and not L.POLY[d["files"][0][0]].get("experimental")]
+        q4 = lambda n: L.POLY[n]["family"] == L.QWEN4_FAMILY                 # Qwen 4: its own test (TestQwen4First)
+        ds = [d for d in L.DOWNLOADS if d.get("needs") == "polystrata" and not L.POLY[d["files"][0][0]].get("experimental") and not q4(d["files"][0][0])]
         self.assertEqual(len(ds), 12)                                         # setup's pins (the experimental extra: its own test)
         for d in ds:
             name, size, sha = d["files"][0]
@@ -1045,7 +1046,7 @@ class TestPolyStrata(unittest.TestCase):
                 self.assertEqual(d["files"][1][1:], (461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"))
             self.assertIn(name, L.POLY)
             if name in self.SHA: self.assertEqual(sha, self.SHA[name])
-        self.assertEqual(sorted(n for n in L.POLY if not L.POLY[n].get("experimental")), sorted(d["files"][0][0] for d in ds))
+        self.assertEqual(sorted(n for n in L.POLY if not L.POLY[n].get("experimental") and not q4(n)), sorted(d["files"][0][0] for d in ds))
         for old, new in L.OLD_MOE.items():
             self.assertNotIn(old, [d["files"][0][0] for d in L.DOWNLOADS]); self.assertIn(new, L.POLY)
         self.assertEqual(L.engine_of({"name": "Inkling-2-Mini-UD-Q3_K_XL.gguf"}), "polystrata")
@@ -1073,7 +1074,7 @@ class TestPolyStrata(unittest.TestCase):
             self.assertEqual(got, [])                                          # PolyStrata not installed: not offered
             self.install()
             L.offer_new_downloads(st)
-        self.assertEqual(sorted(got), sorted(self.PICKS.values()))
+        self.assertEqual(sorted(got), sorted(list(self.PICKS.values()) + ["Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"]))   # Qwen 4: its recommended size
         self.assertEqual([L.download_advice(d, st)[:12] for d in L.DOWNLOADS if d["files"][0][0] in self.PICKS.values()], ["recommended:"] * 4)
 
     def test_the_run_config_is_full_quality_with_explicit_sampling(self):
@@ -1116,8 +1117,8 @@ class TestPolyStrata(unittest.TestCase):
                          (131072, "measured", 262144, 131072, "q8_0", True))
         self.assertIn("| Inkling 2 Mini | UD-Q3_K_XL | 13.6 GB, plus 0.4 GB for its draft model | 131,072; up to 262,144 with drafting off (measured by the lab) |",
                       open(os.path.join(KIT, "README.md")).read())
-        for name, info in L.POLY.items():
-            self.assertEqual(info["draft_default"], name.startswith("Qwen3.6"), name)        # Kyle: never on where it measured slower
+        for name, info in L.POLY.items():                                                 # Kyle: never on where it measured slower
+            self.assertEqual(info["draft_default"], name.startswith(("Qwen3.6", "Qwen4-35B-A3B-UD-IQ3_XXS")), name)
         # slower with it on for short prompts, about even after 24K (on was a little faster there for Ornith)
         self.assertEqual(L.POLY["Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"]["draft_note"],
                          "slower with it on for short prompts (67.9 vs 72.9 tokens/s), about even after 24K (60.3 vs 59.3)")
@@ -1127,11 +1128,12 @@ class TestPolyStrata(unittest.TestCase):
         self.assertNotIn("both measured slower with it on", r)
         self.assertIn("Off means no draft model or draft block", r)                    # PolyStrata's own prompt-lookup guessing stays
         self.assertIn("about even after 24K", r)
-        self.assertEqual(sorted(i["family"] for i in L.POLY.values() if i.get("lookup")), ["Gemma 4 26B-A4B"] * 3 + ["Ornith 1.5 35B-A3B"] * 3)
+        self.assertEqual(sorted(i["family"] for i in L.POLY.values() if i.get("lookup")),
+                         ["Gemma 4 26B-A4B"] * 3 + ["Ornith 1.5 35B-A3B"] * 3 + ["Qwen 4 35B-A3B"] * 2)
         # measured holding 262,144 (with drafting on) on a card and RAM like the laptop's: the picks; the other sizes not yet.
         # The default: 131,072 (Kyle 11-28, latest); 262,144 the larger choice where it held
         for name, info in L.POLY.items():
-            if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf") or name.startswith("Qwen3.6"):
+            if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf") or name.startswith(("Qwen3.6", "Qwen4-35B-A3B")):
                 self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max"), info.get("ctx_max_draft")), (131072, "measured", 262144, None), name)
             elif not name.startswith("Inkling-2-Mini-UD-Q3") and not info.get("experimental"):
                 self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max")), (65536, "default", None), name)
@@ -1268,12 +1270,13 @@ class TestPolyStrata(unittest.TestCase):
 
     def test_the_installer_pins_and_checks_the_driver(self):
         sh = open(os.path.join(KIT, "install-polystrata.sh")).read()
-        for pin in ("COMMIT=ce7010d6cd1e15e6defed027360fd49de9afb246", "ENGINE=strata-poly-linux-x64-cuda13-a5588664228fc21e.tar.gz",
-                    "ENGINE_SHA=bff503d7faf7b9fe4d0ddf03024813a2cc40a66f3b5dffa96ee11a02b1dd4fec", "UV_SHA=c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
+        for pin in ("COMMIT=461eeedf3863208539302fe731624cfc2dbfd16e", "ENGINE=strata-poly-linux-x64-cuda13-7c16e2d38bef8f3b.tar.gz",   # v0.2.20-poly.12
+                    "ENGINE_URL=$REPO/releases/download/v0.2.20-poly.12/$ENGINE",
+                    "ENGINE_SHA=ab51d2677c1d518257a7ab624649d1370028f5e951fb27f3da0eebd3a3189e74", "UV_SHA=c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
                     "--require-hashes --no-deps -r \"$KIT/polystrata/requirements.txt\""):
             self.assertIn(pin, sh)
         self.assertIn('bash "$KIT/install-polystrata.sh" --from-setup', open(os.path.join(KIT, "setup.sh")).read())
-        self.assertTrue(L.POLY_STAMP_PREFIX.startswith("polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"))
+        self.assertTrue(L.POLY_STAMP_PREFIX.startswith("polystrata 461eeedf3863208539302fe731624cfc2dbfd16e engine 7c16e2d38bef8f3b"))
         req = [l for l in open(os.path.join(KIT, "polystrata", "requirements.txt")) if l.strip() and not l.startswith("#")]
         self.assertTrue(all("--hash=sha256:" in l for l in req))
         self.assertTrue(any(l.startswith("nvidia-cublas==13.0.2.14 ") for l in req) and any(l.startswith("nvidia-cuda-runtime==13.0.96 ") for l in req))
@@ -1296,7 +1299,8 @@ class TestPolyStrata(unittest.TestCase):
             **{f"Ornith-1.5-35B-A3B-APEX-MTP-I-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("Mini", "Compact", "Quality")},
             **{f"gemma-4-26B-A4B-it-{q}.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 64} for q in ("UD-Q2_K_XL", "UD-Q3_K_M", "UD-Q4_K_M")},
             **{f"Inkling-2-Mini-{q}.gguf": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0} for q in ("UD-Q2_K_XL", "UD-Q3_K_XL", "UD-Q4_K_XL", "UD-IQ4_XS")},
-            "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf": {"temperature": 1.0}}    # AtomicChat's file: temp only (11-28); the rest as stock Inkling
+            "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf": {"temperature": 1.0},    # AtomicChat's file: temp only (11-28); the rest as stock Inkling
+            **{f"Qwen4-35B-A3B-{q}-00001-of-00002.gguf": {"temperature": 1.0, "top_p": 0.95, "top_k": 20} for q in ("UD-IQ4_XS", "UD-IQ3_XXS")}}   # (12-07)
 
     def test_the_sampling_is_the_files_own(self):
         self.assertEqual(sorted(self.GGUF), sorted(L.POLY))
@@ -1361,9 +1365,10 @@ class TestThinkingLevel(unittest.TestCase):
         c = L.poly_default_config({"ram_budget_mib": 12032}, self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"))   # llm-tune's: balanced
         self.assertNotIn("thinking", c)
         self.assertEqual(L.poly_config(self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf"), dict(c, ctx=131072), 8090, "/p", "/p/l")["reasoning_effort"], 0.4)
-        for name, info in L.POLY.items():                                                    # the other models: never written
+        for name, info in L.POLY.items():          # the other models: never a level; Qwen 4: its fixed effort ("high", 12-07)
             if not info.get("thinking"):
-                self.assertNotIn("reasoning_effort", L.poly_config(self.model(name), self.C, 8090, "/p", "/p/l"), name)
+                self.assertEqual(L.poly_config(self.model(name), self.C, 8090, "/p", "/p/l").get("reasoning_effort"), info.get("effort"), name)
+        self.assertEqual(sorted(n for n, i in L.POLY.items() if i.get("effort")), sorted(n for n in L.POLY if n.startswith("Qwen4-35B-A3B")))
         self.assertNotIn("thinking", L.poly_tune_key(False) + L.poly_tune_key(True, True))    # saved contexts and measurements keep their keys
 
     def test_only_inkling_is_asked_and_only_inkling_gets_it(self):
@@ -1378,7 +1383,7 @@ class TestThinkingLevel(unittest.TestCase):
             self.assertEqual(c["thinking"], "max" if ink else None, name)
             self.assertNotIn("thinking", c["key"])                                    # saved contexts keep their keys
             cfg = L.poly_config(m, dict(c, thinking="max"), 8090, "/p/pack", "/p/log")   # a saved level never reaches another model
-            self.assertEqual(cfg.get("reasoning_effort"), 0.99 if ink else None, name)
+            self.assertEqual(cfg.get("reasoning_effort"), 0.99 if ink else L.POLY[name].get("effort"), name)
             if ink: self.assertLess([q for q, d in asked].index("Context"), [q for q, d in asked].index("Thinking"))   # asked after the context
         for name in ("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", "Qwen3.8-27B-UD-IQ1_S.gguf"):     # llama.cpp models: no such question
             self.assertNotIn(name, L.POLY)
@@ -1763,9 +1768,10 @@ class TestTunePolyStrata(unittest.TestCase):
     """llm-tune measures the PolyStrata models too (until 11-28 it skipped them): the kit's exact launch config, the lab's
     hold (a prompt filling int(ctx * 0.97) - 600 tokens, then 2,048, then min(32,768, ctx / 3), each writing a few tokens;
     it holds only if all three answer and the server stays up) from the model's default context down (Kyle 11-28,
-    latest: 131,072, then 65,536), stopping at the first that holds; 262,144 -> 196,608 -> 131,072 -> 65,536 when asked
-    first, or when 262,144 was chosen in the launcher. A context that does not fit only fails when a request grows (HTTP 400, no VRAM for
-    the attention cache): starting is not enough. Saved where the launcher reads it."""
+    latest: 131,072, then 65,536), stopping at the first that holds; the search for the largest context (Kyle 12-07)
+    when asked first (--max-context), or when the larger context was chosen in the launcher. A context that does not fit
+    only fails when a request grows (HTTP 400, no VRAM for the attention cache): starting is not enough. Saved where the
+    launcher reads it."""
     INK = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
 
     def setUp(self):
@@ -1800,9 +1806,10 @@ class TestTunePolyStrata(unittest.TestCase):
             def poll(self): return 1 if self.ended else None
         def start_poly(model, c, port, log):
             p = P(c["ctx"]); test.starts.append((c["ctx"], c["mtp"], c.get("experts_mib"), c["kv"])); return p, ["argv"]
+        bad = fails if callable(fails) else (lambda ctx: ctx in fails)
         def ask(n, max_tokens, offset=0, progress=None):
             p = T.CURRENT[0]; test.asks.append((p.ctx, n, max_tokens))
-            if p.ctx in fails and n > 30000:
+            if bad(p.ctx) and n > 30000:
                 raise T.PolyError("HTTP 400: invalid request: no VRAM for the attention cache (8 MiB more)", kind="vram")
             if p.ctx in ends and n > 30000: p.ended = True
             if n > 0.9 * p.ctx and overflow.get(p.ctx):
@@ -1813,7 +1820,16 @@ class TestTunePolyStrata(unittest.TestCase):
         return [mock.patch.object(L, "start_poly", start_poly), mock.patch.object(L, "wait_ready", lambda *a, **k: True),
                 mock.patch.object(L, "wait_loaded", lambda *a, **k: True), mock.patch.object(L, "poly_gpu_ok", lambda log, wait_s=None: gpu),
                 mock.patch.object(L, "stop_server", lambda p: test.stopped.append(p)), mock.patch.object(T, "poly_ask", ask),
-                mock.patch.object(T, "poly_calibrate", lambda: None), mock.patch.object(T.time, "sleep", lambda s: None)]
+                mock.patch.object(T, "poly_calibrate", lambda: None), mock.patch.object(T.time, "sleep", lambda s: None),
+                mock.patch.object(T, "mem", lambda idx: (100, 7790)), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 12000, "MemTotal": 15770})]
+
+    def run_search(self, name=INK, native=262144, budget_min=None, **kw):
+        m = self.model(name, native=native)
+        c = {"engine": "polystrata", "mtp": False, "draft_path": None, "small_card": False, "kv": "q8_0", "experts_mib": None, "key": "engine=polystrata,draft=off"}
+        import contextlib
+        with contextlib.ExitStack() as es:
+            for x in self.fake(**kw): es.enter_context(x)
+            with mock.patch("builtins.print"): return T.poly_search(m, c, self.t, budget_min=budget_min)
 
     def run_fit(self, higher=False, name=INK, **kw):
         m = self.model(name)
@@ -1823,21 +1839,81 @@ class TestTunePolyStrata(unittest.TestCase):
             for x in self.fake(**kw): es.enter_context(x)
             with mock.patch("builtins.print"): return T.poly_fit(m, c, self.t, higher=higher)
 
-    def test_the_ladder_stops_at_the_first_context_that_holds(self):
+    def test_the_quick_check_is_the_default_then_one_step_down(self):
         held, tried, note = self.run_fit()
         self.assertEqual((held, [t["ctx"] for t in tried]), (131072, [131072]))          # by default: its default, 131,072
         self.assertEqual(self.starts[0], (131072, False, None, "q8_0"))                   # the kit's launch config
+        self.assertEqual([a for a in self.asks if a[0] == 131072],
+                         [(131072, int(131072 * 0.97) - 600, 32), (131072, 2048, 64), (131072, min(32768, 131072 // 3), 64)])
         held, tried, note = self.run_fit(fails=(131072,))
         self.assertEqual((held, [t["ctx"] for t in tried]), (65536, [131072, 65536]))
+        self.assertIn("attention cache", tried[0]["error"])
+        self.assertEqual(len(self.stopped), 2)                                            # its own engine, each time
         held, tried, note = self.run_fit(name="Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf")
         self.assertEqual((held, [t["ctx"] for t in tried]), (131072, [131072]))
-        held, tried, note = self.run_fit(higher=True, fails=(262144,))                 # asked for the larger ones
-        self.assertEqual(held, 196608)
-        self.assertEqual([t["ctx"] for t in tried], [262144, 196608])                    # 131,072 is never tried
-        self.assertIn("attention cache", tried[0]["error"])
-        self.assertEqual([a for a in self.asks if a[0] == 196608],
-                         [(196608, int(196608 * 0.97) - 600, 32), (196608, 2048, 64), (196608, min(32768, 196608 // 3), 64)])
-        self.assertEqual(len(self.stopped), 2)                                            # its own engine, each time
+        self.assertFalse(hasattr(T, "POLY_LADDER_HIGH"))                                  # no fixed 262K / 196K / 131K / 65K ladder (Kyle 12-07)
+
+    Q4 = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+
+    def test_the_search_finds_the_largest_context_up_to_the_models_own_maximum(self):
+        """Kyle 12-07: Qwen 4 is built for 1,048,576 tokens; the search starts at the estimate (the lab's 262,144 on a
+        laptop like the lab's), tries the maximum once that holds, then halves the range to 65,536 above 262,144."""
+        held, tried, note, sm = self.run_search(name=self.Q4, native=1048576, fails=lambda ctx: ctx > 700000)
+        self.assertEqual([t["ctx"] for t in tried], [262144, 1048576, 655360, 851968, 720896])
+        self.assertEqual((held, sm["lo"], sm["hi"], sm["native"], sm["done"]), (655360, 655360, 720896, 1048576, True))
+        held, tried, note, sm = self.run_search(name=self.Q4, native=1048576)               # the maximum holds: two prompts
+        self.assertEqual(([t["ctx"] for t in tried], held, sm["done"]), ([262144, 1048576], 1048576, True))
+        held, tried, note, sm = self.run_search(native=262144, fails=(262144,))            # Inkling: from 262,144 down, then up
+        self.assertEqual([t["ctx"] for t in tried], [262144, 131072, 196608, 229376])
+        self.assertEqual((held, sm["hi"], sm["done"]), (229376, 262144, True))              # to 32,768 at and below 262,144
+        held, tried, note, sm = self.run_search(native=262144, fails=lambda ctx: True)
+        self.assertEqual(([t["ctx"] for t in tried], held, sm["done"]), ([262144, 131072, 65536], None, False))
+        self.assertIn("no context held", note)
+
+    def test_the_qwen4_bench_measures_both_sizes_and_saves_the_pick(self):
+        """llm-tune --qwen4: each size's default config (IQ4_XS drafting off, IQ3_XXS its MTP block on), its default context
+        filled, writing short and after a 48K prompt; the full search for UD-IQ4_XS; one prompt for UD-IQ3_XXS at the
+        context UD-IQ4_XS did not hold; then the pick, saved where the launcher reads it."""
+        q4, q3 = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+        m4, m3 = self.model(q4, native=1048576), self.model(q3, native=1048576)
+        import contextlib
+        limit = {}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(T, "TUNED", os.path.join(t, "tuned.json")), \
+             mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "LOG_DIR", t), mock.patch.object(L, "QWEN4_PICK_FILE", os.path.join(t, "pick.json")):
+            with contextlib.ExitStack() as es:
+                for x in self.fake(fails=lambda ctx: ctx > limit[T.CURRENT[0].name]): es.enter_context(x)
+                real = L.start_poly
+                def start_poly(model, c, port, log):
+                    p, argv = real(model, c, port, log); p.name = model["name"]; return p, argv
+                es.enter_context(mock.patch.object(L, "start_poly", start_poly))
+                limit.update({q4: 700000, q3: 800000})
+                with mock.patch("builtins.print"):
+                    pick = T.qwen4_bench({"ram_budget_mib": 11264}, [m3, m4])
+            tuned = json.load(open(os.path.join(t, "tuned.json")))
+            r4, r3 = tuned[f"{q4}|engine=polystrata,draft=off"], tuned[f"{q3}|engine=polystrata,draft=on"]
+            self.assertEqual([x["ctx"] for x in r4["tried"]], [131072, 262144, 1048576, 655360, 851968, 720896])
+            self.assertEqual((r4["max_ctx"], r4["search"]["hi"], r4["search"]["done"]), (655360, 720896, True))
+            self.assertEqual([x["ctx"] for x in r3["tried"]], [131072, 720896])          # one prompt above the other's largest
+            self.assertEqual(r3["max_ctx"], 720896)
+            self.assertEqual(sorted(r4["speed"], key=int), ["256", "48000", str(int(131072 * 0.97) - 600)])
+            self.assertEqual([(c, m) for c, m, e, k in self.starts][:1], [(131072, False)])  # IQ4_XS first, drafting off
+            self.assertIn((131072, True), [(c, m) for c, m, e, k in self.starts])           # IQ3_XXS with its MTP block
+            self.assertEqual(pick["pick"], q3); self.assertIn("larger context", pick["why"])
+            self.assertEqual(L.qwen4_pick()["pick"], q3)
+
+    def test_the_search_starts_from_this_laptops_memory_and_keeps_to_its_time(self):
+        m = self.model(self.Q4, native=1048576)
+        c = {"mtp": False}
+        self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 262144)                     # a card and RAM like the lab's
+        est, why = T.poly_estimate(m, c, 6500, 12000)                                       # less GPU memory free here
+        self.assertLess(est, 262144); self.assertEqual(est % 32768, 0); self.assertIn("6,500 MiB", why)
+        est, why = T.poly_estimate(m, c, 7790, 4000)                                        # little RAM free now
+        self.assertEqual(est, 131072); self.assertIn("RAM", why)
+        with mock.patch.dict(L.POLY[self.Q4], ctx_lab_max=917504):
+            self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 917504)                 # the lab's own search result
+        held, tried, note, sm = self.run_search(name=self.Q4, native=1048576, budget_min=20)   # 1,048,576 would not finish in time
+        self.assertEqual(([t["ctx"] for t in tried], held, sm["done"]), ([262144], 262144, False))
+        self.assertIn("time limit", note); self.assertIn("1,048,576", note)
 
     def test_a_server_that_ends_does_not_hold_and_no_context_at_all_is_said(self):
         held, tried, note = self.run_fit(ends=(131072,))
@@ -1845,12 +1921,13 @@ class TestTunePolyStrata(unittest.TestCase):
         held, tried, note = self.run_fit(name="Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf", fails=(131072, 65536))
         self.assertEqual((held, [t["ctx"] for t in tried]), (None, [131072, 65536]))
         self.assertIn("65,536", note)
-        held, tried, note = self.run_fit(higher=True, fails=(262144, 196608, 131072, 65536))
-        self.assertEqual((held, [t["ctx"] for t in tried]), (None, [262144, 196608, 131072, 65536]))
+        held, tried, note = self.run_fit(fails=(131072, 65536))
+        self.assertEqual((held, [t["ctx"] for t in tried]), (None, [131072, 65536]))
 
-    def test_262144_is_measured_when_it_was_chosen_in_the_launcher(self):
-        """Kyle 11-28 (latest): the fill test checks the default, 131,072; 262,144 only when it was chosen (the launcher's
-        "Use up to 262,144 tokens?", remembered for the model) or asked for in llm-tune."""
+    def test_the_search_runs_when_more_context_was_chosen_in_the_launcher(self):
+        """Kyle 11-28 (latest): the fill test checks the default, 131,072; the larger context only when it was chosen (the
+        launcher's "Use up to 262,144 tokens?", remembered for the model) or asked for in llm-tune -- and then (Kyle 12-07)
+        by the search for the largest context, measured again until a search has finished."""
         m = self.model()
         chose = {"ram_budget_mib": 12032, "models": {self.INK: {"more_ctx": True}}}
         with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
@@ -1860,28 +1937,33 @@ class TestTunePolyStrata(unittest.TestCase):
         self.assertEqual((L.poly_default_ctx(m, plain[0]), L.poly_default_ctx(m, plain[0], chose)), (131072, 262144))
         self.assertEqual(L.poly_default_ctx(m, on, chose), 131072)                       # drafting on: 131,072 is the most it holds
         self.assertEqual([T.poly_ladder(m, plain[0])[0], T.poly_ladder(m, mine[0])[0]], [131072, 262144])
+        self.assertEqual((plain[0]["search"], mine[0]["search"]), (False, True))            # chosen: the search
         held = {"max_ctx": 131072, "suggested": 131072, "ladder_top": 131072, "speed": {"256": {}}}
-        with mock.patch.object(T, "HIGHER", [False]):
+        with mock.patch.object(T, "SEARCH", [False]):
             self.assertEqual(T.poly_needs(held, "fit", top=131072)[0], False)
-            self.assertEqual(T.poly_needs(held, "fit", top=262144)[0], True)               # chosen: the larger rungs now
+            self.assertEqual(T.poly_needs(held, "fit", top=262144)[0], True)               # chosen: measured again
+            self.assertEqual(T.poly_needs(held, "fit", search=True)[0], True)              # no finished search yet
+            self.assertEqual(T.poly_needs(dict(held, search={"done": True}), "fit", search=True)[0], False)
             self.assertEqual(T.poly_needs(dict(held, ladder_top=262144), "fit", top=262144)[0], False)   # 262,144 measured: it did not hold
             self.assertEqual(T.poly_needs(None, "fit", top=262144)[0], True)
+        with mock.patch.object(T, "SEARCH", [True]):                                       # --max-context
+            self.assertEqual(T.poly_needs(held, "fit")[0], True)
 
     def test_a_fill_that_comes_out_short_is_sent_again_and_never_counted_as_holding(self):
         """The prompt is sized from a calibration on another part of the text: if the server counts it well short of the
         context (under 94%), the top of the cache was never tested. It is sized again from that count and sent once
         more; still short, the context is not measured at all (neither held nor failed)."""
-        held, tried, note = self.run_fit(higher=True, short={262144: 1})
-        self.assertEqual(held, 262144)
-        self.assertEqual(len([a for a in self.asks if a[1] > 200000]), 2)                 # sent again, then right
-        held, tried, note = self.run_fit(higher=True, short={262144: 2})
+        held, tried, note = self.run_fit(short={131072: 1})
+        self.assertEqual(held, 131072)
+        self.assertEqual(len([a for a in self.asks if a[1] > 100000]), 2)                 # sent again, then right
+        held, tried, note = self.run_fit(short={131072: 2})
         self.assertEqual((held, len(tried)), (None, 1)); self.assertTrue(tried[0]["unmeasured"])
         self.assertIn("not measured", note)
 
     def test_a_prompt_longer_than_the_context_is_a_sizing_error_not_a_miss(self):
-        held, tried, note = self.run_fit(higher=True, overflow={262144: 1})
-        self.assertEqual(held, 262144)                                                    # sized again from the server's count
-        held, tried, note = self.run_fit(higher=True, overflow={262144: 2})
+        held, tried, note = self.run_fit(overflow={131072: 1})
+        self.assertEqual(held, 131072)                                                    # sized again from the server's count
+        held, tried, note = self.run_fit(overflow={131072: 2})
         self.assertEqual((held, len(tried)), (None, 1)); self.assertTrue(tried[0]["unmeasured"])
 
     def test_the_server_says_which_kind_of_refusal(self):
@@ -1920,18 +2002,18 @@ class TestTunePolyStrata(unittest.TestCase):
         m = self.model()
         import contextlib
         with tempfile.TemporaryDirectory() as t, mock.patch.object(T, "TUNED", os.path.join(t, "tuned.json")), \
-             mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "LOG_DIR", t), mock.patch.object(T, "HIGHER", [True]), \
-             mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+             mock.patch.object(L, "STATE_DIR", t), mock.patch.object(L, "LOG_DIR", t), mock.patch.object(T, "SEARCH", [True]):
             with contextlib.ExitStack() as es:
-                for x in self.fake(fails=(262144,)): es.enter_context(x)
+                for x in self.fake(fails=lambda ctx: ctx > 200000): es.enter_context(x)
                 with mock.patch("builtins.print"):
                     c = L.poly_default_config({"ram_budget_mib": 12032}, m)
                     rec = T.tune_one("srv", m, c, c["key"], 0, "GPU", "both", False)
             saved = json.load(open(os.path.join(t, "tuned.json")))
             r = saved[f"{self.INK}|engine=polystrata,draft=off"]
-            self.assertEqual((r["max_ctx"], r["suggested"], r["engine"], r["ladder_top"]), (196608, 131072, "polystrata", 262144))   # proposed: the default
-            self.assertEqual(sorted(int(d) for d in r["speed"]), [256, 24576, int(196608 * 0.97) - 600])   # writing short and after ~24K, reading
-            self.assertEqual([x["ctx"] for x in r["tried"]], [262144, 196608])
+            self.assertEqual((r["max_ctx"], r["suggested"], r["engine"], r["ladder_top"]), (196608, 131072, "polystrata", 229376))   # proposed: the default
+            self.assertEqual(sorted(int(d) for d in r["speed"]), [256, 24576, int(131072 * 0.97) - 600])   # on the first that held
+            self.assertEqual([x["ctx"] for x in r["tried"]], [262144, 131072, 196608, 229376])
+            self.assertEqual((r["search"]["lo"], r["search"]["hi"], r["search"]["done"]), (196608, 229376, True))
             # the launcher proposes it, and says where it came from
             printed = []
             with mock.patch.object(L, "load_tuned", lambda: saved), mock.patch.object(L, "yes", lambda q, default=True: default), \
@@ -1943,8 +2025,8 @@ class TestTunePolyStrata(unittest.TestCase):
             self.assertIn("Measured on this machine (llm-tune", "\n".join(printed))
             self.assertIn("More is possible: up to 196,608 tokens (held here)", "\n".join(printed))   # the larger choice: what held here
             self.assertEqual(T.poly_needs(r, "both"), (False, False))
-            with mock.patch.object(T, "HIGHER", [False]): self.assertEqual(T.poly_needs(dict(r, ladder_top=131072), "both"), (False, False))
-            self.assertEqual(T.poly_needs(dict(r, ladder_top=131072, max_ctx=131072), "both")[0], True)   # asked for more: the larger rungs now
+            with mock.patch.object(T, "SEARCH", [False]): self.assertEqual(T.poly_needs(dict(r, ladder_top=131072), "both"), (False, False))
+            self.assertEqual(T.poly_needs(dict(r, search=None), "both")[0], True)               # --max-context: no finished search yet
 
     def test_speed_on_a_record_the_fit_alone_made(self):
         """llm-tune --auto fits only; a later llm-tune --speed measures the speeds on that record (string depth keys, as
@@ -2017,14 +2099,16 @@ class TestTunePolyStrata(unittest.TestCase):
         self.assertTrue(rec["ok"], rec.get("error"))
 
     def test_the_fill_shows_progress_and_the_time_is_said_up_front(self):
-        self.assertIn("at 131,072 tokens, the default", T.POLY_TIME_NOTE); self.assertIn("about 7 minutes", T.POLY_TIME_NOTE)
-        asked = []
+        self.assertIn("at 131,072 tokens, the default", T.POLY_TIME_NOTE); self.assertIn("about 3-7 minutes", T.POLY_TIME_NOTE)
+        asked, said = [], []
         class TTY:
             def isatty(self): return True
-        with mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or True), mock.patch.object(T.sys, "stdin", TTY()):
-            self.assertTrue(T.ask_higher())
-        self.assertEqual(asked, [("Also measure up to 262,144 tokens? (about 15-30 minutes more for each model)", False)])
-        with mock.patch.object(T.sys, "stdin", None): self.assertFalse(T.ask_higher())
+        with mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or True), mock.patch.object(T.sys, "stdin", TTY()), \
+             mock.patch("builtins.print", lambda *a, **k: said.append(" ".join(map(str, a)))):
+            self.assertTrue(T.ask_search())
+        self.assertEqual(asked, [("Also find the largest context?", False)])
+        self.assertIn(f"{T.SEARCH_BUDGET_MIN} (its limit)", "\n".join(said)); self.assertIn("1,048,576", "\n".join(said))   # the time, said up front
+        with mock.patch.object(T.sys, "stdin", None): self.assertFalse(T.ask_search())
         import time as _time
         out = []
         with mock.patch("builtins.print", lambda *a, **k: out.append(" ".join(map(str, a)))):
@@ -2171,10 +2255,10 @@ class TestDraftingOffWhereSlower1128(unittest.TestCase):
         on = [n for n, r in L.RECOMMENDED.items() if "mtp_on" in r and r.get("mtp_default", True) and r.get("mtp_on")]
         self.assertEqual(on, ["Ornith-1.5-9B-Q4_K_M.gguf"])
         self.assertEqual(L.mtp_speed("Ornith-1.5-9B-Q4_K_M.gguf"), "not measured yet")
-        self.assertEqual([n for n, i in L.POLY.items() if i["draft_default"]], [n for n in L.POLY if n.startswith("Qwen3.6")])
+        self.assertEqual([n for n, i in L.POLY.items() if i["draft_default"]], [n for n in L.POLY if n.startswith(("Qwen3.6", "Qwen4-35B-A3B-UD-IQ3_XXS"))])
         self.assertFalse(any(r.get("mtp_default", True) for r in L.EXL3_RECOMMENDED.values()))
         r = open(os.path.join(KIT, "README.md")).read()
-        self.assertIn("On by default: Qwen 3.6 (PolyStrata) and Ornith 1.5 9B (not measured yet).", r)
+        self.assertIn("On by default: Qwen 3.6 and Qwen 4 UD-IQ3_XXS (PolyStrata), and Ornith 1.5 9B (not measured yet).", r)
 
 
 class TestStartupCheck(unittest.TestCase):
@@ -2202,7 +2286,8 @@ class TestStartupCheck(unittest.TestCase):
     def test_the_suggested_models_are_the_picks_not_the_experimental_ones(self):
         with mock.patch.object(L, "poly_installed", lambda: True):
             got = self.names(L.suggested_missing({"ram_budget_mib": 12032}, []))
-        self.assertEqual(got, ["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
+        self.assertEqual(got, ["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",   # Qwen 4 first (12-07)
+                               "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
                                "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf"])
         self.assertNotIn("Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf", got)
         with mock.patch.object(L, "poly_installed", lambda: False):
@@ -3414,3 +3499,143 @@ class HuggingFaceToken(unittest.TestCase):
              mock.patch("getpass.getpass", return_value="hf_bad"):
             self.assertEqual(L.hf_login(), 1)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "token")))
+
+
+class TestQwen4First(unittest.TestCase):
+    """Kyle 12-07: the kit prioritizes Qwen 4 35B-A3B (UD-IQ4_XS recommended, UD-IQ3_XXS the lighter size, both on
+    PolyStrata v0.2.20-poly.12 at unsloth's revision 85a51187), prefers UD-IQ4_XS "unless there's a big speed or context
+    penalty" (llm-tune --qwen4 measures both here), and finds the largest context by a search, not a fixed ladder."""
+    IQ4, IQ3 = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def model(self, name, native=1048576):
+        p = write_gguf(os.path.join(self.t, name), {"token_embd.weight": MIB}, {"general.architecture": "qwen4exp", "qwen4exp.context_length": native})
+        return {"path": p, "name": name, "size": 1, "dir": self.t, "repo": "x"}
+
+    def test_the_downloads_pin_unsloths_revision_and_share_the_ngram_table(self):
+        d4, d3 = L.DOWNLOADS[0], L.DOWNLOADS[1]                                   # first in the download menu
+        self.assertEqual([d["files"][0][0] for d in (d4, d3)], [self.IQ4, self.IQ3])
+        table = (11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")
+        for d, size, sha, sub in ((d4, 20516282464, "513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c", "UD-IQ4_XS"),
+                                  (d3, 17214963808, "5dd9d1b30830d9573649aa1d2d2e5a6533e2f6c8eba27bd6e042c6a2adb50ecb", "UD-IQ3_XXS")):
+            self.assertEqual((d["repo"], d["rev"], d["needs"]), ("unsloth/Qwen4-35B-A3B-GGUF", "85a51187d937d87d799be9a10fa30732ee31432c", "polystrata"))
+            (n1, s1, h1), (n2, s2, h2) = d["files"]
+            self.assertEqual((s1, h1), (size, sha)); self.assertEqual((s2, h2), table)
+            self.assertEqual(n2, n1.replace("-00001-of-", "-00002-of-"))
+            self.assertEqual(d["remote"][n1], (d["rev"], f"{sub}/{n1}")); self.assertEqual(d["remote"][n2], (d["rev"], f"{sub}/{n2}"))
+            self.assertIn(n1, L.POLY); self.assertTrue(d.get("new"))
+        self.assertTrue(L.download_advice(d4, {"ram_budget_mib": 11264}).startswith("recommended"))
+        self.assertFalse(L.download_advice(d3, {"ram_budget_mib": 11264}).startswith("recommended"))
+
+    def test_a_second_size_links_the_table_it_already_has(self):
+        body, table = b"model-a", b"the shared n-gram table"
+        import hashlib
+        h = lambda b: hashlib.sha256(b).hexdigest()
+        da = {"label": "A", "repo": "u/q", "rev": "r1", "files": [("Q-A-00001-of-00002.gguf", len(body), h(body)), ("Q-A-00002-of-00002.gguf", len(table), h(table))]}
+        db = {"label": "B", "repo": "u/q", "rev": "r1", "files": [("Q-B-00001-of-00002.gguf", len(body), h(body)), ("Q-B-00002-of-00002.gguf", len(table), h(table))]}
+        models = os.path.join(self.t, "models"); dest = os.path.join(models, "u__q"); os.makedirs(dest)
+        for n, b in (("Q-A-00001-of-00002.gguf", body), ("Q-A-00002-of-00002.gguf", table), ("Q-B-00001-of-00002.gguf", body)):
+            open(os.path.join(dest, n), "wb").write(b)
+        def no_network(*a, **k): raise AssertionError("downloaded")
+        with mock.patch.object(L, "DOWNLOADS", [da, db]), mock.patch.object(L, "MODELS_DIR", models), mock.patch.object(L, "scan_models", lambda st: []), \
+             mock.patch.object(L.urllib.request, "urlopen", no_network), mock.patch.object(L.shutil, "which", lambda x: None), mock.patch("builtins.print"):
+            self.assertEqual(L.shared_file(db, *db["files"][1], st={}), os.path.join(dest, "Q-A-00002-of-00002.gguf"))
+            self.assertTrue(L.get_download(db, {}, ask_first=False))
+        b2 = os.path.join(dest, "Q-B-00002-of-00002.gguf")
+        self.assertEqual(open(b2, "rb").read(), table)
+        self.assertEqual(os.stat(b2).st_ino, os.stat(os.path.join(dest, "Q-A-00002-of-00002.gguf")).st_ino)   # one file on disk
+
+    def test_qwen4_leaves_five_gib_of_the_budget_beside_its_experts(self):
+        """The lab at the 8 GB card + 11 GiB RAM limits: an 8 GiB expert arena (budget less 3 GiB) was stopped for want of
+        RAM by long prompts; 6 GiB (budget less 5 GiB) held a 232,891-token prompt. The other models keep 3 GiB."""
+        self.assertEqual(L.poly_experts_mib(11264, self.IQ4), 6144)
+        self.assertEqual(L.poly_experts_mib(11264, "Inkling-2-Mini-UD-Q3_K_XL.gguf"), 8192)
+        self.assertEqual(L.poly_experts_mib(11264), 8192)
+        self.assertEqual(L.poly_ram_flag(self.IQ4, 11264, 14000), 6144)                 # a ceiling below what PolyStrata would take
+        self.assertEqual(L.poly_ram_flag(self.IQ3, 11264, 14000), 6144)
+        self.assertFalse(L.poly_fits(self.IQ4, 11264))                                    # part of it is read from the SSD
+
+    def test_the_run_config_is_the_labs_qwen4_lane(self):
+        with mock.patch.object(L, "POLY_HOME", os.path.join(self.t, "ps")), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
+            for name, draft in ((self.IQ4, False), (self.IQ3, True)):
+                m = self.model(name)
+                c = dict(L.poly_default_config({"ram_budget_mib": 11264}, m), ctx=131072)
+                cfg = L.poly_config(m, c, 8090, "/p/pack", "/p/engine.log")
+                a = cfg["args"]
+                self.assertEqual((c["mtp"], "--no-draft" in a, cfg.get("mtp", True)), (draft, not draft, draft), name)   # IQ3_XXS: its own MTP block
+                self.assertEqual((cfg["arch"], cfg["reasoning_effort"], cfg["answer_room"], cfg["env"]), ("qwen4exp", "high", False, {"STRATA_ROUTE_TAIL_SKIP": "0"}))
+                self.assertEqual((a[a.index("--kv") + 1], a[a.index("--ram-experts-mib") + 1], a[a.index("--max-context") + 1]), ("q8_0", "6144", "131072"))
+                self.assertEqual(cfg["sampling"], {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0})
+        self.assertFalse(L.POLY[self.IQ4].get("thinking")); self.assertIsNone(L.POLY[self.IQ4]["small_card"])
+
+    def test_qwen4_is_first_in_the_model_list_and_the_saved_setups(self):
+        names = ["Inkling-2-Mini-UD-Q3_K_XL.gguf", self.IQ3, "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", self.IQ4]
+        for n in names: self.model(n)
+        open(os.path.join(self.t, self.IQ4.replace("-00001-", "-00002-")), "w").close()      # the table: never listed as a model
+        with mock.patch.object(L, "DEFAULT_DIRS", [self.t]), mock.patch.object(L, "hf_cache", lambda: os.path.join(self.t, "nohub")):
+            got = [m["name"] for m in L.scan_models({})]
+        self.assertEqual(got, [self.IQ3, self.IQ4, "Inkling-2-Mini-UD-Q3_K_XL.gguf", "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf"])
+        with open(os.path.join(KIT, "configs.json")) as f: cfgs = json.load(f)["configs"]
+        self.assertEqual([(c["id"], c["model"]) for c in cfgs[:2]], [("qwen4", self.IQ4), ("qwen4-light", self.IQ3)])
+        self.assertTrue(L.blurb({"name": self.IQ4}).startswith("The kit's first choice"))
+
+    def rec(self, w, ctx):
+        return {"max_ctx": ctx, "speed": {"256": {"writing": w + 10}, "48000": {"reading": 740, "writing": w}}}
+
+    def test_the_pick_is_iq4_xs_unless_a_big_speed_or_context_penalty(self):
+        pick = lambda w4, c4, w3, c3: (L.qwen4_choose({self.IQ4: self.rec(w4, c4), self.IQ3: self.rec(w3, c3)}) or {}).get("pick")
+        self.assertEqual(pick(32.9, 1048576, 36.6, 1048576), self.IQ4)        # the lab's numbers: 11% faster is not enough
+        self.assertEqual(pick(30.0, 1048576, 37.5, 1048576), self.IQ3)        # 25% faster or more
+        self.assertEqual(pick(30.0, 1048576, 37.0, 1048576), self.IQ4)        # 23%
+        self.assertEqual(pick(32.9, 655360, 36.6, 720896), self.IQ3)          # IQ4_XS holds a smaller context
+        self.assertEqual(pick(32.9, 0, 36.6, 262144), self.IQ3)               # IQ4_XS held nothing here
+        self.assertEqual(pick(32.9, 262144, 36.6, 0), self.IQ4)
+        self.assertIsNone(L.qwen4_choose({self.IQ4: self.rec(33, 262144)}))      # one size: nothing to choose between
+        p = L.qwen4_choose({self.IQ4: self.rec(30.0, 655360), self.IQ3: self.rec(31.0, 720896)})
+        self.assertIn("larger context", p["why"]); self.assertIn("720,896", p["why"]); self.assertEqual(p["rule"], L.QWEN4_PICK_RULE)
+        self.assertIn("25%", L.QWEN4_PICK_RULE)
+        with mock.patch.object(L, "QWEN4_PICK_FILE", os.path.join(self.t, "pick.json")):
+            self.assertEqual(L.poly_note(self.IQ4), L.POLY[self.IQ4]["advice"])  # nothing measured here: the kit's default
+            L.save_qwen4_pick(p)
+            self.assertTrue(L.poly_note(self.IQ3).startswith("recommended here"))
+            self.assertIn("recommends UD-IQ3_XXS", L.poly_note(self.IQ4))
+            self.assertTrue(L.download_advice(L.DOWNLOADS[1], {}).startswith("recommended"))
+            self.assertFalse(L.download_advice(L.DOWNLOADS[0], {}).startswith("recommended"))
+
+    def test_choosing_more_context_offers_the_search_and_uses_what_held(self):
+        """Kyle 12-07: the full search runs on request, or when "use more context" is chosen; each choice said in plain words."""
+        m = self.model(self.IQ4)
+        key = f"{self.IQ4}|engine=polystrata,draft=off"
+        tuned = {key: {"engine": "polystrata", "max_ctx": 131072, "suggested": 131072, "ladder_top": 131072, "measured": "2026-12-07 22:00"}}
+        class TTY:
+            def isatty(self): return True
+        def run(answers, after_search=None):
+            ran, asked, printed = [], [], []
+            def yes(q, default=True):
+                asked.append(q); return answers.pop(0)
+            def run_tunes_now(names, search=False):
+                ran.append((names, search))
+                if after_search: tuned[key] = after_search
+                return 0
+            with mock.patch.object(L, "load_tuned", lambda: tuned), mock.patch.object(L, "yes", yes), mock.patch.object(L, "ask", lambda q, default=None: default), \
+                 mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch.object(L, "run_tunes_now", run_tunes_now), \
+                 mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), mock.patch.object(L.sys, "stdin", TTY()), \
+                 mock.patch.object(L, "load_state", lambda: {"ram_budget_mib": 11264}), \
+                 mock.patch("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a)))):
+                c = L.choose_poly({"ram_budget_mib": 11264}, m)
+            return c, ran, asked, "\n".join(printed)
+        found = dict(tuned[key], max_ctx=655360, ladder_top=720896, search={"done": True, "lo": 655360, "hi": 720896})
+        c, ran, asked, out = run([False, True, True], after_search=found)          # drafting off; more context; search now
+        self.assertEqual(ran, [([self.IQ4], True)])
+        self.assertEqual(c["ctx"], 655360)
+        self.assertIn("Find the largest context now?", asked); self.assertIn("built for up to 1,048,576 tokens", out)
+        self.assertIn("655,360 tokens hold on this laptop", out)
+        c, ran, asked, out = run([False, True])                                     # a finished search: offered as held here, no new search
+        self.assertEqual((ran, c["ctx"]), ([], 655360)); self.assertIn("up to 655,360 tokens (held here)", out)
+        tuned[key] = dict(found, max_ctx=131072, ladder_top=131072, search=None)    # only the quick check here
+        c, ran, asked, out = run([False, True, False])                              # no search now: the lab's 262,144
+        self.assertEqual((ran, c["ctx"]), ([], 262144))

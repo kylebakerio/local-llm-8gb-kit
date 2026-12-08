@@ -177,7 +177,26 @@ DISK_MARGIN = 5 * 10**9   # free disk to keep after a download
 # (files: name, bytes, sha256; the first is the model, then its image projector if any). new: offered once after a kit
 # update brings it.
 HF = "https://huggingface.co"
+# Qwen 4 35B-A3B (Kyle 12-07: the kit puts Qwen 4 first): unsloth's files at revision 85a51187, the revision PolyStrata
+# pins and the lab measured (unsloth's main replaced the first part's bytes later that day). Each size is two files: the
+# model, and its n-gram table (the second part), which is the same file in every size: a size downloaded after the other
+# links the table already here instead of downloading 11.5 GB again (shared_file).
+QWEN4_REPO, QWEN4_REV = "unsloth/Qwen4-35B-A3B-GGUF", "85a51187d937d87d799be9a10fa30732ee31432c"
+QWEN4_TABLE = (11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")    # the n-gram table (part 2)
+
+
+def _qwen4_download(size, bytes1, sha1, label):
+    one, two = (f"Qwen4-35B-A3B-{size}-0000{i}-of-00002.gguf" for i in (1, 2))
+    return {"label": label, "repo": QWEN4_REPO, "rev": QWEN4_REV, "new": "2026-12-07", "needs": "polystrata",
+            "remote": {one: (QWEN4_REV, f"{size}/{one}"), two: (QWEN4_REV, f"{size}/{two}")},
+            "files": [(one, bytes1, sha1), (two,) + QWEN4_TABLE]}
+
+
 DOWNLOADS = [
+    _qwen4_download("UD-IQ4_XS", 20516282464, "513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c",
+                    "Qwen 4 35B-A3B UD-IQ4_XS (PolyStrata)"),
+    _qwen4_download("UD-IQ3_XXS", 17214963808, "5dd9d1b30830d9573649aa1d2d2e5a6533e2f6c8eba27bd6e042c6a2adb50ecb",
+                    "Qwen 4 35B-A3B UD-IQ3_XXS (PolyStrata)"),
     {"label": "Bonsai 2.5 27B PTQ1_0 (the 8 GB file) + image file", "repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
      "rev": "28a7093cc25bc151cc2b284c5570f12ce343fdcf",
      "files": [("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", 5993834848, "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe"),
@@ -292,7 +311,7 @@ DOWNLOADS = [
 ]
 # PolyStrata (github.com/simplexai-labs/PolyStrata, MIT; experimental): the engine the kit runs the mixture-of-experts
 # models on (Kyle 11-27: "We will only run MoE models on faster strata-style engines, not llama"), installed by
-# install-polystrata.sh into ~/polystrata: its repository at v0.2.20-poly.6, its ready-made Linux engine (strata-poly,
+# install-polystrata.sh into ~/polystrata: its repository at v0.2.20-poly.12, its ready-made Linux engine (strata-poly,
 # CUDA 13: NVIDIA driver 580 or newer), Python 3.12 with its pinned packages. Per file (the sizes and numbers are its
 # setup.py's, FAMILIES at that commit): arena_gb = the routed experts (GB), beside_gb = the VRAM before any expert (GiB,
 # at 32K; for Gemma 4 and Inkling 2 it includes their draft model's, as setup.py says), rank = higher is higher quality. The defaults are full quality (Kyle 11-27): no --tail-skip, --attn-requant or
@@ -314,9 +333,14 @@ POLY_HOME = os.environ.get("POLYSTRATA_HOME") or os.path.join(HOME, "polystrata"
 # ("Use up to 262,144 tokens?", no by default, the answer remembered per model as more_ctx). Which of the two is
 # stronger is still being tested.
 POLY_DEFAULT = 131072
-POLY_STAMP_PREFIX = "polystrata ce7010d6cd1e15e6defed027360fd49de9afb246 engine a5588664228fc21e"   # install-polystrata.sh
+POLY_STAMP_PREFIX = "polystrata 461eeedf3863208539302fe731624cfc2dbfd16e engine 7c16e2d38bef8f3b"   # install-polystrata.sh (v0.2.20-poly.12)
 POLY_VRAM_GIB = 7.99           # an 8 GB card, as setup counts it
 POLY_SERVER_MIB = 3072         # RAM the server and the engine's buffers take beside the experts (estimated, not measured)
+# Qwen 4 takes more beside its experts (Kyle 12-07, the lab's checks at the 8 GB card + 16 GB RAM limits): with an 11 GiB
+# budget its prompt buffers took ~3.3 GiB at a 48K prompt, so an 8 GiB expert arena (budget less 3 GiB) was stopped for
+# want of RAM by long prompts, while a 6 GiB one (budget less 5 GiB) held a 232,891-token prompt. Its entries carry
+# server_mib = POLY_SERVER_MIB_QWEN4; every other model keeps POLY_SERVER_MIB.
+POLY_SERVER_MIB_QWEN4 = 5120
 _Q36 = {"family": "Qwen 3.6 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": ["--tail-skip", "6"],
         "draft_default": True, "draft_note": "measured faster: 130 vs 90 tokens/s written",
         "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
@@ -377,6 +401,86 @@ POLY = {
                                                     beside_gb=3.9, ctx=POLY_DEFAULT, ctx_src="expected", experimental=True,
                                                     expected_from="stock Inkling 2 Mini UD-Q3_K_XL"),
 }
+# Qwen 4 35B-A3B (Kyle 12-07: the kit prioritizes Qwen 4, and "likely prefer Q4 unless there's a big speed or
+# context penalty"). Measured by the lab on PolyStrata v0.2.20-poly.12 at this laptop's limits (an RTX 3060 held to the 8 GB
+# card's 7,790 MiB, 11 GiB of RAM with no swap, K/V q8_0, effort high, the maker's sampling, a 6 GiB expert arena): both
+# sizes loaded, called tools and held 262,144 tokens (a 232,891-token prompt read at about 566-569 tokens/s); 131,072 is
+# the default (ctx), 262,144 the larger choice (ctx_max) until llm-tune's search finds more here (the file's own maximum is
+# 1,048,576). Writing speed: UD-IQ4_XS 42 tokens/s short, 33 after a 48K prompt, drafting off (its own MTP block measured a
+# tie: 39 / 36); UD-IQ3_XXS 48-51 short, 37 after 48K with its MTP block on (43-48 / 35 off). IQ4_XS reads about twice as
+# much from the SSD per answer (its experts outside the card are bigger). arena_gb: the routed experts PolyStrata counted
+# (IQ4_XS without its MTP layer, IQ3_XXS with it); beside_gb: set so poly_held_gb gives the experts it put on the card at
+# load (3.7 / 3.5 GiB). "arch" goes into the run config as the lab's lane writes it (PolyStrata's Qwen 4 handling), and
+# "effort" is the reasoning effort written for it (high: the template's default, what the lab ran). The menu recommends
+# UD-IQ4_XS (higher quality) unless llm-tune's comparison on this machine picks UD-IQ3_XXS (QWEN4_PICK_RULE).
+_Q4 = {"family": "Qwen 4 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "arch": "qwen4exp", "effort": "high",
+       "server_mib": POLY_SERVER_MIB_QWEN4, "ctx": POLY_DEFAULT, "ctx_src": "measured", "ctx_max": 262144, "lookup": True,
+       "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
+POLY.update({
+    "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf": dict(_Q4, size="UD-IQ4_XS", rank=4, arena_gb=17.39, beside_gb=4.3, draft_default=False,
+                                                        draft_note="about the same speed with it on (39 vs 42 tokens/s short, 36 vs 33 after a 48K prompt)",
+                                                        advice="recommended: the higher-quality size"),
+    "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf": dict(_Q4, size="UD-IQ3_XXS", rank=3, arena_gb=14.71, beside_gb=4.5, draft_default=True,
+                                                         draft_note="measured faster: 48-51 vs 43-48 tokens/s short, 37 vs 35 after a 48K prompt",
+                                                         advice="the lighter size: reads about half as much from the SSD; llm-tune picks it only if it is much faster here"),
+})
+# Which Qwen 4 size to recommend (Kyle 12-07: "likely prefer Q4 unless there's a big speed or context penalty"): llm-tune
+# --qwen4 measures both here and saves its pick in QWEN4_PICK_FILE; until then UD-IQ4_XS is recommended.
+QWEN4_FAMILY = "Qwen 4 35B-A3B"
+QWEN4_FASTER = 1.25                 # UD-IQ3_XXS must write at least this much faster after a 48K prompt to be picked
+QWEN4_PICK_RULE = ("UD-IQ4_XS, the higher-quality size, unless UD-IQ3_XXS writes at least 25% faster after a 48K prompt "
+                   "or holds a larger context")
+QWEN4_PICK_FILE = os.path.join(STATE_DIR, "qwen4-pick.json")
+
+
+def qwen4_pick():
+    """The size llm-tune --qwen4 picked on this machine ({pick, why, short, measured, ...}), or None."""
+    try:
+        with open(QWEN4_PICK_FILE) as f: p = json.load(f)
+        return p if isinstance(p, dict) and p.get("pick") in POLY else None
+    except (OSError, ValueError): return None
+
+
+def save_qwen4_pick(p):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(QWEN4_PICK_FILE + ".tmp", "w") as f: json.dump(p, f, indent=1)
+    os.replace(QWEN4_PICK_FILE + ".tmp", QWEN4_PICK_FILE)
+
+
+def qwen4_choose(recs):
+    """QWEN4_PICK_RULE on llm-tune's records of the Qwen 4 sizes ({file name: record}): {pick, why, short, rule, ...}, or
+    None when there is nothing to choose between (one size measured, or none held anything). A size that held no context
+    here loses to one that did."""
+    by = {POLY[n]["size"]: (n, r) for n, r in recs.items() if n in POLY and r}
+    big, small = by.get("UD-IQ4_XS"), by.get("UD-IQ3_XXS")
+    ctx = lambda x: (x[1].get("max_ctx") or 0) if x else 0
+    deep = lambda x: (((x[1].get("speed") or {}).get("48000") or {}).get("writing")) if x else None
+    if not big or not small or not (ctx(big) or ctx(small)): return None
+    wb, ws, cb, cs = deep(big), deep(small), ctx(big), ctx(small)
+    facts = (f"After a 48K prompt UD-IQ4_XS wrote {wb or '?'} tokens/s and UD-IQ3_XXS {ws or '?'}; the largest context that held "
+             f"here: {cb:,} and {cs:,} tokens.")
+    if not cb: pick, why, short = small, "UD-IQ4_XS held no context here.", "UD-IQ4_XS did not fit here"
+    elif not cs: pick, why, short = big, "UD-IQ3_XXS held no context here.", "the higher-quality size"
+    elif wb and ws and ws >= QWEN4_FASTER * wb:
+        pick, why, short = small, f"UD-IQ3_XXS writes {ws / wb - 1:.0%} faster here (25% or more picks it).", f"{ws / wb - 1:.0%} faster here"
+    elif cs > cb: pick, why, short = small, f"UD-IQ3_XXS holds a larger context here ({cs:,} against {cb:,} tokens).", f"holds {cs:,} tokens here"
+    else: pick, why, short = big, "It is the higher-quality size, and the smaller one was not much faster here and held no more.", "the higher-quality size"
+    return {"pick": pick[0], "why": f"{why} {facts}", "short": short, "rule": QWEN4_PICK_RULE, "measured": time.strftime("%Y-%m-%d %H:%M"),
+            "writing_after_48k": {"UD-IQ4_XS": wb, "UD-IQ3_XXS": ws}, "max_ctx": {"UD-IQ4_XS": cb, "UD-IQ3_XXS": cs}}
+
+
+def poly_note(name):
+    """The menus' note on a PolyStrata file with a fixed note (the Qwen 4 sizes): which one is recommended, from llm-tune's
+    pick on this machine when there is one, else its entry's advice ('' for the others)."""
+    info = POLY.get(name) or {}
+    if info.get("family") == QWEN4_FAMILY:
+        p = qwen4_pick()
+        if p:
+            return (f"recommended here: {p.get('short') or 'measured on this laptop'}" if p["pick"] == name
+                    else f"the other size: llm-tune recommends {POLY[p['pick']]['size']} on this laptop")
+    return info.get("advice") or ""
+
+
 # the llama.cpp files the kit offered for these models before 11-27: not run any more; the PolyStrata file to get instead
 OLD_MOE = {"Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-IQ3_XXS.gguf": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
            "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf": "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"}
@@ -643,7 +747,11 @@ def scan_models(st):
             rel = os.path.relpath(os.path.dirname(p), d)
             add(p, (d.replace(HOME, "~", 1) if rel == "." else os.path.join(d.replace(HOME, "~", 1), rel)))
         for p in glob.glob(os.path.join(d, "**", "config.json"), recursive=True): add_exl3(p, d.replace(HOME, "~", 1))
-    return sorted(found.values(), key=lambda m: m["name"].lower())
+    return sorted(found.values(), key=lambda m: (not m["name"].startswith(MENU_FIRST), m["name"].lower()))
+
+
+# the models the menus list first (Kyle 12-07: the kit puts Qwen 4 first), then the rest by name
+MENU_FIRST = ("Qwen4-35B-A3B",)
 
 
 def exl3_info(d):
@@ -1036,17 +1144,23 @@ def poly_lib_dirs():
     except OSError: return []
 
 
-def poly_experts_mib(budget):
+def poly_server_mib(name=None):
+    """The RAM a model's server and engine buffers take beside its experts: its entry's server_mib (Qwen 4: 5 GiB, measured),
+    else POLY_SERVER_MIB (3 GiB, estimated)."""
+    return int((POLY.get(name) or {}).get("server_mib") or POLY_SERVER_MIB)
+
+
+def poly_experts_mib(budget, name=None):
     """The RAM the engine may hold for the experts outside the GPU (--ram-experts-mib): the budget less what the server
-    and the engine's buffers take beside them (estimated)."""
-    return max(1024, int(budget) - POLY_SERVER_MIB)
+    and the engine's buffers take beside them (poly_server_mib)."""
+    return max(1024, int(budget) - poly_server_mib(name))
 
 
 def poly_ram_flag(name, budget, avail):
     """--ram-experts-mib for this size, or None to leave PolyStrata's own choice: it holds all the experts outside the GPU
     when they fit in the RAM free now, else what is free less 4 GiB. The budget (less the server's part) is passed only
     when it is lower, so it is a ceiling, never more than the engine would take by itself."""
-    ours = poly_experts_mib(budget)
+    ours = poly_experts_mib(budget, name)
     outside = poly_outside_gb(POLY[name]) * 1e9 / 2**20
     own = outside if avail is None or outside <= avail else avail - 4096
     return ours if ours < own else None
@@ -1064,7 +1178,7 @@ def poly_outside_gb(info):
 def poly_fits(name, budget):
     """Whether this size's experts outside the GPU fit the RAM the budget gives them (else part of them are read from the
     SSD while it runs: slower, the same answers)."""
-    return poly_outside_gb(POLY[name]) <= poly_experts_mib(budget) * 2**20 / 1e9
+    return poly_outside_gb(POLY[name]) <= poly_experts_mib(budget, name) * 2**20 / 1e9
 
 
 def poly_advice(name, budget, members):
@@ -1074,7 +1188,7 @@ def poly_advice(name, budget, members):
     info = POLY.get(name)
     if not info or not budget: return ""
     if not poly_fits(name, budget):
-        over = poly_outside_gb(info) - poly_experts_mib(budget) * 2**20 / 1e9
+        over = poly_outside_gb(info) - poly_experts_mib(budget, name) * 2**20 / 1e9
         return (f"higher quality, slower here: about {over:.1f} GB of its experts do not fit the RAM you allowed, so they are read "
                 f"from the SSD as needed")
     fam = [n for n in set(members) | {name} if (POLY.get(n) or {}).get("family") == info["family"] and poly_fits(n, budget)]
@@ -1203,7 +1317,7 @@ def choose_poly(st, model):
     print(f"\n{B}PolyStrata{N} ({R}experimental{N}): {info['family']} {info['size']}. It runs the experts the GPU has no room for from"
           f" system RAM, on the CPU.")
     budget = ask_ram_budget(st)
-    experts = poly_experts_mib(budget)
+    experts = poly_experts_mib(budget, model["name"])
     out = poly_outside_gb(info)
     print(f"\n{B}System RAM{N}: you allowed it {gib(budget)}.  {D}(change it: llm-launch --ram){N}")
     if poly_fits(model["name"], budget):
@@ -1266,8 +1380,11 @@ def choose_poly(st, model):
     limit = suggested
     if held and held > suggested:                       # Kyle 11-28 (latest): the larger one only when asked for
         print(f"   More is possible: up to {held:,} tokens ({held_src}). Which of the two is stronger is still being tested"
-              f" (for Inkling 2 Mini, about the same so far).")
-        if yes(f"Use up to {held:,} tokens?", default=bool(mem.get("more_ctx"))): suggested = limit = held
+              + (" (for Inkling 2 Mini, about the same so far)." if info["family"].startswith("Inkling") else "."))
+        if yes(f"Use up to {held:,} tokens?", default=bool(mem.get("more_ctx"))):
+            suggested = limit = held
+            found = offer_search(model, mine, native, held)        # Kyle 12-07: "use more context" runs the search
+            if found and found > held: suggested = limit = found
         mem["more_ctx"] = suggested > POLY_DEFAULT
     if last and last > limit:                            # more than holds: it could fail once a request grows that long
         print(f"   {D}You used {last:,} last time; {suggested:,} is proposed now.{N}"); last = None
@@ -1282,6 +1399,29 @@ def choose_poly(st, model):
     thinking = choose_thinking(st) if info.get("thinking") else None     # only where the model's template takes one
     return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False, "ctx": ctx,
             "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0, "thinking": thinking}
+
+
+SEARCH_MAX_MIN = 120          # llm-tune's search for the largest context: its time limit per model (llm-tune.py SEARCH_BUDGET_MIN)
+
+
+def offer_search(model, mine, native, held):
+    """When "Use up to N tokens?" was answered yes for a model built for more than N, and llm-tune has not searched this
+    laptop for its largest context yet: offers that search now (llm-tune --auto --max-context: larger contexts, each filled
+    with a prompt, the largest that holds kept; at most SEARCH_MAX_MIN minutes). Returns the largest context that held
+    (None when it did not run or found nothing more)."""
+    if not native or native <= held or ((mine or {}).get("search") or {}).get("done") or not sys.stdin.isatty(): return None
+    print(f"   This model is built for up to {native:,} tokens. llm-tune can find the largest context that fits on this laptop: it"
+          f" tries larger contexts, each with a prompt that fills it, and keeps the largest that holds. It takes 15 to"
+          f" {SEARCH_MAX_MIN} minutes, and nothing else should use the GPU meanwhile. No: start with {held:,} now.")
+    if not yes("Find the largest context now?", default=True): return None
+    run_tunes_now([model["name"]], search=True)
+    c = poly_default_config(load_state(), model)
+    rec = tuned_for(f"{model['name']}|{c['key']}") or {}
+    if (rec.get("max_ctx") or 0) > held:
+        print(f"   {B}{rec['max_ctx']:,} tokens hold on this laptop{N}: that is proposed now.")
+        return rec["max_ctx"]
+    print(f"   Nothing above {held:,} held here: {held:,} it is.")
+    return None
 
 
 # The K/V cache types a saved config may choose for a PolyStrata model (Kyle 11-27: never 16-bit on an 8 GB card): the
@@ -1309,7 +1449,8 @@ def poly_config(model, c, port, pack, log):
     """PolyStrata's run config for one model (its server reads it): the engine and its arguments (--ram-experts-mib only
     when the RAM budget caps what PolyStrata would hold: poly_ram_flag), the tokenizer pack, the CUDA libraries, the
     maker's sampling in full, "answer_room": false, full quality unless the small-card settings were chosen, and the
-    thinking level as "reasoning_effort" where the model takes one (thinking_effort; 0.4 for balanced or no level)."""
+    thinking level as "reasoning_effort" where the model takes one (thinking_effort; 0.4 for balanced or no level), or
+    the model's fixed effort (Qwen 4: "high") and its "arch" where its entry has them."""
     info = POLY[model["name"]]
     args = ["--model", model["path"], "--max-context", str(c["ctx"]), "--expert-profile", os.path.join(pack, "expert-profile.txt"),
             "--kv", poly_kv(model["name"], c)] + (["--ram-experts-mib", str(c["experts_mib"])] if c.get("experts_mib") else [])
@@ -1321,8 +1462,10 @@ def poly_config(model, c, port, pack, log):
            "lib_dirs": poly_lib_dirs(), "port": port, "host": "127.0.0.1", "sampling": poly_sampling(model["name"], c), "answer_room": False}
     if not c.get("small_card"): cfg["env"] = {"STRATA_ROUTE_TAIL_SKIP": "0"}      # the tail skip off, whatever else says otherwise
     if not c.get("mtp"): cfg["mtp"] = False
+    if info.get("arch"): cfg["arch"] = info["arch"]                                # Qwen 4: PolyStrata's qwen4exp handling
     effort = thinking_effort(model["name"], c)
-    if effort is not None: cfg["reasoning_effort"] = effort                       # always a number: the requests bring none
+    if effort is None: effort = info.get("effort")                                # Qwen 4: "high", its template's default
+    if effort is not None: cfg["reasoning_effort"] = effort                       # always set: the requests bring none
     return cfg
 
 
@@ -2000,15 +2143,38 @@ def hf_logout():
     return 0
 
 
+def shared_file(d, name, size, sha, st=None):
+    """Another menu entry's file with the same bytes (the same sha256 and size) already on this machine, or None: the
+    Qwen 4 sizes share their n-gram table (QWEN4_TABLE) under each size's own name."""
+    for x in DOWNLOADS:
+        if x is d or x.get("kind") == "dir": continue
+        for f in x["files"]:
+            if f[2] != sha or f[1] != size or f[0] == name: continue
+            first = have_file(x["files"][0][0], x["files"][0][1], st)
+            for w in ([os.path.dirname(first)] if first else []) + [dl_dest(x)]:
+                p = os.path.join(w, f[0])
+                if os.path.isfile(p) and os.path.getsize(p) == size: return p
+    return None
+
+
 def fetch_file(d, name, size, sha, dest):
-    """Download one file of a pinned revision into dest; it is kept only if its sha256 matches. True when it is there."""
+    """Download one file of a pinned revision into dest; it is kept only if its sha256 matches. True when it is there.
+    A file another menu entry already brought (shared_file) is linked (copied where a link cannot be made) and checked
+    the same way, not downloaded again."""
     out = os.path.join(dest, name)
     os.makedirs(os.path.dirname(out), exist_ok=True)          # a file in a subfolder of the repo (MTP/...)
     rev, remote = (d.get("remote") or {}).get(name) or (d["rev"], name)    # a file from another revision of the repository
     url = f"{HF}/{d['repo']}/resolve/{rev}/{remote}"
     hf = shutil.which("hf") if d.get("kind") != "dir" and (rev, remote) == (d["rev"], name) and not os.environ.get("LLM_LAUNCH_NO_HF") else None
+    src = shared_file(d, name, size, sha)
     try:
-        if hf:
+        if src:
+            tmp = out + ".part"
+            if os.path.lexists(tmp): os.remove(tmp)
+            print(f"   {name}: the same file as {src.replace(HOME, '~', 1)}, already here: linked, not downloaded again")
+            try: os.link(src, tmp)
+            except OSError: shutil.copyfile(src, tmp)                      # another disk: a copy
+        elif hf:
             rc = subprocess.call([hf, "download", d["repo"], name, "--revision", d["rev"], "--local-dir", dest])
             if rc != 0 or not os.path.isfile(out): print(f"{R}   download failed{N}"); return False
             tmp = out
@@ -2062,6 +2228,8 @@ def get_download(d, st=None, ask_first=True):
         return all([fetch_file(d, name, size, sha, dest) for name, size, sha in miss])
     ok = True
     for name, size, sha in miss:
+        if shared_file(d, name, size, sha, st):            # already here under another size's name: linked, nothing to download
+            os.makedirs(dest, exist_ok=True); ok = fetch_file(d, name, size, sha, dest) and ok; continue
         free = disk_free(dest)
         part = os.path.join(dest, name + ".part")
         left = size - (os.path.getsize(part) if os.path.exists(part) else 0)
@@ -2088,7 +2256,7 @@ def download_advice(d, st):
     size to get."""
     name = d["files"][0][0]
     if name not in POLY: return ""
-    if POLY[name].get("advice"): return POLY[name]["advice"]
+    if POLY[name].get("advice"): return poly_note(name)
     if POLY[name].get("experimental"): return "experimental: not tested in our coding runs yet"
     budget = menu_budget(st)
     a = poly_advice(name, budget, [x["files"][0][0] for x in DOWNLOADS])
@@ -2417,11 +2585,12 @@ def untuned_configs(st, models=None):
     return out
 
 
-def run_tunes_now(names):
-    """llm-tune --auto for these model files, here and now (one at a time; Ctrl-C stops it and its own server). No model
-    runs yet, so this launcher's own session marker is off meanwhile (llm-tune --auto waits for open sessions)."""
+def run_tunes_now(names, search=False):
+    """llm-tune --auto for these model files, here and now (one at a time; Ctrl-C stops it and its own server); with
+    search, llm-tune's search for the largest context (--max-context). No model runs yet, so this launcher's own session
+    marker is off meanwhile (llm-tune --auto waits for open sessions)."""
     session_unmark()
-    try: return subprocess.call([sys.executable, os.path.join(KIT, "llm-tune.py"), "--auto", *names])
+    try: return subprocess.call([sys.executable, os.path.join(KIT, "llm-tune.py"), "--auto", *(["--max-context"] if search else []), *names])
     finally: session_mark()
 
 
@@ -2551,8 +2720,9 @@ def inventory(st):
 # A line or two on each model for the selector (Kyle 11-27): what is known so far, hedged where it is early. The first
 # matching file name prefix wins (the Uncensored edit before Bonsai 2.5 itself).
 BLURBS = [
+    (("Qwen4-35B-A3B",), "The kit's first choice: in our tests on this kind of laptop it was faster than Inkling 2 Mini and held a longer context."),
     (("Inkling-2-Mini-Uncensored",), "Experimental: AtomicChat's uncensored edit of Inkling 2 Mini, which answers requests the original refuses. Not yet tested in our coding runs."),
-    (("Inkling-2-Mini",), "The newest model here, and fast: in our tests it solved about the same at 131K as at its full context; more tests running."),
+    (("Inkling-2-Mini",), "Fast, and well tested in this kit: in our tests it solved about the same at 131K as at its full context."),
     (("Ornith-1.5-35B-A3B",), "Qwen 3.6 tuned for coding, good at finding a bug's cause; it solved 4 of 16 test problems at a hotter setting than the kit's."),
     (("Ternary-Bonsai-2.5-27B-Uncensored",), "A community edit of Bonsai 2.5 27B with its refusals removed: the same size, and about the same context, measured on this kind of card."),
     (("Ternary-Bonsai-2.5-27B",), "Fits entirely on the 8 GB card, so it needs no extra RAM. Thorough but slower; it can talk itself out of the right fix."),
@@ -2600,7 +2770,7 @@ def pick_model(st):
             if m["name"] in POLY:
                 info = POLY[m["name"]]
                 tag = f"  {D}PolyStrata, experimental: {info['ctx']:,} tokens" + (" (measured)" if info["ctx_src"] == "measured" else "") + f"{N}"
-                adv = poly_advice(m["name"], menu_budget(st), [x["name"] for x in models])
+                adv = poly_note(m["name"]) or poly_advice(m["name"], menu_budget(st), [x["name"] for x in models])
                 if adv: tag += f"  {D}{adv}{N}"
                 if not poly_installed(): tag += f"  {R}needs PolyStrata: bash install-polystrata.sh{N}"
             elif m["name"] in OLD_MOE:

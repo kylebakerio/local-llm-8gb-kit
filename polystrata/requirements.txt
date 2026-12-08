@@ -1,5 +1,6 @@
 # PolyStrata's terminal/requirements.txt at ce7010d6 (Python 3.12 on Linux x86_64) plus its CUDA 13 wheels (setup.py
 # CUDA_WHEELS), each pinned with the sha256 of the one file uv installs there. Generated with uv 0.13.7 pip compile.
+# Still exact at v0.2.20-poly.12 (461eeedf): its requirements.txt and CUDA_WHEELS are the same as ce7010d6's.
 certifi==2026.10.19 --hash=sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b
 charset-normalizer==3.5.1 --hash=sha256:b9af956078716df40d985fb0dfeb2c2120c5ca92ba4ff4b388acfd01cdc14d08 --hash=sha256:a6dac12ff6b846103483683f60c5f8fee205121adc58ffd87e90a90a3af69e99 --hash=sha256:6df0ec430f9a831772c23ca5a224cba36517a58a84bb32c32bb59a9fa67c47f6
 idna==3.20 --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c

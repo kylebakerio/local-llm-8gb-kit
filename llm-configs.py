@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """llm-configs: the saved configs the dashboard offers (Kyle 12-03), read and changed for LL-Dash.
 
-    llm-configs.py list            everything the dashboard shows, as JSON: each config (the kit's own six from
+    llm-configs.py list            everything the dashboard shows, as JSON: each config (the kit's own eight from
                                    configs.json, with your changes, and the ones you saved yourself), whether its model is
                                    here (else the download it needs, with its size), its lab reading, the speeds
                                    llm-tune --configs measured here, and the launch it makes
@@ -75,7 +75,7 @@ def same_reading(a, b):
 
 
 def all_configs():
-    """[(config, kit_default or None)]: the kit's six (with your changes) then yours, in order."""
+    """[(config, kit_default or None)]: the kit's eight (with your changes) then yours, in order."""
     doc, mine = kit_configs(), load_mine()
     out = []
     for d in doc["configs"]:
@@ -303,7 +303,7 @@ def delete(cid):
     mine = load_mine()
     before = len(mine["configs"])
     mine["configs"] = [x for x in mine["configs"] if not (isinstance(x, dict) and x.get("id") == cid)]
-    if len(mine["configs"]) == before: return {"error": f"{cid} is not one of your own configs (the kit's six can be reset, not deleted)"}
+    if len(mine["configs"]) == before: return {"error": f"{cid} is not one of your own configs (the kit's own can be reset, not deleted)"}
     _write(MINE, mine)
     return {"deleted": cid}
 

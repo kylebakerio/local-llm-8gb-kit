@@ -1,7 +1,8 @@
 {
   "_about": [
     "The saved configs the dashboard offers (Kyle 12-03: fastest / strong / stronger / strongest, and uncensored at a fast and a",
-    "strong setting). Each is a whole setup: the model file, how much it thinks (thinking: a level of llm-launch.py THINKING),",
+    "strong setting; Kyle 12-07: Qwen 4 first, as the recommended choice, in its two sizes).",
+    "Each is a whole setup: the model file, how much it thinks (thinking: a level of llm-launch.py THINKING),",
     "whether opencode gets the task driver and its system prompt (driver: true, kit.json's setup) or runs plain (false), the",
     "context, the K/V cache, drafting ('auto': the faster here, as llm-tune --configs measured it; off until then) and sampling",
     "values that replace the maker's ({} = the maker's own). This file is the kit's and only changes with a kit update: a",
@@ -18,6 +19,32 @@
   "version": 1,
   "readings_at": "2026-12-03",
   "configs": [
+    {
+      "id": "qwen4",
+      "name": "Qwen 4 (recommended)",
+      "about": "The kit's first choice: Qwen 4 35B-A3B UD-IQ4_XS with the task driver. Faster than Inkling 2 Mini on this kind of laptop in our tests, with room for a longer context; part of the model is read from the SSD as it runs.",
+      "model": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+      "thinking": null,
+      "driver": true,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": null
+    },
+    {
+      "id": "qwen4-light",
+      "name": "Qwen 4 (lighter)",
+      "about": "The smaller UD-IQ3_XXS file of Qwen 4 with the task driver: about half the SSD reads, a little less accurate. llm-tune --qwen4 says which size suits this laptop.",
+      "model": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+      "thinking": null,
+      "driver": true,
+      "ctx": 131072,
+      "kv": "q8_0",
+      "draft": "auto",
+      "sampling": {},
+      "lab": null
+    },
     {
       "id": "fastest",
       "name": "Fastest",

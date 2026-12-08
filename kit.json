@@ -31,7 +31,7 @@
     "Before pushing a change here: python3 check-kit.py --fetch"
   ],
   "setup": "task driver v4.3-2 + v1.3 prompt",
-  "setup_version": 4,
+  "setup_version": 5,
   "opencode": "1.18.34",
   "setups": [
     {

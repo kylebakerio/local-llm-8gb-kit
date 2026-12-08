@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # EXPERIMENTAL: PolyStrata (github.com/simplexai-labs/PolyStrata, MIT), the engine the kit runs the mixture-of-experts
-# models on (Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B, Inkling 2 Mini).
+# models on (Qwen 4 35B-A3B, Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B, Inkling 2 Mini).
 #     bash install-polystrata.sh           (setup.sh runs it with --from-setup; safe to run again: what is done is skipped)
 #     bash install-polystrata.sh --check   only say whether this PC can run it (exit 0: yes, 3: no)
 # Installs into ~/polystrata only (POLYSTRATA_HOME to change it); nothing needs sudo:
-#   - PolyStrata's repository at v0.2.20-poly.6 (commit ce7010d6), the parts its server needs, checked out by that commit;
+#   - PolyStrata's repository at v0.2.20-poly.12 (commit 461eeedf), the parts its server needs, checked out by that commit;
 #   - its ready-made Linux engine of that release (strata-poly, CUDA 13), checked against the release's sha256;
 #   - uv 0.13.7 (checked against its sha256), Python 3.12, and PolyStrata's packages with NVIDIA's CUDA 13 libraries:
 #     every wheel pinned to its sha256 (polystrata/requirements.txt).
@@ -15,13 +15,13 @@ KIT=$(cd "$(dirname "$0")" && pwd)
 P=${POLYSTRATA_HOME:-$HOME/polystrata}
 FROM_SETUP=0; [ "${1:-}" = "--from-setup" ] && FROM_SETUP=1
 REPO=https://github.com/simplexai-labs/PolyStrata
-COMMIT=ce7010d6cd1e15e6defed027360fd49de9afb246
-ENGINE=strata-poly-linux-x64-cuda13-a5588664228fc21e.tar.gz
-ENGINE_URL=$REPO/releases/download/v0.2.20-poly.6/$ENGINE
-ENGINE_SHA=bff503d7faf7b9fe4d0ddf03024813a2cc40a66f3b5dffa96ee11a02b1dd4fec
+COMMIT=461eeedf3863208539302fe731624cfc2dbfd16e
+ENGINE=strata-poly-linux-x64-cuda13-7c16e2d38bef8f3b.tar.gz
+ENGINE_URL=$REPO/releases/download/v0.2.20-poly.12/$ENGINE
+ENGINE_SHA=ab51d2677c1d518257a7ab624649d1370028f5e951fb27f3da0eebd3a3189e74
 UV_VER=0.13.7
 UV_SHA=c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
-STAMP="polystrata $COMMIT engine a5588664228fc21e requirements $(sha256sum "$KIT/polystrata/requirements.txt" | cut -c1-16)"
+STAMP="polystrata $COMMIT engine 7c16e2d38bef8f3b requirements $(sha256sum "$KIT/polystrata/requirements.txt" | cut -c1-16)"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 # whether this PC can run the engine: prints what is missing, returns 0 (yes) or 3 (no)
@@ -72,7 +72,7 @@ say "2. Python 3.12 and PolyStrata's packages, with NVIDIA's CUDA 13 libraries (
 [ -x "$P/venv/bin/python" ] || "$UV" venv --python 3.12 "$P/venv"
 "$UV" pip install --python "$P/venv/bin/python" --require-hashes --no-deps -r "$KIT/polystrata/requirements.txt"
 
-say "3. PolyStrata at commit ${COMMIT:0:9} (v0.2.20-poly.6)"
+say "3. PolyStrata at commit ${COMMIT:0:9} (v0.2.20-poly.12)"
 if [ ! -d "$P/PolyStrata/.git" ]; then
     GIT_TERMINAL_PROMPT=0 git clone --quiet --filter=blob:none --no-checkout "$REPO" "$P/PolyStrata"
 fi
