@@ -12,6 +12,10 @@
                                            time such a model is chosen; this asks again)
     python3 llm-launch.py --sidebar off    no task list in opencode's sidebar (on brings it back)
     python3 llm-launch.py --edge-check off no last question about missed edge cases after a change (on brings it back)
+    python3 llm-launch.py --images on      models that can read images start with their image file (off by default here:
+                                           text only, more room on the GPU and in RAM)
+    python3 llm-launch.py --hf-status      Hugging Face: signed in or not, and as whom (JSON; the dashboard's sign-in box uses
+                                           it with --hf-login --token-stdin and --hf-logout --json)
     python3 llm-launch.py --keep-free on   keep 8 GB of RAM free for other programs while a model on PolyStrata runs (it writes
                                            more slowly; off, the default: it takes the RAM free when it starts)
     python3 llm-launch.py --thinking high  how much Inkling 2 Mini thinks before it answers: low, balanced (the default),
@@ -1260,6 +1264,11 @@ KEEP_FREE_FLOOR_MIB = 7680      # --conversation-cache-min-free-mib: 7,680 + 512
 KEEP_FREE_SLACK_MIB = 1024      # beside the experts at the start, as the default leaves (4 GiB start, 3 GiB guard)
 
 
+def images_on(st):
+    """Whether models that can read images start with their image file (Kyle 12-08: off by default on this laptop)."""
+    return bool((st or {}).get("images"))
+
+
 def keep_free_on(st):
     return bool((st or {}).get("keep_free"))
 
@@ -2347,6 +2356,59 @@ def hf_whoami(token):
         return None, f"could not reach Hugging Face ({e})"
 
 
+HF_ACCOUNT = os.path.join(STATE_DIR, "hf-account.json")   # the signed-in account's name (never the token): {name, for}
+
+
+def hf_fingerprint(token):
+    import hashlib
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def hf_save_token(tok, name):
+    """Keep a checked token (mode 600) where the hf tool keeps its own, and the account's name beside the launcher's state."""
+    path = hf_token_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh: fh.write(tok + "\n")
+    os.chmod(path, 0o600)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(HF_ACCOUNT, "w") as fh: json.dump({"name": name, "for": hf_fingerprint(tok)}, fh)
+
+
+def hf_status():
+    """llm-launch --hf-status (the dashboard's sign-in box, Kyle 12-08): one JSON line -- signed in or not, as whom, and
+    where the token comes from (the saved file, or HF_TOKEN). The token itself is never printed. The name is the one
+    saved at sign-in; a token saved by another tool is checked with huggingface.co once and its name kept."""
+    tok = hf_token()
+    if not tok: return {"signed_in": False, "user": None, "source": None, "error": None}
+    env = bool((os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip())
+    out = {"signed_in": True, "user": None, "source": "env" if env else "file", "error": None}
+    try:
+        with open(HF_ACCOUNT) as fh: acc = json.load(fh)
+        if acc.get("for") == hf_fingerprint(tok): out["user"] = acc.get("name"); return out
+    except (OSError, ValueError, AttributeError): pass
+    name, why = hf_whoami(tok)
+    if name:
+        out["user"] = name
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(HF_ACCOUNT, "w") as fh: json.dump({"name": name, "for": hf_fingerprint(tok)}, fh)
+        except OSError: pass
+    else: out.update(signed_in=False, error=why)
+    return out
+
+
+def hf_login_stdin():
+    """llm-launch --hf-login --token-stdin (the dashboard's Sign in): the token on stdin (never on a command line), checked
+    with huggingface.co, then kept as --hf-login keeps it. {ok, user} or {error}: never the token."""
+    tok = (sys.stdin.readline() or "").strip()
+    if not re.fullmatch(r"hf_[A-Za-z0-9]{20,200}", tok): return {"error": "that is not a Hugging Face token (it starts with hf_)"}
+    name, why = hf_whoami(tok)
+    if not name: return {"error": f"{why}: not saved"}
+    hf_save_token(tok, name)
+    return {"ok": True, "user": name}
+
+
 def hf_login():
     """llm-launch --hf-login: paste a Hugging Face token (hidden); it is checked with Hugging Face, then kept (mode 600)
     where the hf tool keeps its own, so every download -- the launcher's and hf's -- uses it."""
@@ -2358,17 +2420,15 @@ def hf_login():
     if not tok: print("   nothing pasted: not signed in."); return 1
     name, why = hf_whoami(tok)
     if not name: print(f"{R}   {why}: not saved. Check you copied the whole token and try again.{N}"); return 1
-    path = hf_token_file()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh: fh.write(tok + "\n")
-    os.chmod(path, 0o600)
+    hf_save_token(tok, name)
     print(f"{B}   signed in as {name}{N}: downloads use it from now on (to sign out: llm-launch --hf-logout).")
     return 0
 
 
 def hf_logout():
     """llm-launch --hf-logout: forget the saved token (a token set in HF_TOKEN stays: unset it yourself)."""
+    try: os.remove(HF_ACCOUNT)
+    except OSError: pass
     try: os.remove(hf_token_file()); print("   signed out of Hugging Face: the saved token is gone.")
     except FileNotFoundError: print("   not signed in (no saved token).")
     return 0
@@ -3202,7 +3262,11 @@ def choose(st, model, ask_ctx=True):
               f"next to the model, so it runs without it.\n   {D}Choose d at the model menu to get it.{N}" if rel else
               "this file has none, so it runs without it.")
               + (f"\n   {D}{other} has one: choose d at the model menu to get it.{N}" if other else ""))
-    proj = projector_for(model)
+    # Kyle 12-08: images (a model's projector file) off by default on this laptop, with a switch (llm-launch --images on;
+    # the dashboard's Images switch per launch, off by default there too: make-profiles.py writes imagesDefault false)
+    proj = projector_for(model) if images_on(st) else None
+    if not proj and projector_for(model):
+        print(f"\n{D}Images: off (this model can read images: llm-launch --images on loads its image file; text only now).{N}")
     if has_mtp and rec.get("mtp_no_fit"):                 # measured: no context holds with MTP on, unless llm-tune found one here
         fit_here = tuned_for(f"{model['name']}|{setting_key(model['name'], True, mem.get('images_gpu', False), proj)}")
         if not (fit_here and fit_here.get("suggested")):
@@ -3584,8 +3648,21 @@ def main():
     except Exception: pass
     for sg in (signal.SIGHUP, signal.SIGTERM): signal.signal(sg, _on_signal)
     if "--yes" in sys.argv: NONINTERACTIVE[0] = True
+    if "--hf-status" in sys.argv: print(json.dumps(hf_status())); return 0
+    if "--hf-login" in sys.argv and "--token-stdin" in sys.argv:
+        r = hf_login_stdin(); print(json.dumps(r)); return 0 if r.get("ok") else 1
+    if "--hf-logout" in sys.argv and "--json" in sys.argv:
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()): hf_logout()
+        print(json.dumps({"ok": True, "signed_in": hf_status()["signed_in"]})); return 0
     if "--hf-login" in sys.argv: return hf_login()
     if "--hf-logout" in sys.argv: return hf_logout()
+    if "--images" in sys.argv:
+        v = (sys.argv + [""])[sys.argv.index("--images") + 1]
+        if v not in ("on", "off"): print("llm-launch --images on | off"); return 1
+        st = load_state(); st["images"] = v == "on"; save_state(st)
+        print("   images: " + ("on -- a model with an image file next to it loads it (asked: on the CPU or the GPU)" if v == "on" else
+                               "off -- models start without their image file (text only)") + ", from the next start"); return 0
     if "--kit-status" in sys.argv:
         print(json.dumps(kit_status(fetch="--fetch" in sys.argv))); return 0
     if "--downloads-json" in sys.argv:

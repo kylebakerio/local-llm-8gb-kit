@@ -116,10 +116,14 @@ def kit_engine_profiles(model, st=None):
 
 
 def kit_launcher(cfg):
-    """dashboard.config.json with "launcher": {"kit": <this folder>} where it names none (its other keys as they are)."""
-    lau = cfg.get("launcher") if isinstance(cfg.get("launcher"), dict) else {}
-    if lau.get("kit") is not None: return cfg, False
-    return dict(cfg, launcher=dict(lau, kit=HERE)), True
+    """dashboard.config.json with "launcher": {"kit": <this folder>} where it names none, and "imagesDefault": false where it
+    says nothing (Kyle 12-08: on this laptop the launcher's Images switch starts off; the lab's starts on), its other keys
+    as they are."""
+    out, changed = dict(cfg), False
+    if "imagesDefault" not in out: out["imagesDefault"] = False; changed = True
+    lau = out.get("launcher") if isinstance(out.get("launcher"), dict) else {}
+    if lau.get("kit") is None: out["launcher"] = dict(lau, kit=HERE); changed = True
+    return out, changed
 
 
 def main():
@@ -130,7 +134,8 @@ def main():
     if not os.path.exists(cfg_file):
         server = L.find_server(L.load_state())
         cfg = {"listenHost": "127.0.0.1", "port": 3000, "modelsRoot": "~/models",
-               "llamaServerBuilds": [{"id": "prism", "label": "PrismML llama.cpp", "path": server}], "launcher": {"kit": HERE}}
+               "llamaServerBuilds": [{"id": "prism", "label": "PrismML llama.cpp", "path": server}], "launcher": {"kit": HERE},
+               "imagesDefault": False}
         with open(cfg_file, "w") as f: json.dump(cfg, f, indent=2)
         print(f"wrote {cfg_file} (llama-server: {server})")
     else:

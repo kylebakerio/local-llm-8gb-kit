@@ -3474,7 +3474,7 @@ class TestLmdashServe(unittest.TestCase):
         self.assertEqual(P.kit_engine_profiles({"path": "/x/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "name": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "dir": "/x"}, {}), {})
         cfg, changed = P.kit_launcher({"port": 3000, "launcher": {"default": "simple"}})
         self.assertTrue(changed)
-        self.assertEqual(cfg, {"port": 3000, "launcher": {"default": "simple", "kit": KIT}})
+        self.assertEqual(cfg, {"port": 3000, "launcher": {"default": "simple", "kit": KIT}, "imagesDefault": False})   # 12-08: Images off here
         self.assertEqual(P.kit_launcher(cfg), (cfg, False))                 # already named: left as it is
         # the llama.cpp presets: the one llm-launch proposes is marked
         for name in ("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",):
@@ -4062,3 +4062,56 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
                 self.assertIn("8.0 GB of RAM kept free (2.0 GB for its experts)", text)
             else:
                 self.assertNotIn("--conversation-cache-min-free-mib", a); self.assertNotIn("kept free", text)
+
+
+class TestHfSignInAndImages(unittest.TestCase):
+    """Kyle 12-08: the dashboard signs in to Hugging Face the way llm-launch --hf-login does (the token on stdin, checked with
+    huggingface.co, kept mode 600 where hf keeps its own; never printed), and images are off by default on this laptop."""
+    TOKEN = "hf_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.t = self.tmp.name
+        self.p = [mock.patch.object(L, "STATE_DIR", self.t), mock.patch.object(L, "STATE_FILE", os.path.join(self.t, "state.json")),
+                  mock.patch.object(L, "HF_ACCOUNT", os.path.join(self.t, "hf-account.json")),
+                  mock.patch.dict(os.environ, {"HF_TOKEN_PATH": os.path.join(self.t, "hf", "token"), "HF_TOKEN": "", "HUGGING_FACE_HUB_TOKEN": ""})]
+        for x in self.p: x.start()
+
+    def tearDown(self):
+        for x in reversed(self.p): x.stop()
+        self.tmp.cleanup()
+
+    def main(self, *argv, stdin=""):
+        import io, contextlib
+        out = io.StringIO()
+        with mock.patch.object(L.sys, "argv", ["llm-launch.py", *argv]), mock.patch.object(L.sys, "stdin", io.StringIO(stdin)), contextlib.redirect_stdout(out):
+            code = L.main()
+        return code, out.getvalue()
+
+    def test_status_login_logout_as_json_never_the_token(self):
+        whoami = mock.patch.object(L, "hf_whoami", lambda tok: ("someone", None) if tok == self.TOKEN else (None, "Hugging Face did not accept this token"))
+        with whoami:
+            self.assertEqual(json.loads(self.main("--hf-status")[1]), {"signed_in": False, "user": None, "source": None, "error": None})
+            code, out = self.main("--hf-login", "--token-stdin", "--json", stdin=self.TOKEN + "\n")
+            self.assertEqual((code, json.loads(out)), (0, {"ok": True, "user": "someone"}))
+            path = os.environ["HF_TOKEN_PATH"]
+            self.assertEqual(open(path).read().strip(), self.TOKEN); self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            code, out = self.main("--hf-status")
+            self.assertEqual(json.loads(out), {"signed_in": True, "user": "someone", "source": "file", "error": None})
+            self.assertNotIn(self.TOKEN, out + open(L.HF_ACCOUNT).read())
+            code, out = self.main("--hf-login", "--token-stdin", "--json", stdin="hf_" + "Z" * 34 + "\n")
+            self.assertEqual(code, 1); self.assertNotIn("hf_ZZ", out); self.assertIn("did not accept", out)
+            self.assertEqual(open(path).read().strip(), self.TOKEN)                       # a refused token changes nothing
+            self.assertIn("not a Hugging Face token", self.main("--hf-login", "--token-stdin", "--json", stdin="abc\n")[1])
+            code, out = self.main("--hf-logout", "--json")
+            self.assertEqual(json.loads(out), {"ok": True, "signed_in": False}); self.assertFalse(os.path.exists(path))
+
+    def test_images_are_off_by_default_with_a_switch(self):
+        self.assertFalse(L.images_on({}))
+        self.assertEqual(self.main("--images", "on")[0], 0); self.assertIs(L.load_state()["images"], True)
+        self.assertEqual(self.main("--images", "off")[0], 0); self.assertIs(L.load_state()["images"], False)
+        self.assertEqual(self.main("--images", "maybe")[0], 1)
+        spec = importlib.util.spec_from_file_location("make_profiles_img", os.path.join(KIT, "make-profiles.py"))
+        P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
+        cfg, changed = P.kit_launcher({"port": 3000})
+        self.assertEqual((cfg["imagesDefault"], changed), (False, True))                  # the dashboard's Images switch starts off here
+        self.assertEqual(P.kit_launcher({"imagesDefault": True, "launcher": {"kit": "/k"}}), ({"imagesDefault": True, "launcher": {"kit": "/k"}}, False))
