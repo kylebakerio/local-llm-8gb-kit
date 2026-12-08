@@ -16,9 +16,9 @@
                                            question still comes when you choose Inkling, with it pre-selected)
     python3 llm-launch.py --inventory      find the models this kit tested anywhere in your home folder, say what is known
                                            about each, and add their folders to the search path (setup.sh runs this)
-    python3 llm-launch.py --attach [--port 8080]
+    python3 llm-launch.py --attach [--port N]
                                      a model server is already running (e.g. started from LL-Dash): just open opencode on
-                                     it, with the same opencode setup
+                                     it, with the same opencode setup (the port: the dashboard's running config, else 8080)
 
 It asks, in order:
   1. which model (the .gguf files in your Hugging Face download folder and in ~/models)
@@ -2895,6 +2895,15 @@ def clear_active(pid=None):
     except (OSError, ValueError): pass
 
 
+def attach_port():
+    """The port --attach opens opencode on when none is given: the saved config the dashboard is serving (LL-Dash puts its
+    own model server on 8097, or a free port after it, since 2026-12-07; lldash-serve records it in active.json), else
+    DEFAULT_PORT (a model llm-launch started itself)."""
+    a = read_active()
+    try: return int(a["port"]) if a and a.get("port") else DEFAULT_PORT
+    except (TypeError, ValueError): return DEFAULT_PORT
+
+
 def attach(port, plain=None):
     """Open opencode on a model server that is already running (LL-Dash started it, or another llm-launch). When the
     dashboard started one of its saved configs, that config says whether opencode gets the task driver (its setup from
@@ -3184,7 +3193,7 @@ def main():
         st = load_state(); reset_startup_answers(st); startup_check(st); return 0
     if "--attach" in sys.argv:
         if not opencode_bin(): print(f"{R}opencode is not installed (bash setup.sh installs it).{N}"); return 1
-        port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else DEFAULT_PORT
+        port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else attach_port()
         return attach(port, plain=True if "--plain" in sys.argv else False if "--driver" in sys.argv else None)
     whatsnew_once()                                  # how to start, once per version of WHATSNEW.md (a terminal start only)
     dash = dashboard_dir()

@@ -272,6 +272,19 @@ class TestKitPlumbing(Scratch):
         L.write_active({"config": "x", "pid": 2**22 + 7, "port": 8080})                    # a process that is gone
         self.assertIsNone(L.read_active(8080))
 
+    def test_attach_finds_the_dashboards_port(self):
+        # LL-Dash serves its model on its own port (8097, or one after it) since 12-07: --attach with no --port goes there
+        L.write_active({"config": "strong", "driver": True, "port": 8097, "pid": os.getpid(), "model": "/m/" + Q3, "ctx": 131072})
+        try:
+            self.assertEqual(L.attach_port(), 8097)
+            L.write_active({"config": "strong", "port": 8183, "pid": os.getpid()})
+            self.assertEqual(L.attach_port(), 8183)
+            L.write_active({"config": "x", "pid": 2**22 + 7, "port": 8097})                # its process is gone
+            self.assertEqual(L.attach_port(), L.DEFAULT_PORT)
+        finally:
+            L.clear_active()
+        self.assertEqual(L.attach_port(), L.DEFAULT_PORT)                                   # nothing from the dashboard
+
     @NEED_RELEASE
     def test_attach_with_the_driver_gets_the_kits_setup(self):
         calls = []
