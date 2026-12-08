@@ -19,9 +19,9 @@ suits this laptop, each setup's speed, and the largest context, each with the
 most time it can take. "Tune all setups" runs what is not done yet; Stop
 stops it, and a stopped search goes on next time. No terminal needed.
 
-**Code on a project:** use an agent chat in the dashboard (turn them on once
-in `lldash-cli setup`), or `llm-launch --attach` in your project folder. Pick
-"How the agent works": in interactive it asks its questions right in the chat.
+**Code on a project:** an agent chat in the dashboard (on once in `lldash-cli
+setup`) or `llm-launch --attach` in your folder. "How the agent works": in
+interactive it asks in the chat. New: it finds the cause before it edits.
 
 **Your phone:** in `lldash-cli setup` choose Tailscale, open the https address
 on the phone, then "Install app" (Android) or "Add to Home Screen" (iPhone).

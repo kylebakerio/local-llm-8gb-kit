@@ -17,14 +17,14 @@ Rules:
     no leading or trailing whitespace (the tested text is stripped), and matches its 'prompt_sha256'.
   - The setup is a combination the test harness runs (it refuses the others):
       * a task driver, in focus mode: without one, a long session can lose the request to a summary (Kyle 11-26; the
-        driver keeps it, with its own compaction anchor). Any build counts as the driver (0.4.1, 0.4.2-2, 0.4.3-2, ...);
+        driver keeps it, with its own compaction anchor). Any build counts as the driver (0.4.1, 0.4.2-2, 0.4.3-2, 0.4.4, ...);
       * beside it, system-prompt.js (without continueText: the driver handles the turn after a summary itself);
       * each plugin appears once.
   - A task driver entry may name the interaction modes it is for ("modes": a list of autonomous / plan-first /
     interactive; without it: every mode). Only task-driver entries may have it. The rules above then apply to each
     mode's own plugin list (the entries without "modes" plus those naming that mode), so every mode gets exactly one
     driver (11-27 until v4.2.1: 0.4.1 for autonomous, 0.4.2 with only its typed-answer handling for plan-first and
-    interactive; since Kyle's "kit on 4.2.1", one v4.2.1 entry for every mode; since 11-28, one v4.3-2 entry).
+    interactive; since Kyle's "kit on 4.2.1", one v4.2.1 entry for every mode; since 11-28, one v4.3-2 entry; since 12-08, one v4.4 entry).
   - One plugin the harness never ran is allowed beside a tested set: interaction-mode.js, whose autonomous mode changes
     nothing the model sees (plan-first and interactive, untested, replace the system prompt's "# Questions" section).
     Its kit.json entry says so with "untested": true; its options.default is "autonomous" (the launcher passes the

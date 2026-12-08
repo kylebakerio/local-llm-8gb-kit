@@ -33,15 +33,16 @@ Server settings that match the tested setup: all layers on the GPU, flash attent
 own recommended sampling written out in full; the K/V cache q8_0 where it holds the model's context, q4_0 where it does
 not (never f16).
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups": one, for every
-model, with no question offering another; Kyle 11-28):
-  - task driver: the v1.3 system prompt in place of opencode's own
-    instructions (system-prompt.js + v1-3.md, both from the driver's release below; your project's AGENTS.md is kept) with task driver v4.3-2
-    (opencode-task-driver 0.4.3-2, the build the lab's v4.3-2 runs use) in focus mode, every option at its default
-    (first a choice, start_multi_task or start_single_task; several separate tasks are filed as a task list and worked
-    one task at a time; one task gets a todo list first and an end check; it handles the turn after a summary and, in
-    the TUI, sends its own follow-ups). It reads the interaction mode: in plan-first and interactive a typed answer
-    joins the request or becomes a note on the current task. The driver, system-prompt.js and v1-3.md are no copies in
-    this kit: they are the driver's own GitHub release (github.com/kylebakerio/opencode-task-driver, v0.4.3-2), downloaded once into
+model, with no question offering another; Kyle 11-28; since 12-08 v4.4 + v1.3b, the lab's released default):
+  - task driver: the v1.3b system prompt in place of opencode's own
+    instructions (system-prompt.js + v1-3b.md, both from the driver's release below; your project's AGENTS.md is kept) with task driver v4.4
+    (opencode-task-driver 0.4.4, the build the lab's v4.4 runs use) in focus mode, every option at its default
+    (first a choice, start_multi_task or start_single_task; then the model investigates, and a file change waits for a
+    short step list for that task; several separate tasks are filed as a task list and worked one task at a time; it
+    handles the turn after a summary and, in the TUI, sends its own follow-ups), with opencode's sub-agent tool off (the
+    setup's own opencode settings, as the lab ran it). It reads the interaction mode: in plan-first and interactive a typed answer
+    joins the request or becomes a note on the current task. The driver, system-prompt.js and v1-3b.md are no copies in
+    this kit: they are the driver's own GitHub release (github.com/kylebakerio/opencode-task-driver, v0.4.4), downloaded once into
     ~/.config/llm-launch/plugins/, each used only if its sha256 matches kit.json's (setup.sh, --fetch-plugins and an
     update fetch them, and a start fetches what is missing; offline, the kept copies are used).
   - plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
@@ -514,7 +515,7 @@ EXL3_RECOMMENDED = {
                                                                   "context instead of 43,008", "draft_n": 2, "cache_mode": "4,4",
                                                     "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}},
 }
-# (the system prompt is v1-3.md, delivered by system-prompt.js, both from the task driver's release; kit.json says which plugins a session gets)
+# (the system prompt is v1-3b.md, delivered by system-prompt.js, both from the task driver's release; kit.json says which plugins a session gets)
 
 B = "\033[1m" if sys.stdout.isatty() else ""
 D = "\033[2m" if sys.stdout.isatty() else ""
@@ -1952,7 +1953,7 @@ def _keeper(p):
 
 def setup_plugins(setup, mode=None):
     """The plugins of one kit.json setup for a session in this interaction mode: a task driver entry with "modes" is only
-    for those modes (today one v4.3-2 entry serves every mode).
+    for those modes (today one v4.4 entry serves every mode).
     No mode (a kit without the mode plugin): autonomous."""
     mode = mode if mode in MODES else "autonomous"
     return [p for p in setup.get("plugins", []) if "modes" not in p or mode in (p.get("modes") or [])]
@@ -1965,7 +1966,7 @@ def _driver_takes_answers(plugins):
 
 
 def setup_label(setup_id=None, mode=None, kit=None):
-    """'task driver v4.3-2 + v1.3 prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
+    """'task driver v4.4 + v1.3b prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
     setup's name, the mode, and the driver entry's label when this mode has a driver of its own."""
     s = setup_of(setup_id, kit)
     extra = [p["label"] for p in setup_plugins(s, mode) if "modes" in p and p.get("label") and mode in MODES and mode != "autonomous"]
@@ -1995,12 +1996,12 @@ def usable_setup(setup_id, kit=None, mode=None):
 
 def session_config(prov, setup_id=None, mode=None, plain=False):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
-    kit.json's one setup (today: the v1.3 system prompt in place of opencode's own instructions, your project's AGENTS.md
-    kept, and task driver v4.3-2, which handles typed answers by the interaction mode; the interaction-mode plugin,
+    kit.json's one setup (today: the v1.3b system prompt in place of opencode's own instructions, your project's AGENTS.md
+    kept, and task driver v4.4, which handles typed answers by the interaction mode; the interaction-mode plugin,
     started in `mode` when given, and told when this session's driver takes a typed answer for a new request, so
     /interactive can warn),
-    kit.json's opencode settings (the compaction reserve used in the tests), plus the model entry (in case opencode.json
-    could not be edited)."""
+    kit.json's opencode settings (the compaction reserve used in the tests) and the setup's own (v4.4: the sub-agent tool
+    off), plus the model entry (in case opencode.json could not be edited). A plain session gets only kit.json's."""
     kit = load_kit()
     if plain:
         # plain (a saved config with the task driver off; the lab's plain arm): opencode as it comes -- no system prompt,
@@ -2010,7 +2011,8 @@ def session_config(prov, setup_id=None, mode=None, plain=False):
         return json.dumps(cfg)
     paths = {(p.get("file") or p.get("url")): path for p, path in fetch_plugins(kit)}
     plugins = []
-    chosen = setup_plugins(setup_of(setup_id, kit), mode)
+    setup = setup_of(setup_id, kit)
+    chosen = setup_plugins(setup, mode)
     for p in chosen:
         path = paths.get(p.get("file") or p.get("url"))
         opts = _subst(p.get("options") or {})
@@ -2020,6 +2022,12 @@ def session_config(prov, setup_id=None, mode=None, plain=False):
         else: print(f"{R}   this session runs without: {p['name']}{N}")
     cfg = {"provider": {PROVIDER: prov}, "plugin": plugins}
     cfg.update(_subst(kit.get("opencode_config") or {}))
+    # the setup's own opencode settings, for its sessions only (v4.4: the sub-agent tool off, as the lab ran it); a key both
+    # have is merged, the setup's entries last (opencode takes the last matching permission rule)
+    for k, v in _subst(setup.get("opencode_config") or {}).items():
+        if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+            merged = {x: y for x, y in cfg[k].items() if x not in v}; merged.update(v); cfg[k] = merged
+        else: cfg[k] = v
     return json.dumps(cfg)
 
 
