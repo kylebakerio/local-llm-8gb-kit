@@ -194,12 +194,29 @@ def speed_view(chk):
     return {k: chk.get(k) for k in ("ok", "ctx", "ctx_held", "draft", "draft_compare", "decode", "decode_deep", "prompt", "at", "minutes", "note")}
 
 
+def fit_here(c, chk=None):
+    """The largest context known to fit on this laptop when the config's own does not, else None: the setups' check's
+    (ctx_held), or llm-tune's record for the model with its own K/V cache (llm-launch poly_here_ctx, as the launcher
+    proposes it: Kyle 12-08, Qwen 4 at 262,144 when it fits, else the largest that fits; a record that never tried the
+    config's context does not lower it). A check that held the config's own context wins."""
+    chk = chk or {}
+    if chk.get("ok") and (chk.get("ctx_held") or 0) >= c["ctx"]: return None
+    lows = [chk["ctx_held"]] if chk.get("ctx_held") and chk["ctx_held"] < c["ctx"] else []
+    info = L.POLY.get(c.get("model")) or {}
+    if info and c.get("kv") in (None, info["kv"]):
+        d = chk.get("draft")
+        if d is None: d = c["draft"] if isinstance(c.get("draft"), bool) else info.get("draft_default")
+        here = L.poly_here_ctx(L.tuned_for(f"{c['model']}|{L.poly_tune_key(bool(d))}"), c["ctx"])
+        if here and here < c["ctx"]: lows.append(here)
+    return max(lows) if lows else None
+
+
 def launch_for(c, path, chk=None):
     """The launch this config makes (LL-Dash posts it to /api/start; lldash-serve gets its fields as arguments)."""
     draft = (chk or {}).get("draft") if c["draft"] == "auto" else c["draft"]
-    held = (chk or {}).get("ctx_held")
-    ctx = held if held and held < c["ctx"] and not tune_first(c) else c["ctx"]   # tuning found the context does not fit here
-                                                                                 # (a tune_first config: never smaller)
+    low = fit_here(c, chk)
+    ctx = low if low and not tune_first(c) else c["ctx"]   # tuning found the context does not fit here (fit_here; the
+                                                           # terminal proposes the same) -- a tune_first config: never smaller
     return {"engine": "kit", "kitEngine": "polystrata", "modelPath": path, "ctx": ctx, "draft": bool(draft), "kv": c["kv"],
             "thinking": c["thinking"], "sampling": dict(c["sampling"]), "port": DEFAULT_PORT,
             "config": c["id"], "configName": c["name"], "driver": bool(c["driver"])}
@@ -247,14 +264,15 @@ def view(c, base, st, found, checks, queue, poly_ok):
     path = found.get(c["model"])
     chk = checks.get(serving_key(c))
     changed = bool(base) and settings(c) != settings(base) or (bool(base) and c.get("name") != base.get("name"))
-    stepped = bool(chk and chk.get("ctx_held") and chk["ctx_held"] < c["ctx"])     # it starts at a smaller context here
+    low = fit_here(c, chk)
+    stepped = bool(low)                                                              # it starts at a smaller context here
     gate = tune_gate(c, chk)
     lab = base.get("lab") if base and same_reading(c, base) and not stepped else None
     problems = []
     if not poly_ok: problems.append(f"PolyStrata is not installed: bash {os.path.join(KIT, 'install-polystrata.sh')} (in a terminal)")
     if gate: problems.append(gate)
-    elif chk and chk.get("ctx_held") and chk["ctx_held"] < c["ctx"]:
-        problems.append(f"{c['ctx']:,} tokens did not fit here (tuning): it starts at {chk['ctx_held']:,}")
+    elif low:
+        problems.append(f"{c['ctx']:,} tokens did not fit here (tuning): it starts at {low:,}")
     elif chk and chk.get("ok") is False and not chk.get("ctx_held"):
         problems.append(f"tuning could not run it here: {chk.get('note') or 'see the tuning log'}")
     sampling = dict(info.get("sampling") or {}); sampling.update(c["sampling"])

@@ -3871,6 +3871,21 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
         finally:
             t.tearDown()
 
+    def test_the_qwen4_comparison_does_not_try_262144_again_where_it_did_not_hold(self):
+        t = TestTunePolyStrata("test_the_quick_check_is_the_default_then_one_step_down"); t.setUp()
+        try:
+            import contextlib
+            m4 = t.model(self.IQ4, native=1048576)
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(T, "TUNED", os.path.join(d, "tuned.json")), \
+                 mock.patch.object(L, "LOG_DIR", d), mock.patch.object(L, "QWEN4_PICK_FILE", os.path.join(d, "pick.json")), contextlib.ExitStack() as es:
+                for x in t.fake(fails=lambda ctx: ctx > 230000): es.enter_context(x)
+                with mock.patch("builtins.print"): T.qwen4_bench({}, [m4])
+                r4 = json.load(open(os.path.join(d, "tuned.json")))[f"{self.IQ4}|engine=polystrata,draft=off"]
+            self.assertEqual([x["ctx"] for x in r4["tried"]], [262144, 65536, 163840, 196608, 229376])   # no 327,680 / 262,144 again
+            self.assertEqual((r4["max_ctx"], r4["suggested"], r4["search"]["done"]), (229376, 229376, True))
+        finally:
+            t.tearDown()
+
     def test_the_configs_check_steps_down_to_what_held_here(self):
         self.assertEqual(T.cfg_ladder(262144, 1048576), [262144, 131072])
         self.assertEqual(T.cfg_ladder(262144, 1048576, 229376), [262144, 229376])

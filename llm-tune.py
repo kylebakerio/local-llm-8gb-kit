@@ -1432,7 +1432,9 @@ def qwen4_bench(st, models, redo=False, budget_min=None):
                 rec["speed"] = {str(k): v for k, v in (last.get("after") or {}).items()}
                 f = last["steps"][0]; rec["speed"][str(f.get("prompt_n") or f["n"])] = {"reading": round(f["pp"]), "writing": round(f["tg"], 1)}
                 if top_hi is None:                                       # the full search (UD-IQ4_XS, or the only size here)
-                    lo, tried2, note2, srch = poly_search(m, c, logdir, budget_min=budget_min, known_lo=held)
+                    # (12-08: where the 262,144 default did not hold, poly_fit found the largest below it: not tried again)
+                    missed = [t["ctx"] for t in tried if not t.get("ok") and not t.get("unmeasured")]
+                    lo, tried2, note2, srch = poly_search(m, c, logdir, budget_min=budget_min, known_lo=held, known_hi=min(missed) if missed else None)
                 elif top_hi:                                             # one prompt at the context UD-IQ4_XS did not hold
                     print(f"   Does it hold {top_hi:,} tokens, which the larger size did not? (one prompt that fills it) ...", flush=True)
                     t1 = time.time(); h = poly_hold(m, c, top_hi, logdir, [False]); tried2 = [h]

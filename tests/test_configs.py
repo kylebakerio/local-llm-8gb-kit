@@ -456,6 +456,28 @@ class TestKeepFreeAndContexts(Scratch):
             json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 262144, "ladder_top": 294912}}, f)
         self.assertIsNone(self.listing(qw)["qwen4"]["ctx_more"])                       # 262,144 is the most that held here
 
+    def test_the_dashboard_starts_where_the_terminal_would(self):
+        """Kyle 12-08: 262,144 when it fits, else the largest that fits -- the same in the dashboard as in llm-launch: a
+        search here that found 262,144 not holding lowers the card's start even before the setups' check ran; a record
+        that never tried 262,144 (made when the default was 131,072) does not."""
+        qw = self.model(QW4)
+        key = f"{QW4}|engine=polystrata,draft=off"
+        def tuned(rec):
+            with open(os.path.join(self.t, "tuned.json"), "w") as f: json.dump({key: rec}, f)
+        tuned({"engine": "polystrata", "max_ctx": 229376, "suggested": 229376, "ladder_top": 262144, "search": {"done": True, "lo": 229376, "hi": 262144}})
+        v = self.listing(qw)["qwen4"]
+        self.assertEqual(v["launch"]["ctx"], 229376)
+        self.assertIn("262,144 tokens did not fit here (tuning): it starts at 229,376", v["problems"])
+        with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), mock.patch.object(L, "scan_models", lambda st: [qw]), \
+             mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch("builtins.print"):
+            self.assertEqual(L.choose_poly({}, qw)["ctx"], 229376)                         # the terminal: the same
+        tuned({"engine": "polystrata", "max_ctx": 131072, "suggested": 131072, "ladder_top": 131072})
+        v = self.listing(qw)["qwen4"]
+        self.assertEqual((v["launch"]["ctx"], [p for p in v["problems"] if "did not fit" in p]), (262144, []))
+        C.save_check(C.serving_key(C.kit_configs()["configs"][0]), {"ok": True, "ctx": 262144, "ctx_held": 262144, "draft": False})
+        tuned({"engine": "polystrata", "max_ctx": 229376, "ladder_top": 262144})
+        self.assertEqual(self.listing(qw)["qwen4"]["launch"]["ctx"], 262144)             # the setups' own check held it: it starts there
+
 
 class TestTuneConfigs(Scratch):
     """llm-tune --configs: one check per engine setting, drafting compared only where a draft model is here, the config's
