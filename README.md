@@ -15,6 +15,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
 ## What changed in this update
 
+- **Tune from the dashboard, without a terminal: the Qwen 4 sizes, each setup's fit and speed, the largest context.** The dashboard's *Tune this laptop* box lists every tuning step this laptop has, each with the most time it can take and what it found: comparing the two Qwen 4 sizes (once both are downloaded; otherwise it says which to download), checking the saved setups (fit and speed), each llama.cpp model's fit and speed, and each PolyStrata model's largest context (a search that goes on where it stopped). *Tune all setups* runs every step not done yet, after saying how long it can take in all; *Measure again* runs a step again; *Stop* stops it. A notice above the setups offers *Tune these now* for models not measured here yet, as `llm-launch` asks at its start. To use up to 262,144 tokens (or more on Qwen 4), pick that context in a setup's Advanced settings, then tune. The terminal commands below still work.
 - **Qwen 4 35B-A3B is the kit's first choice now.** On a laptop like this one (an 8 GB card, 16 GB of RAM) the lab found it faster than Inkling 2 Mini, with room for a longer context. It is first in the model list, in the download menu and in the dashboard's saved setups. Inkling 2 Mini and the other models stay available. It runs on PolyStrata (see *Models on PolyStrata*), in two sizes:
 
   | Size | Download | In the lab, on a laptop like this one |
@@ -350,6 +351,8 @@ EXL3 is a different way of packing a model into fewer bits, run by a different e
 
 ## Measure your own card: llm-tune
 
+The easy way is the dashboard: *Tune this laptop* runs the fit, speed, largest-context and Qwen 4 steps below, says the time each can take, shows how far it is, and can stop. In a terminal:
+
 The contexts the launcher suggests were measured on a test GPU of the same generation as the 3070 Laptop. `llm-tune` measures them on this laptop instead: for any model file, including ones not in the table below, such as a different Ornith quant. With the setting you choose (MTP, images), it runs two tests. You can run them together or separately:
 
 - **The fit test** checks whether the model loads and finds the largest context that loads and holds. It fills the context to 97% with real text, then sends requests at a few depths. It checks system RAM first: a model that runs partly from RAM is skipped when there isn't enough, and you can measure it again after closing programs. While the context is full, it also watches whether RAM runs short: the lowest free RAM, any swapping, and how often the model had to be read back from disk.
@@ -376,7 +379,7 @@ llm-tune --arena        # the most RAM each model's experts can have here, per c
 1. It starts at an estimate: what the lab saw hold on a card and RAM like this laptop's, less if this laptop has less GPU memory free, and only the default if little RAM is free.
 2. If that holds, it tries the model's maximum.
 3. Then it halves the gap between the largest context that held and the smallest that did not, until they are 32,768 tokens apart (65,536 above 262,144).
-4. Each try fills the context with one long prompt; at 1,048,576 that is close to an hour. It stops at its time limit (2 hours per model) and says which range it did not try.
+4. Each try fills the context with one long prompt; at 1,048,576 that is close to an hour. It stops at its time limit (2 hours per model) and says which range it did not try. A search that stopped (at its time limit, with Stop in the dashboard, or with Ctrl-C) goes on from there the next time; `--redo` starts it over.
 It tells you each step as it goes. The launcher then offers the largest context that held.
 
 **Which Qwen 4 size.** `llm-tune --qwen4` (also offered when you run `llm-tune` with a Qwen 4 file here) measures each size you have: how fast it writes on short answers and after a 48K prompt, and the largest context it holds. It recommends **UD-IQ4_XS** (the higher-quality size) **unless UD-IQ3_XXS writes at least 25% faster after the 48K prompt, or holds a larger context**, and says why. The launcher shows that recommendation beside each size. About 20 minutes per size, plus the context search.

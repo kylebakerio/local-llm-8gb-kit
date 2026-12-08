@@ -35,7 +35,7 @@
     {
       "id": "qwen4-light",
       "name": "Qwen 4 (lighter)",
-      "about": "The smaller UD-IQ3_XXS file of Qwen 4 with the task driver: about half the SSD reads, a little less accurate. llm-tune --qwen4 says which size suits this laptop.",
+      "about": "The smaller UD-IQ3_XXS file of Qwen 4 with the task driver: about half the SSD reads, a little less accurate. Tuning (\"Compare the Qwen 4 sizes\") says which size suits this laptop.",
       "model": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
       "thinking": null,
       "driver": true,

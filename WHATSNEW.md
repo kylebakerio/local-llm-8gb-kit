@@ -10,18 +10,17 @@ and any model it started. Command not found? Open a new terminal, or run
 Also: **Fastest** (quick questions), **Strong** (everyday coding),
 **Stronger** (harder jobs, much slower), **Strongest** (a 15.7 GB download;
 it starts once tuning shows it fits this laptop), and **Uncensored (fast)**
-and **Uncensored (strong)** (for what the others refuse). "Tune all setups"
-measures their speed here. Updates: llm-launch asks, or "Check for updates".
+and **Uncensored (strong)** (for what the others refuse).
+Updates: llm-launch asks, or "Check for updates" in the dashboard.
 
-**Code on a project:** start a setup, then run `llm-launch --attach` in your
-project folder, or use an agent chat in the dashboard (turn them on once in
-`lldash-cli setup`). Enter sends; Stop or Esc stops it. Several chats can stay
-open: switch between them above the chat. `lldash-cli` has the same chats.
+**New: tuning in the dashboard** ("Tune this laptop"): which Qwen 4 size
+suits this laptop, each setup's speed, and the largest context, each with the
+most time it can take. "Tune all setups" runs what is not done yet; Stop
+stops it, and a stopped search goes on next time. No terminal needed.
 
-**New: how the agent works with you,** in the dashboard too: pick it in the
-agent chat's settings ("How the agent works"), as llm-launch asks. Autonomous
-works on its own; in interactive it asks its questions right in the chat:
-click an answer or type one. In `lldash-cli` it is `/mode`.
+**Code on a project:** use an agent chat in the dashboard (turn them on once
+in `lldash-cli setup`), or `llm-launch --attach` in your project folder. Pick
+"How the agent works": in interactive it asks its questions right in the chat.
 
 **Your phone:** in `lldash-cli setup` choose Tailscale, open the https address
 on the phone, then "Install app" (Android) or "Add to Home Screen" (iPhone).

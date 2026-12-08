@@ -735,7 +735,7 @@ def poly_estimate(model, c, free_mib=None, avail_mib=None):
     return est, why
 
 
-def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=None, known_lo=None, known_hi=None):
+def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=None, known_lo=None, known_hi=None, progress=None):
     """The full search for the largest context this laptop holds: (the largest that held or None, the attempts, a note,
     a summary {done, lo, hi, native, start, why, minutes, budget_min}). Starts at `start` (else poly_estimate), tries the
     model's maximum (or `top`) once something held, else steps down to the default and 65,536; then halves the range
@@ -743,7 +743,7 @@ def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=N
     in the time left (SEARCH_BUDGET_MIN, timed from the reading speed measured so far) is not started. `after` runs on the
     first server that holds (the speeds). known_lo / known_hi: a context that already held / did not hold with this config
     (an earlier search that ran out of time: it goes on from there, neither tried again). done: the answer is known to
-    the step (or the maximum held)."""
+    the step (or the maximum held). progress(summary so far) runs after each attempt (a stopped search goes on from it)."""
     budget_min = SEARCH_BUDGET_MIN if budget_min is None else budget_min
     info = L.POLY[model["name"]]
     native = min(poly_native(model), top or poly_native(model))
@@ -793,6 +793,9 @@ def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=N
         else:
             hi = ctx if hi is None else min(hi, ctx)
             print(f"   {ctx:,} does not hold: {rec.get('error')}", flush=True)
+        if progress and lo:
+            progress({"done": False, "lo": lo, "hi": hi, "native": native, "start": est or lo, "why": why, "budget_min": budget_min,
+                      "minutes": round((time.time() - t0) / 60, 1)})
         ctx = nxt(ctx, rec["ok"])
     done = bool(lo) and (lo >= native or (hi is not None and hi - lo <= search_step(lo)))
     summary = {"done": done, "lo": lo, "hi": hi, "native": native, "start": est or lo, "why": why, "budget_min": budget_min,
@@ -945,16 +948,21 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
     if avail is not None and c.get("experts_mib") and c["experts_mib"] + L.poly_server_mib(model["name"]) > avail:
         print(f"   {R}Only {L.gib(avail)} of RAM is free now{N}: close other programs first (a web browser often holds 1-3 GB), or the result is lower than it could be.")
     t0 = time.time()
+    srch_new = [None]                                           # the search this run made (its progress is cleared once saved)
     if do_fit or not (old and old.get("suggested")):
         srch = None
         if search:
-            prev = (old or {}).get("search") or {}          # an earlier search that ran out of time: it goes on from there
+            # an earlier search stopped part way (kept after each attempt) or that ran out of time: it goes on from there
+            prev = load_progress().get(key) or (old or {}).get("search") or {}
             go_on = prev.get("lo") and not prev.get("done") and not redo
-            held, tried, note, srch = poly_search(model, c, logdir, after=poly_speed if do_speed else None,
+            before = (prev.get("minutes") or 0) if go_on else 0
+            keep = lambda s: save_progress(key, dict(s, minutes=round(s["minutes"] + before, 1)))
+            held, tried, note, srch = poly_search(model, c, logdir, after=poly_speed if do_speed else None, progress=keep,
                                                   known_lo=prev.get("lo") if go_on else None, known_hi=prev.get("hi") if go_on else None)
+            srch_new[0] = srch
             if go_on:
                 held = max(held or 0, prev["lo"]) or None
-                tried = [t for t in (old.get("tried") or []) if isinstance(t, dict)] + tried
+                tried = [t for t in ((old or {}).get("tried") or []) if isinstance(t, dict)] + tried
                 srch["minutes"] = round(srch["minutes"] + (prev.get("minutes") or 0), 1)
             top = srch["hi"] or srch["native"]          # the smallest that did not hold, else the maximum (which held)
         else:
@@ -987,6 +995,7 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
             stop()
     rec["minutes"] = round((time.time() - t0) / 60, 1)
     save(key, rec)
+    if (rec.get("search") or {}) is srch_new[0]: save_progress(key, None)     # this run's search is saved whole: clear its progress
     if rec.get("suggested"):
         print(f"{B}Result{N} ({rec['minutes']} min): {rec['max_ctx']:,} tokens hold; llm-launch proposes {rec['suggested']:,} from now on"
               + (f" and offers up to {rec['max_ctx']:,}" if rec["max_ctx"] > rec["suggested"] else ""))
@@ -1078,6 +1087,30 @@ def save(key, rec):
     with open(TUNED + ".tmp", "w") as f: json.dump(t, f, indent=1)
     os.replace(TUNED + ".tmp", TUNED)
     return t
+
+
+# A largest-context search under way (12-08): what held and what did not so far, kept after every attempt, so that a
+# search stopped part way (the dashboard's Stop, Ctrl-C, the laptop turning off) goes on from there next time. Beside
+# tuned.json, which only ever gets whole records; cleared once the search's record is saved there.
+SEARCH_PROGRESS = os.path.join(L.STATE_DIR, "search-progress.json")
+
+
+def load_progress():
+    try:
+        with open(SEARCH_PROGRESS) as f: d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError): return {}
+
+
+def save_progress(key, srch):
+    """Keep a search's progress under its tuned.json key (None: clear it)."""
+    d = load_progress()
+    if srch is None and key not in d: return
+    if srch is None: d.pop(key, None)
+    else: d[key] = srch
+    os.makedirs(os.path.dirname(SEARCH_PROGRESS), exist_ok=True)
+    with open(SEARCH_PROGRESS + ".tmp", "w") as f: json.dump(d, f, indent=1)
+    os.replace(SEARCH_PROGRESS + ".tmp", SEARCH_PROGRESS)
 
 
 def needs(rec, what, redo=False):
@@ -1320,7 +1353,8 @@ def auto_main(names):
         if not m: print(f"{n}: not found among the models llm-launch sees"); missing += 1; continue
         if m["name"] in L.POLY and not L.poly_installed(): print(f"{n}: PolyStrata is not installed"); missing += 1; continue
         todo += [(m, s, k) for s, k in auto_settings(st, m)]
-    if todo: run_todo(L.find_server(st), todo, idx, gname, "fit", False)
+    # the dashboard's per-model steps (12-08): --speed adds the speed test, --redo measures again what was measured
+    if todo: run_todo(L.find_server(st), todo, idx, gname, "both" if "--speed" in sys.argv else "fit", "--redo" in sys.argv)
     tuned = load_tuned()
     left = [k for m, s, k in todo if f"{m['name']}|{k}" not in tuned]   # nothing saved for it (an error): not done
     if left or missing or not todo: print(f"not measured: {missing + len(left)} of {len(names)}"); return 1
@@ -1634,6 +1668,125 @@ def configs_main(ids):
     return 1 if bad else 0
 
 
+# ------------------------------------------------------------------ the dashboard's tuning (Kyle 12-08)
+# Kyle 12-08: "the tune function in dash should replace the terminal functionality, including ram and context". The
+# dashboard asks llm-tune --plan (one JSON line) what can be tuned on this laptop and runs each step as its own llm-tune
+# call with the arguments the step names: the tuning stays here, the dashboard only shows and starts it. The steps:
+#   qwen4              --qwen4: the two Qwen 4 sizes compared and one recommended (both sizes downloaded; it includes the
+#                      search for UD-IQ4_XS's largest context and the RAM for the picked size's experts)
+#   configs            --configs: the saved configs' check (each engine setting's fit and speed)
+#   speed:<file>       --auto --speed FILE: a llama.cpp model's fit and speed (its default setting)
+#   context:<file>     --max-context --auto FILE: a PolyStrata model's largest context (a search: resumable)
+# (--arena has no step yet: Kyle 12-08 wants the experts' RAM sized from what is free at each start.)
+# Each: bound_min (where llm-tune stops it at the latest), estimate_min (a usual run), state (todo | resume | done |
+# needs-download | unavailable), result (what was found, in words), why (for a step that cannot run), redo (what
+# "measure again" adds). offer: the start-up check's "Tune these now?" (llm-launch untuned_configs: models not measured
+# here, or measured below the context chosen), with the arguments it runs.
+PLAN_ARGS = ("--qwen4", "--configs", "--auto", "--speed", "--max-context", "--redo")
+
+
+def _writes(rec):
+    """'; writes 41.2 tokens/s' from a record's speeds (the shortest prompt's), or ''."""
+    sp = rec.get("speed") if isinstance(rec.get("speed"), dict) else {}
+    try: k = min(sp, key=lambda x: int(x)); w = (sp[k] or {}).get("writing")
+    except (ValueError, TypeError): w = None
+    return f"; writes {w} tokens/s" if w else ""
+
+
+def _hold_words(srch, native):
+    lo, hi = srch.get("lo"), srch.get("hi")
+    if not lo: return None
+    if native and lo >= native: return f"{lo:,} tokens hold (the model's maximum)"
+    return f"{lo:,} tokens hold" + (f"; {hi:,} does not" if hi and srch.get("done") else f"; it goes on above {lo:,}" if not srch.get("done") else "")
+
+
+def plan_steps(st=None):
+    st = L.load_state() if st is None else st
+    models = L.scan_models(st)
+    tuned = load_tuned()
+    poly_ok = L.poly_installed()
+    steps = []
+    poly = [m for m in models if m["name"] in L.POLY]
+    # the Qwen 4 comparison
+    q4 = [m for m in poly if m["name"] in QWEN4_SIZES]
+    if QWEN4_SIZES:
+        have = {m["name"] for m in q4}
+        sizes = {n: L.POLY[n]["size"] for n in QWEN4_SIZES}
+        pick = L.qwen4_pick()
+        step = {"id": "qwen4", "kind": "qwen4", "label": "Compare the Qwen 4 sizes", "args": ["--qwen4"], "redo": ["--redo"],
+                "bound_min": 15 * len(QWEN4_SIZES) + SEARCH_BUDGET_MIN + 60 + ARENA_BUDGET_MIN, "estimate_min": 15 * len(QWEN4_SIZES) + 60}
+        if not poly_ok: step.update(state="unavailable", why="PolyStrata is not installed: bash install-polystrata.sh (in a terminal)")
+        elif len(have) < len(QWEN4_SIZES):
+            miss = [sizes[n] for n in QWEN4_SIZES if n not in have]
+            step.update(state="needs-download", why=f"download {' and '.join(miss)} first (its setup card)" + (f"; {sizes[next(iter(have))]} is here" if have else ""))
+        else: step["state"] = "done" if pick else "todo"
+        if pick: step["result"] = f"{L.POLY[pick['pick']]['size']} recommended" + (f": {pick['why']}" if pick.get("why") else "")
+        steps.append(step)
+    # the saved configs' check
+    try:
+        C = cfg_mod()
+        models_by = {m["name"]: m for m in models}
+        groups = {}
+        for c, _base in C.all_configs():
+            cfg, bad = C.validate(c, c)
+            if bad or cfg["model"] not in models_by: continue
+            groups.setdefault(C.serving_key(cfg), (cfg, []))[1].append(c["name"])
+        checks = C.load_checks()
+    except Exception:
+        groups, checks = {}, {}
+    step = {"id": "configs", "kind": "configs", "label": "Check the saved setups (fit and speed of each)", "args": ["--configs"], "redo": [],
+            "bound_min": CFG_CAP_S // 60 * max(1, len(groups)), "estimate_min": sum(L.poly_tune_minutes(cfg["ctx"]) + 3 for cfg, _ in groups.values())}
+    if not poly_ok: step.update(state="unavailable", why="PolyStrata is not installed: bash install-polystrata.sh (in a terminal)")
+    elif not groups: step.update(state="needs-download", why="download a setup's model first (its card)")
+    else:
+        done = [k for k in groups if k in checks]
+        step["state"] = "done" if len(done) == len(groups) else "todo"
+        ok = sum(1 for k in done if (checks.get(k) or {}).get("ok"))
+        step["result"] = f"{len(done)} of {len(groups)} engine setting(s) measured" + (f", {len(done) - ok} did not fit" if len(done) > ok else "") if done else None
+    steps.append(step)
+    # each llama.cpp model: its fit and speed
+    for m in models:
+        if m["name"] in L.POLY or m.get("engine") == "exl3" or m["name"] in L.OLD_MOE: continue
+        sets = auto_settings(st, m)
+        if not sets: continue
+        s, k = sets[0]
+        rec = tuned.get(f"{m['name']}|{k}")
+        f, sp = needs(rec, "both")
+        step = {"id": f"speed:{m['name']}", "kind": "speed", "model": m["name"], "label": f"Fit and speed: {m['name']}", "args": ["--auto", "--speed", m["name"]],
+                "redo": ["--redo"], "bound_min": 30, "estimate_min": 15, "state": "todo" if (f or sp) else "done"}
+        if rec and rec.get("suggested"):
+            step["result"] = f"{rec['suggested']:,} tokens fit" + _writes(rec)
+        steps.append(step)
+    # each PolyStrata model: the largest context, and the RAM for its experts
+    for m in poly:
+        info = L.POLY[m["name"]]
+        name = f"{info.get('family', m['name'])} {info.get('size', '')}".strip()
+        c = L.poly_default_config(st, m)
+        rec = tuned.get(f"{m['name']}|{c['key']}") or {}
+        srch = load_progress().get(f"{m['name']}|{c['key']}") or rec.get("search") or {}     # a stopped search first
+        native = srch.get("native") or poly_native(m)
+        ctx_step = {"id": f"context:{m['name']}", "kind": "context", "model": m["name"], "label": f"Find the largest context: {name}",
+                    "args": ["--max-context", "--auto", m["name"]], "redo": ["--redo"], "bound_min": SEARCH_BUDGET_MIN, "estimate_min": 30,
+                    "state": "done" if srch.get("done") else "resume" if srch.get("lo") else "todo", "result": _hold_words(srch, native)}
+        # no step for --arena (the RAM for the experts) yet: Kyle 12-08, the launcher is to size it from the RAM free at
+        # each start; what llm-tune keeps of --arena after that change is mirrored then
+        if not poly_ok: ctx_step.update(state="unavailable", why="PolyStrata is not installed: bash install-polystrata.sh (in a terminal)")
+        steps.append(ctx_step)
+    un = [x for x in L.untuned_configs(st, models) if poly_ok or x[0]["name"] not in L.POLY]
+    def shown(n):   # the name a person reads: "Qwen 4 35B-A3B UD-IQ4_XS", not the file's
+        info = L.POLY.get(n) or {}
+        return f"{info['family']} {info.get('size', '')}".strip() if info.get("family") else n
+    offer = {"models": [{"model": m["name"], "label": shown(m["name"]), "setting": L.setting_label(k), "minutes": mins} for m, k, mins in un],
+             "minutes": sum(x[2] for x in un), "args": ["--auto", *[m["name"] for m, k, mins in un]]} if un else None
+    return {"steps": steps, "offer": offer, "poly_installed": poly_ok, "allowed_args": list(PLAN_ARGS)}
+
+
+def plan_main():
+    """llm-tune --plan: the dashboard's tuning steps (plan_steps), one JSON line; measures nothing."""
+    print(json.dumps(plan_steps()))
+    return 0
+
+
 def main():
     try: sys.stdout.reconfigure(line_buffering=True)
     except Exception: pass
@@ -1641,6 +1794,7 @@ def main():
         stop(); print(); sys.exit(130)
     signal.signal(signal.SIGINT, bye); signal.signal(signal.SIGTERM, bye)
     SEARCH[0] = "--max-context" in sys.argv
+    if "--plan" in sys.argv: return plan_main()
     if "--auto" in sys.argv: return auto_main([a for a in sys.argv[sys.argv.index("--auto") + 1:] if not a.startswith("--")])
     if "--qwen4" in sys.argv: return qwen4_main("--redo" in sys.argv)
     if "--arena" in sys.argv: return arena_main([a for a in sys.argv[sys.argv.index("--arena") + 1:] if not a.startswith("--")])
