@@ -15,13 +15,13 @@ measures their speed here. Updates: llm-launch asks, or "Check for updates".
 
 **Code on a project:** start a setup, then run `llm-launch --attach` in your
 project folder, or use an agent chat in the dashboard (turn them on once in
-`lldash-cli setup`). Enter sends; a message typed while it works waits its
-turn (edit or delete it until then); Stop or Esc stops it.
+`lldash-cli setup`). Enter sends; Stop or Esc stops it. Several chats can stay
+open: switch between them above the chat. `lldash-cli` has the same chats.
 
-**New in the chat:** a time on every message, a bar while it reads, each
-step as a small chip, the task list pinned at the top. Keep several chats
-open and switch between them above the chat; the Chat tab counts new replies.
-`lldash-cli` in a terminal has the same agent chats in its Chat screen.
+**New: how the agent works with you,** in the dashboard too: pick it in the
+agent chat's settings ("How the agent works"), as llm-launch asks. Autonomous
+works on its own; in interactive it asks its questions right in the chat:
+click an answer or type one. In `lldash-cli` it is `/mode`.
 
 **Your phone:** in `lldash-cli setup` choose Tailscale, open the https address
 on the phone, then "Install app" (Android) or "Add to Home Screen" (iPhone).
