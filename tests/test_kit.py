@@ -1901,6 +1901,17 @@ class TestTunePolyStrata(unittest.TestCase):
             self.assertEqual(pick["pick"], q3); self.assertIn("larger context", pick["why"])
             self.assertEqual(L.qwen4_pick()["pick"], q3)
 
+    def test_a_search_that_ran_out_of_time_goes_on_from_there(self):
+        m = self.model(self.Q4, native=1048576)
+        c = {"engine": "polystrata", "mtp": False, "draft_path": None, "small_card": False, "kv": "q8_0", "experts_mib": None, "key": "engine=polystrata,draft=off"}
+        import contextlib
+        with contextlib.ExitStack() as es:
+            for x in self.fake(fails=lambda ctx: ctx > 700000): es.enter_context(x)
+            with mock.patch("builtins.print"):
+                held, tried, note, sm = T.poly_search(m, c, self.t, known_lo=655360, known_hi=851968)
+        self.assertEqual([t["ctx"] for t in tried], [720896])                            # neither end tried again
+        self.assertEqual((held, sm["lo"], sm["hi"], sm["done"]), (655360, 655360, 720896, True))
+
     def test_the_search_starts_from_this_laptops_memory_and_keeps_to_its_time(self):
         m = self.model(self.Q4, native=1048576)
         c = {"mtp": False}
@@ -2537,10 +2548,10 @@ class TestStartupCheck(unittest.TestCase):
         with mock.patch.object(L, "load_tuned", lambda: tuned), mock.patch.object(L, "gguf_meta", lambda p, *a: {"nextn_predict_layers": 1}):
             self.assertEqual([m["name"] for m, k, mins in L.untuned_configs({}, [ink, b25])], ["Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"])
 
-    def test_the_auto_tune_checks_131072_and_262144_only_when_chosen(self):
+    def test_the_auto_tune_checks_131072_and_searches_only_when_more_was_chosen(self):
         """Kyle 11-28 (latest): the startup check's tune fill-tests the default, 131,072 (about 9 minutes); a model whose
-        "Use up to 262,144 tokens?" was answered yes is measured again up to 262,144 (about 15) when its record went only
-        to 131,072 and held there."""
+        "Use up to 262,144 tokens?" was answered yes gets llm-tune's search for the largest context (Kyle 12-07; at most
+        SEARCH_MAX_MIN minutes, said as such) until a search has finished; one that ran out of time goes on next time."""
         ink = self.model("Inkling-2-Mini-UD-Q3_K_XL.gguf")
         key = f"{ink['name']}|engine=polystrata,draft=off"
         self.assertEqual(L.TUNE_MIN["polystrata"], L.poly_tune_minutes(131072))
@@ -2548,14 +2559,17 @@ class TestStartupCheck(unittest.TestCase):
         chose = {"models": {ink["name"]: {"more_ctx": True}}}
         with mock.patch.object(L, "load_tuned", lambda: {}):
             self.assertEqual([mins for m, k, mins in L.untuned_configs({}, [ink])], [9])
-            self.assertEqual([mins for m, k, mins in L.untuned_configs(chose, [ink])], [15])
+            self.assertEqual([mins for m, k, mins in L.untuned_configs(chose, [ink])], [L.SEARCH_MAX_MIN])
         at131 = {key: {"max_ctx": 131072, "suggested": 131072, "ladder_top": 131072}}
         with mock.patch.object(L, "load_tuned", lambda: at131):
             self.assertEqual(L.untuned_configs({}, [ink]), [])
-            self.assertEqual([(k, mins) for m, k, mins in L.untuned_configs(chose, [ink])], [("engine=polystrata,draft=off", 15)])
-        tried262 = {key: {"max_ctx": 131072, "suggested": 131072, "ladder_top": 262144}}   # 262,144 was checked and did not hold
-        with mock.patch.object(L, "load_tuned", lambda: tried262):
-            self.assertEqual(L.untuned_configs(chose, [ink]), [])
+            self.assertEqual([(k, mins) for m, k, mins in L.untuned_configs(chose, [ink])], [("engine=polystrata,draft=off", L.SEARCH_MAX_MIN)])
+        searched = lambda **s: {key: {"max_ctx": 229376, "suggested": 131072, "ladder_top": 262144, "search": s}}
+        for srch, again in (({"done": True, "lo": 229376, "hi": 262144}, False),              # found: nothing to do
+                            ({"done": False, "lo": 131072, "hi": 262144}, True),              # ran out of time: it goes on
+                            ({"done": False, "lo": None, "hi": 131072}, False)):              # nothing held: not offered again
+            with mock.patch.object(L, "load_tuned", lambda: searched(**srch)):
+                self.assertEqual(bool(L.untuned_configs(chose, [ink])), again, srch)
 
     def test_llm_tune_auto_measures_the_named_defaults_without_questions(self):
         m = self.model("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf")

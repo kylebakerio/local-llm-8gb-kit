@@ -734,14 +734,15 @@ def poly_estimate(model, c, free_mib=None, avail_mib=None):
     return est, why
 
 
-def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=None, known_lo=None):
+def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=None, known_lo=None, known_hi=None):
     """The full search for the largest context this laptop holds: (the largest that held or None, the attempts, a note,
     a summary {done, lo, hi, native, start, why, minutes, budget_min}). Starts at `start` (else poly_estimate), tries the
     model's maximum (or `top`) once something held, else steps down to the default and 65,536; then halves the range
     between the largest that held (lo) and the smallest that did not (hi) to search_step. An attempt that would not finish
     in the time left (SEARCH_BUDGET_MIN, timed from the reading speed measured so far) is not started. `after` runs on the
-    first server that holds (the speeds). known_lo: a context that already held with this config (not tried again: the
-    search then starts above it). done: the answer is known to the step (or the maximum held)."""
+    first server that holds (the speeds). known_lo / known_hi: a context that already held / did not hold with this config
+    (an earlier search that ran out of time: it goes on from there, neither tried again). done: the answer is known to
+    the step (or the maximum held)."""
     budget_min = SEARCH_BUDGET_MIN if budget_min is None else budget_min
     info = L.POLY[model["name"]]
     native = min(poly_native(model), top or poly_native(model))
@@ -749,8 +750,15 @@ def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=N
     except Exception: free = None
     est, why = poly_estimate(model, c, free, L.meminfo().get("MemAvailable")) if start is None else (min(start, native), "chosen")
     t0, tried, calibrated = time.time(), [], [False]
-    lo, hi = (known_lo or None), None; rate = [None]; ran_after = [False]; note = ""
-    if lo and est <= lo: est = native if native > lo else None
+    lo, hi = (known_lo or None), (known_hi or None); rate = [None]; ran_after = [False]; note = ""
+    def halve():                     # the next try between the largest that held and the smallest that did not
+        step = search_step(lo)
+        if hi - lo <= step: return None
+        mid = (lo + hi) // 2 // step * step
+        mid = mid if mid > lo else lo + step
+        return mid if mid < hi else None
+    if lo and hi: est, why = halve(), f"going on from an earlier search: {lo:,} held, {hi:,} did not"
+    elif lo and est <= lo: est = native if native > lo else None
     _CPT[0], COUNT[0] = 3.4, None
     def minutes_for(ctx):            # reading slows with depth: from the speed measured at depth d, scaled by (1 + n / 400K)
         if not rate[0]: return L.poly_tune_minutes(ctx)
@@ -761,14 +769,10 @@ def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=N
         if lo is None:                 # nothing held yet: down to the default, then the quick check's low step
             lower = [x for x in (info["ctx"], QUICK_LOW) if x < ctx]
             return lower[0] if lower else None
-        step = search_step(lo)
-        if hi - lo <= step: return None
-        mid = (lo + hi) // 2 // step * step
-        mid = mid if mid > lo else lo + step
-        return mid if mid < hi else None
+        return halve()
     ctx = est
     print(f"   {B}Finding the largest context{N} (up to {native:,} tokens, at most {budget_min} minutes): "
-          + (f"starting at {est:,} ({why})." if est else f"{lo:,}, the model's maximum, held already."), flush=True)
+          + (f"starting at {est:,} ({why})." if est else f"{lo:,} held already" + (f" and {hi:,} did not." if hi else ", the model's maximum.")), flush=True)
     while ctx:
         left = budget_min - (time.time() - t0) / 60
         if minutes_for(ctx) > left:
@@ -819,7 +823,14 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
     if do_fit or not (old and old.get("suggested")):
         srch = None
         if search:
-            held, tried, note, srch = poly_search(model, c, logdir, after=poly_speed if do_speed else None)
+            prev = (old or {}).get("search") or {}          # an earlier search that ran out of time: it goes on from there
+            go_on = prev.get("lo") and not prev.get("done") and not redo
+            held, tried, note, srch = poly_search(model, c, logdir, after=poly_speed if do_speed else None,
+                                                  known_lo=prev.get("lo") if go_on else None, known_hi=prev.get("hi") if go_on else None)
+            if go_on:
+                held = max(held or 0, prev["lo"]) or None
+                tried = [t for t in (old.get("tried") or []) if isinstance(t, dict)] + tried
+                srch["minutes"] = round(srch["minutes"] + (prev.get("minutes") or 0), 1)
             top = srch["hi"] or srch["native"]          # the smallest that did not hold, else the maximum (which held)
         else:
             held, tried, note = poly_fit(model, c, logdir, after=poly_speed if do_speed else None)
@@ -830,7 +841,7 @@ def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
                "measured": time.strftime("%Y-%m-%d %H:%M"), "tried": [{k: v for k, v in t.items() if k != "after"} for t in tried],
                "config": {"draft": c["mtp"], "small_card": c["small_card"], "kv": c["kv"], "experts_mib": c.get("experts_mib")}}
         if srch: rec["search"] = srch
-        if held:
+        if held and any(t.get("ok") for t in tried):
             last = next((t for t in tried if t.get("after")), None) or next(t for t in reversed(tried) if t["ok"]); f = last["steps"][0]
             if last.get("after"):
                 rec["speed"] = {str(k): v for k, v in last["after"].items()}
@@ -1201,8 +1212,10 @@ def auto_main(names):
 # L.QWEN4_PICK_FILE; the launcher's menus say it, with its reason, in plain words.
 QWEN4_SIZES = [n for n in sorted(L.POLY, key=lambda n: -L.POLY[n]["rank"]) if n.startswith("Qwen4-35B-A3B")]
 QWEN4_NOTE = ("the kit compares its two sizes on this laptop: writing speed on short answers and after a 48K prompt, and the largest "
-              "context each holds. It recommends " + L.QWEN4_PICK_RULE + ". About 20 minutes per size, plus the context search "
-              f"(at most {SEARCH_BUDGET_MIN} minutes).")
+              "context each holds. It recommends " + L.QWEN4_PICK_RULE + ". It takes about 15 minutes per size for the speeds, "
+              f"then the search for UD-IQ4_XS's largest context (at most {SEARCH_BUDGET_MIN // 60} hours) and, when that stops short of the "
+              "model's maximum, one long prompt for UD-IQ3_XXS just above it (up to about an hour): best run when the laptop can be "
+              "left alone, plugged in.")
 QWEN4_DEEP = 48000
 
 

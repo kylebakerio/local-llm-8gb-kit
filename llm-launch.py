@@ -1409,10 +1409,14 @@ def offer_search(model, mine, native, held):
     laptop for its largest context yet: offers that search now (llm-tune --auto --max-context: larger contexts, each filled
     with a prompt, the largest that holds kept; at most SEARCH_MAX_MIN minutes). Returns the largest context that held
     (None when it did not run or found nothing more)."""
-    if not native or native <= held or ((mine or {}).get("search") or {}).get("done") or not sys.stdin.isatty(): return None
+    prev = (mine or {}).get("search") or {}
+    if not native or native <= held or prev.get("done") or not sys.stdin.isatty(): return None
     print(f"   This model is built for up to {native:,} tokens. llm-tune can find the largest context that fits on this laptop: it"
           f" tries larger contexts, each with a prompt that fills it, and keeps the largest that holds. It takes 15 to"
           f" {SEARCH_MAX_MIN} minutes, and nothing else should use the GPU meanwhile. No: start with {held:,} now.")
+    if prev.get("lo"):
+        print(f"   {D}An earlier search ran out of time: {prev['lo']:,} held" + (f", {prev['hi']:,} did not" if prev.get("hi") else "")
+              + f". It goes on from there.{N}")
     if not yes("Find the largest context now?", default=True): return None
     run_tunes_now([model["name"]], search=True)
     c = poly_default_config(load_state(), model)
@@ -2574,7 +2578,10 @@ def untuned_configs(st, models=None):
             c = poly_default_config(st, m)
             want = poly_default_ctx(m, c, st)               # 262,144 only where it was chosen (Kyle 11-28, latest)
             rec = tuned.get(f"{m['name']}|{c['key']}")
-            if not rec or poly_measured_below(rec, want): out.append((m, c["key"], poly_tune_minutes(want)))
+            search = want > POLY[m["name"]]["ctx"]          # the larger context chosen: llm-tune's search (at most SEARCH_MAX_MIN)
+            srch = (rec or {}).get("search")                # none yet, or one that ran out of time and goes on (never one that found nothing)
+            if not rec or poly_measured_below(rec, want) or (search and (not srch or (srch.get("lo") and not srch.get("done")))):
+                out.append((m, c["key"], SEARCH_MAX_MIN if search else poly_tune_minutes(want)))
             continue
         if m["name"] not in RECOMMENDED and m["name"] not in BEING_TESTED and not any(m["name"].startswith(k) for k in TESTED_FILES): continue
         mtp = default_mtp(m); proj = projector_for(m)
@@ -2770,7 +2777,7 @@ def pick_model(st):
             if m["name"] in POLY:
                 info = POLY[m["name"]]
                 tag = f"  {D}PolyStrata, experimental: {info['ctx']:,} tokens" + (" (measured)" if info["ctx_src"] == "measured" else "") + f"{N}"
-                adv = poly_note(m["name"]) or poly_advice(m["name"], menu_budget(st), [x["name"] for x in models])
+                adv = (poly_note(m["name"]) if info["family"] == QWEN4_FAMILY else "") or poly_advice(m["name"], menu_budget(st), [x["name"] for x in models])
                 if adv: tag += f"  {D}{adv}{N}"
                 if not poly_installed(): tag += f"  {R}needs PolyStrata: bash install-polystrata.sh{N}"
             elif m["name"] in OLD_MOE:
