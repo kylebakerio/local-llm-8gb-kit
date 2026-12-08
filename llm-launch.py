@@ -1156,6 +1156,35 @@ def poly_experts_mib(budget, name=None):
     return max(1024, int(budget) - poly_server_mib(name))
 
 
+# The RAM arena tuned on this machine (Kyle 12-07: "6gb is a huge drop from 8. Can it not tune finer? It's a very limited
+# hardware stack", so every bit of it should be used): llm-tune --arena searches, in 256 MiB steps, the
+# largest --ram-experts-mib that holds a prompt filling the context here (the server stays up, PolyStrata's own RAM guard
+# gives none of it back, no swapping, the desktop keeps its share free) and saves it per context and RAM budget in the
+# model's tuned.json record ("arena": {"<context>": {"mib", "budget", "measured"}}). The launcher uses it for that context
+# (or for a smaller one: what holds a longer prompt holds a shorter one); before tuning, the budget less the model's server
+# share (poly_experts_mib) is the fallback.
+ARENA_STEP_MIB = 256
+
+
+def poly_tuned_arena(name, draft, ctx, budget):
+    """The arena llm-tune --arena measured here for this file, drafting setting and RAM budget, at this context or the
+    nearest larger one it measured; None before tuning."""
+    rec = (load_tuned().get(f"{name}|{poly_tune_key(draft)}") or {})
+    got = sorted((int(k), v["mib"]) for k, v in (rec.get("arena") or {}).items()
+                 if str(k).isdigit() and isinstance(v, dict) and v.get("mib") and v.get("budget") == budget and int(k) >= (ctx or 0))
+    return got[0][1] if got else None
+
+
+def poly_experts_for(name, draft, ctx, budget, avail=None):
+    """(--ram-experts-mib or None for PolyStrata's own choice, how it was chosen, in plain words): the arena tuned here for
+    this context, else the fallback (poly_ram_flag)."""
+    t = poly_tuned_arena(name, draft, ctx, budget)
+    if t: return t, f"{gib(t)} for its experts, tuned on this laptop for {ctx:,} tokens"
+    flag = poly_ram_flag(name, budget, meminfo().get("MemAvailable") if avail is None else avail)
+    return flag, ("as much as PolyStrata takes by itself" if flag is None else
+                  f"{gib(flag)} for its experts, an estimate until llm-tune --arena tunes it here")
+
+
 def poly_ram_flag(name, budget, avail):
     """--ram-experts-mib for this size, or None to leave PolyStrata's own choice: it holds all the experts outside the GPU
     when they fit in the RAM free now, else what is free less 4 GiB. The budget (less the server's part) is passed only
@@ -1396,6 +1425,8 @@ def choose_poly(st, model):
             if native and ctx > native: ctx = native
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
+    flag, how = poly_experts_for(model["name"], draft, ctx, budget, avail)       # the arena tuned for this context, or the estimate
+    print(f"   {D}RAM: {how}.{N}")
     thinking = choose_thinking(st) if info.get("thinking") else None     # only where the model's template takes one
     return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False, "ctx": ctx,
             "key": key, "kv": info["kv"], "small_card": small, "experts_mib": flag, "draft_n": 0, "thinking": thinking}

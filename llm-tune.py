@@ -657,6 +657,7 @@ def poly_hold(model, c, ctx, logdir, calibrated, after=None):
     rec = {"ctx": ctx, "ok": False, "steps": []}
     try:
         p, why = poly_start(model, c, ctx, logdir)
+        rec["engine_log"] = getattr(p, "engine_log", None)
         if why: rec.update(error=why, **({} if why in ("nogpu", "it did not start") else {"unmeasured": True})); return rec
         if not calibrated[0]: poly_calibrate(); calibrated[0] = True
         n0 = int(ctx * FILL_AT[COUNT[0] is not False]) - 600    # counted exactly: 97%; estimated: 95%
@@ -802,6 +803,130 @@ def poly_search(model, c, logdir, budget_min=None, after=None, start=None, top=N
                f"{lo:,} tokens hold here; {hi:,} does not" if hi else f"{lo:,} tokens hold here")
         print(f"   {B}Largest context{N}: {say}" + (f" ({note})" if note else "") + f"  {D}({summary['minutes']} min){N}", flush=True)
     return lo, tried, note, summary
+
+
+# ------------------------------------------------------------------ the RAM arena (Kyle 12-07)
+ARENA_BUDGET_MIN = 60          # the arena search's time limit for one context, in minutes
+ARENA_RELEASE_MIB = 64         # PolyStrata's own RAM guard gave back more than this: the arena did not fit beside the rest
+RELEASE_RE = re.compile(r"host RAM pressure .*released (\d+) MiB")
+
+
+class RamWatch:
+    """While a hold runs: the lowest MemAvailable and the most swap in use (every 0.5 s)."""
+    def __init__(self):
+        self.low, self.swap_high, self._stop = None, None, threading.Event()
+    def __enter__(self):
+        def run():
+            while not self._stop.is_set():
+                mi = L.meminfo(); a = mi.get("MemAvailable")
+                if a is not None: self.low = a if self.low is None else min(self.low, a)
+                if "SwapTotal" in mi:
+                    sw = mi["SwapTotal"] - mi.get("SwapFree", 0); self.swap_high = sw if self.swap_high is None else max(self.swap_high, sw)
+                self._stop.wait(0.5)
+        self._t = threading.Thread(target=run, daemon=True); self._t.start(); return self
+    def __exit__(self, *a):
+        self._stop.set(); self._t.join(2)
+
+
+def arena_released(engine_log):
+    """MiB PolyStrata's host-RAM guard gave back during a run (its "host RAM pressure ... released N MiB" lines)."""
+    try: return sum(int(m.group(1)) for m in RELEASE_RE.finditer(open(engine_log, errors="replace").read()))
+    except (OSError, TypeError): return 0
+
+
+def poly_arena_search(model, c, ctx, logdir, budget, budget_min=None, start=None):
+    """The largest --ram-experts-mib (in ARENA_STEP_MIB steps) that holds a prompt filling `ctx` on this machine: the hold
+    passes, PolyStrata's own RAM guard gives none of it back (ARENA_RELEASE_MIB), swap grows by 256 MiB at most, and the
+    desktop keeps RAM_HEADROOM_MIB free. Starts at `start` (else the model's estimate: the budget less its server share),
+    climbs in 512 MiB while it holds, never above the budget less 1 GiB, steps down in 512 MiB when the start does not hold
+    (not below the estimate less 2 GiB), then tries 256 MiB between the largest that held and the smallest that did not.
+    Within budget_min (ARENA_BUDGET_MIN). Returns {mib, tried, note, minutes} (mib None when none held)."""
+    budget_min = ARENA_BUDGET_MIN if budget_min is None else budget_min
+    name = model["name"]
+    est = L.poly_experts_mib(budget, name)
+    x = start or est
+    top, floor = budget - 1024, max(1024, est - 2048)
+    t0, tried, calibrated, rate = time.time(), [], [False], [None]
+    _CPT[0], COUNT[0] = 3.4, None
+    def minutes():
+        return (0.97 * ctx / rate[0] / 60 + 2) if rate[0] else L.poly_tune_minutes(ctx)
+    def attempt(mib):
+        if minutes() > budget_min - (time.time() - t0) / 60: return None
+        print(f"   {L.gib(mib)} for its experts: a prompt filling {ctx:,} tokens (about {round(minutes())} min) ...", flush=True)
+        sw0 = swap_used() or 0
+        with RamWatch() as rw:
+            h = poly_hold(model, dict(c, experts_mib=mib), ctx, logdir, calibrated)
+        rel = arena_released(h.get("engine_log"))
+        f = (h.get("steps") or [{}])[0]
+        if f.get("pp"): rate[0] = f["pp"]
+        why = (h.get("error") if not h["ok"] else f"PolyStrata gave back {rel:,} MiB of it (too little free RAM)" if rel > ARENA_RELEASE_MIB
+               else f"it swapped ({(rw.swap_high or 0) - sw0:,} MiB)" if (rw.swap_high or 0) - sw0 > 256
+               else f"only {L.gib(rw.low)} of RAM stayed free" if rw.low is not None and rw.low < L.RAM_HEADROOM_MIB else None)
+        ok = h["ok"] and not why
+        tried.append({"mib": mib, "ok": ok, "why": why, "released_mib": rel, "ram_low_mib": rw.low, "swap_growth_mib": (rw.swap_high or 0) - sw0,
+                      "unmeasured": bool(h.get("unmeasured")), "reading": f.get("pp"), "writing_after": f.get("tg")})
+        print(f"   {L.gib(mib)}: " + ("holds" if ok else f"does not hold ({why})"), flush=True)
+        return None if h.get("unmeasured") else ok
+    held = miss = None; note = ""
+    while x <= top:
+        r = attempt(x)
+        if r is None: note = "stopped: the time limit, or a check that could not be measured"; break
+        if r: held = x; x += 512
+        else: miss = x; break
+    if held is None and miss is not None:
+        x = miss - 512
+        while x >= floor:
+            r = attempt(x)
+            if r is None: note = "stopped: the time limit, or a check that could not be measured"; break
+            if r: held = x; break
+            miss = x; x -= 512
+    if held and miss and miss - held > L.ARENA_STEP_MIB and not note:
+        r = attempt(held + L.ARENA_STEP_MIB)
+        if r: held += L.ARENA_STEP_MIB
+        elif r is False: miss = held + L.ARENA_STEP_MIB
+    out = {"mib": held, "missed": miss, "tried": tried, "note": note, "minutes": round((time.time() - t0) / 60, 1), "estimate": est, "budget": budget}
+    print(f"   {B}RAM for its experts at {ctx:,} tokens{N}: " + (f"{L.gib(held)} (the estimate was {L.gib(est)})" if held else "none held") + (f"; {note}" if note else ""), flush=True)
+    return out
+
+
+def save_arena(model, c, ctx, res, gname=None):
+    """Into the model's tuned.json record (its default config's key): arena[ctx] = {mib, budget, measured, ...}."""
+    key = f"{model['name']}|{c['key']}"
+    rec = load_tuned().get(key) or {"engine": "polystrata", "max_ctx": 0, "suggested": 0, "speed": None, "measured": time.strftime("%Y-%m-%d %H:%M")}
+    if res.get("mib"):
+        rec.setdefault("arena", {})[str(ctx)] = {"mib": res["mib"], "budget": res["budget"], "estimate": res["estimate"], "missed": res.get("missed"),
+                                                 "measured": time.strftime("%Y-%m-%d %H:%M"), "minutes": res["minutes"], "tried": res["tried"]}
+        save(key, rec)
+
+
+def arena_main(names):
+    """llm-tune --arena [FILE...]: the RAM arena of each PolyStrata model here (or these), at the context the launcher gives it
+    (its default, and the larger one where that was chosen), saved for the launcher."""
+    if L.session_active() or L.read_active(): print("a model is running: stop it first, then run llm-tune --arena"); return 5
+    if not take_lock(): print("another llm-tune is running: wait for it to finish"); return 5
+    if not L.poly_installed(): print("PolyStrata is not installed: bash install-polystrata.sh"); return 1
+    st = L.load_state()
+    idx, gname, total = gpu_index()
+    IDX[0], BASE_USED[0] = idx, mem(idx)[0]
+    if ac_power() is False: print("on battery: plug the laptop in first"); return 5
+    if not L.port_free(PORT): print(f"port {PORT} is in use (another llm-tune?)"); return 5
+    budget = L.ram_budget(st) or L.menu_budget(st)
+    models = [m for m in L.scan_models(st) if m["name"] in L.POLY and (not names or m["name"] in names)]
+    if not models: print("no PolyStrata model to tune here"); return 1
+    print(f"{B}RAM for the experts{N}: for each model, the largest share of your RAM setting ({L.gib(budget)}) that holds a prompt filling"
+          f" its context, in {L.ARENA_STEP_MIB} MiB steps, without the engine giving any back or the laptop swapping. More is faster."
+          f" At most {ARENA_BUDGET_MIN} minutes per model and context. Close the browser and other big programs first: what they hold now"
+          " is taken as theirs.")
+    bad = 0
+    for m in models:
+        c = L.poly_default_config(st, m)
+        for ctx in sorted({L.POLY[m["name"]]["ctx"], L.poly_default_ctx(m, c, st)}):
+            print(f"\n{B}{L.POLY[m['name']]['family']} {L.POLY[m['name']]['size']}{N}, {ctx:,} tokens")
+            logdir = os.path.join(L.LOG_DIR, "tune-arena-" + time.strftime("%Y%m%d-%H%M%S")); os.makedirs(logdir, exist_ok=True)
+            res = poly_arena_search(m, c, ctx, logdir, budget)
+            save_arena(m, c, ctx, res, gname)
+            bad += not res.get("mib")
+    return 1 if bad else 0
 
 
 def poly_tune_one(model, c, setting_key, gname, what="both", redo=False):
@@ -1214,8 +1339,8 @@ QWEN4_SIZES = [n for n in sorted(L.POLY, key=lambda n: -L.POLY[n]["rank"]) if n.
 QWEN4_NOTE = ("the kit compares its two sizes on this laptop: writing speed on short answers and after a 48K prompt, and the largest "
               "context each holds. It recommends " + L.QWEN4_PICK_RULE + ". It takes about 15 minutes per size for the speeds, "
               f"then the search for UD-IQ4_XS's largest context (at most {SEARCH_BUDGET_MIN // 60} hours) and, when that stops short of the "
-              "model's maximum, one long prompt for UD-IQ3_XXS just above it (up to about an hour): best run when the laptop can be "
-              "left alone, plugged in.")
+              "model's maximum, one long prompt for UD-IQ3_XXS just above it (up to about an hour), then the RAM for the picked size's "
+              f"experts (at most {ARENA_BUDGET_MIN} minutes): best run when the laptop can be left alone, plugged in.")
 QWEN4_DEEP = 48000
 
 
@@ -1279,6 +1404,11 @@ def qwen4_bench(st, models, redo=False, budget_min=None):
     if pick:
         L.save_qwen4_pick(pick)
         print(f"\n{B}Qwen 4 on this laptop{N}: {L.POLY[pick['pick']]['size']} is recommended. {pick['why']}")
+        m = next(x for x in models if x["name"] == pick["pick"])
+        c = L.poly_default_config(st, m); ctx = L.POLY[m["name"]]["ctx"]; budget = L.ram_budget(st) or L.menu_budget(st)
+        if not L.poly_tuned_arena(m["name"], c["mtp"], ctx, budget) or redo:
+            print(f"\n{B}RAM for its experts{N} at {ctx:,} tokens: the largest share of your RAM setting that holds (at most {ARENA_BUDGET_MIN} min)")
+            save_arena(m, c, ctx, poly_arena_search(m, c, ctx, logdir, budget))
     else:
         print(f"\n{R}Qwen 4: no size could be measured here{N} (logs: {logdir}); the launcher keeps recommending UD-IQ4_XS.")
     return pick
@@ -1513,6 +1643,7 @@ def main():
     SEARCH[0] = "--max-context" in sys.argv
     if "--auto" in sys.argv: return auto_main([a for a in sys.argv[sys.argv.index("--auto") + 1:] if not a.startswith("--")])
     if "--qwen4" in sys.argv: return qwen4_main("--redo" in sys.argv)
+    if "--arena" in sys.argv: return arena_main([a for a in sys.argv[sys.argv.index("--arena") + 1:] if not a.startswith("--")])
     if "--configs" in sys.argv: return configs_main([a for a in sys.argv[sys.argv.index("--configs") + 1:] if not a.startswith("-")])
     if not take_lock():
         print(f"{R}Another llm-tune is running{N} (perhaps one llm-launch started after a download). Wait for it to finish."); return 1

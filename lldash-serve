@@ -93,6 +93,9 @@ def poly_launch_config(model, ctx, draft, thinking, small, kv=None, sampling=Non
     c["key"] = L.poly_tune_key(c["mtp"], c["small_card"])
     native = L.gguf_meta(model["path"]).get("context_length")
     c["ctx"] = min(ctx, native) if native else ctx
+    if not small:                                       # the RAM arena llm-tune --arena tuned here for this context (else the estimate)
+        st = L.load_state()
+        c["experts_mib"] = L.poly_experts_for(model["name"], c["mtp"], c["ctx"], L.ram_budget(st) or L.menu_budget(st))[0]
     if info.get("thinking"):
         c["thinking"] = L.thinking_level(thinking) if thinking is not None else L.THINKING_DEFAULT
         if not c["thinking"]: fail(f"--thinking {thinking}: " + ", ".join(n for n, _, _ in L.THINKING))

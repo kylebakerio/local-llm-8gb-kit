@@ -1912,6 +1912,49 @@ class TestTunePolyStrata(unittest.TestCase):
         self.assertEqual([t["ctx"] for t in tried], [720896])                            # neither end tried again
         self.assertEqual((held, sm["lo"], sm["hi"], sm["done"]), (655360, 655360, 720896, True))
 
+    def test_the_arena_search_finds_the_largest_ram_that_holds_in_fine_steps(self):
+        """Kyle 12-07: "6gb is a huge drop from 8. Can it not tune finer?" From the estimate (the budget less Qwen 4's 5 GiB),
+        up in 512 MiB while a fill holds, then 256 MiB between the largest that held and the smallest that did not."""
+        m = self.model(self.Q4, native=1048576)
+        c = {"engine": "polystrata", "mtp": False, "draft_path": None, "small_card": False, "kv": "q8_0", "experts_mib": 6912, "key": "engine=polystrata,draft=off"}
+        import contextlib
+        def run(limit, budget=12032, log_text=None, **kw):
+            logp = os.path.join(self.t, "engine.log")
+            with open(logp, "w") as f: f.write(log_text or "")
+            with contextlib.ExitStack() as es:
+                for x in self.fake(fails=lambda ctx: self.starts[-1][2] > limit): es.enter_context(x)
+                real = L.start_poly
+                def start_poly(model, cc, port, log):
+                    p, argv = real(model, cc, port, log); p.engine_log = logp; return p, argv
+                es.enter_context(mock.patch.object(L, "start_poly", start_poly))
+                with mock.patch("builtins.print"): return T.poly_arena_search(m, c, 131072, self.t, budget, **kw)
+        res = run(7900)
+        self.assertEqual([t["mib"] for t in res["tried"]], [6912, 7424, 7936, 7680])
+        self.assertEqual((res["mib"], res["missed"], res["estimate"]), (7680, 7936, 6912))
+        res = run(6500)                                                                 # the estimate does not hold: down, then up
+        self.assertEqual([t["mib"] for t in res["tried"]], [6912, 6400, 6656])
+        self.assertEqual(res["mib"], 6400)
+        res = run(99999, log_text="strata-poly: host RAM pressure (avail=2149 MiB < soft_floor=3072 MiB): released 1536 MiB of engine host buffers\n")
+        self.assertIsNone(res["mib"])                                                   # the engine gave RAM back: never "holds"
+        self.assertIn("gave back 1,536 MiB", res["tried"][0]["why"])
+        res = run(99999, budget=9216)                                                   # never above the budget less 1 GiB
+        self.assertEqual(max(t["mib"] for t in res["tried"]), 8192)
+
+    def test_the_launcher_uses_the_arena_tuned_for_its_context(self):
+        key = f"{self.Q4}|engine=polystrata,draft=off"
+        tuned = {key: {"max_ctx": 262144, "suggested": 131072, "arena": {"131072": {"mib": 7680, "budget": 12032}, "262144": {"mib": 7424, "budget": 12032}}}}
+        with mock.patch.object(L, "load_tuned", lambda: tuned), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000}):
+            self.assertEqual(L.poly_tuned_arena(self.Q4, False, 131072, 12032), 7680)
+            self.assertEqual(L.poly_tuned_arena(self.Q4, False, 65536, 12032), 7680)      # what holds a longer prompt holds a shorter one
+            self.assertEqual(L.poly_tuned_arena(self.Q4, False, 196608, 12032), 7424)
+            self.assertIsNone(L.poly_tuned_arena(self.Q4, False, 524288, 12032))          # not tuned that far
+            self.assertIsNone(L.poly_tuned_arena(self.Q4, False, 131072, 11264))          # another RAM setting
+            self.assertIsNone(L.poly_tuned_arena(self.Q4, True, 131072, 12032))           # another drafting setting
+            mib, how = L.poly_experts_for(self.Q4, False, 131072, 12032)
+            self.assertEqual(mib, 7680); self.assertIn("tuned on this laptop", how)
+            mib, how = L.poly_experts_for(self.Q4, False, 524288, 12032)
+            self.assertEqual(mib, 12032 - 5120); self.assertIn("estimate until llm-tune --arena", how)
+
     def test_the_search_starts_from_this_laptops_memory_and_keeps_to_its_time(self):
         m = self.model(self.Q4, native=1048576)
         c = {"mtp": False}
