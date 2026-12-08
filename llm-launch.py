@@ -413,12 +413,12 @@ POLY = {
 # load (3.7 / 3.5 GiB). "arch" goes into the run config as the lab's lane writes it (PolyStrata's Qwen 4 handling), and
 # "effort" is the reasoning effort written for it (high: the template's default, what the lab ran). The menu recommends
 # UD-IQ4_XS (higher quality) unless llm-tune's comparison on this machine picks UD-IQ3_XXS (QWEN4_PICK_RULE).
-# arena_reserve (12-08, the lab's arena ladder at the 8 GB card + 11 GiB RAM limits, UD-IQ4_XS, a fill to 90% of the context
-# with its RAM guard off, so nothing gave way): the RAM beside the experts the untuned fallback leaves at each context = 11 GiB
-# less one 256 MiB step below the largest arena that held. 131,072: 7,168 MiB held, 7,424 did not -> 6,912 -> 4,352 left;
-# 262,144: 6,912 held, 7,168 did not -> 6,656 -> 4,608 left. Above every context measured: server_mib (5 GiB).
+# reserve_mib (12-08, the lab's arena ladder at the 8 GB card + 11 GiB RAM limits, UD-IQ4_XS, a fill to 90% of the context,
+# nothing to give way): the RAM to keep beside the experts at each context, where PolyStrata's own 4 GiB is too thin. 131,072:
+# 7,168 MiB held, 7,424 did not (the engine's own 11 GiB - 4 GiB held: no reserve of ours); 262,144: 6,912 held, 7,168 did not
+# (4 GiB too thin): 11 GiB less one 256 MiB step below 6,912 = 4,608. The launcher passes the RAM free at the start less it.
 _Q4 = {"family": "Qwen 4 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "arch": "qwen4exp", "effort": "high",
-       "server_mib": POLY_SERVER_MIB_QWEN4, "arena_reserve": {131072: 4352, 262144: 4608},
+       "server_mib": POLY_SERVER_MIB_QWEN4, "reserve_mib": {131072: None, 262144: 4608},
        "ctx": POLY_DEFAULT, "ctx_src": "measured", "ctx_max": 262144, "lookup": True,
        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY.update({
@@ -657,8 +657,9 @@ def ram_budget(st):
 
 
 def ask_ram_budget(st, again=False):
-    """How much system RAM a model that runs partly from RAM (on PolyStrata) may use: asked once (again with llm-launch
-    --ram), then kept. Without a terminal: the saved answer, else the suggestion (not saved)."""
+    """llm-launch --ram (12-08: optional; the launcher no longer asks at the start): a limit on the system RAM a model that
+    runs partly from RAM (on PolyStrata) may use, kept until changed; "auto" removes it (the model then takes what is free
+    when it starts). Without a terminal: the saved answer, else the suggestion (not saved)."""
     have = ram_budget(st)
     if have and not again: return have
     total = meminfo().get("MemTotal")
@@ -666,12 +667,14 @@ def ask_ram_budget(st, again=False):
     if not sys.stdin.isatty(): return sug
     print(f"\n{B}System RAM for this model{N}: it runs partly from system RAM. How much of the RAM may it use?")
     print("   More RAM makes it faster, but leaves less for your other programs.")
+    print(f"   {D}Without a limit (auto) it takes what is free when it starts: open the programs you will use first.{N}")
     if total:
         print(f"   This laptop has {gib(total)}. Suggested: {gib(sug)} (leaves {gib(total - sug)} for the desktop, opencode and a browser).")
         for line in desktop_ram_lines(save=False): print(f"   {D}{line.strip()}{N}")
     print(f"   {D}You can change it later: llm-launch --ram{N}")
     while True:
-        v = ask("RAM for the model, in GB", default=f"{sug / 1024:.1f}").lower().replace("gb", "").replace(",", ".").strip()
+        v = ask("RAM for the model, in GB (or auto)", default=f"{sug / 1024:.1f}").lower().replace("gb", "").replace(",", ".").strip()
+        if v == "auto": st.pop("ram_budget_mib", None); save_state(st); print("   no limit: it takes what is free when it starts"); return None
         try: mib = int(float(v) * 1024)
         except ValueError: mib = 0
         top = (total - 512) if total else 1 << 20
@@ -1215,10 +1218,54 @@ def poly_server_mib(name=None, ctx=None):
     else POLY_SERVER_MIB (3 GiB, estimated)."""
     info = POLY.get(name) or {}
     base = int(info.get("server_mib") or POLY_SERVER_MIB)
-    res = info.get("arena_reserve") or {}
-    if not res or not ctx: return base
+    r = poly_reserve_mib(name, ctx)
+    return r if r else base
+
+
+# Kyle 12-08: "manually specifying ram to use isn't really how polystrata is meant to work; you just open apps first and then
+# let it automatically size itself." PolyStrata (its BACKENDS.md, "When the experts do not fit in RAM"): with no
+# --ram-experts-mib it takes, once its GPU part is loaded, the RAM free then (MemAvailable; under a cgroup no more than its
+# room) less 4 GiB for the experts outside the GPU, and keeps them; the rest are read from the SSD as needed. So by default
+# the launcher passes nothing and the engine sizes itself at each start. Only where the lab measured that 4 GiB too thin
+# (reserve_mib: Qwen 4 at 262,144 and up) it passes the RAM free at this start less the measured reserve, computed fresh each
+# time. A lower cap, where there is one, bounds it: what llm-tune --arena measured holding on this laptop for the context,
+# and the RAM limit set with llm-launch --ram (optional; never asked).
+POLY_ENGINE_RESERVE_MIB = 4096
+
+
+def poly_reserve_mib(name, ctx):
+    """The RAM to keep beside the experts at this context where the lab measured PolyStrata's own 4 GiB too thin (the entry's
+    reserve_mib: the context it measured that is the nearest at or above this one, else the largest), else None."""
+    res = (POLY.get(name) or {}).get("reserve_mib") or {}
+    if not res or not ctx: return None
     above = sorted(k for k in res if k >= ctx)
-    return res[above[0]] if above else max(base, max(res.values()))
+    v = res[above[0]] if above else max((x for x in res.values() if x), default=None)
+    return v if v and v > POLY_ENGINE_RESERVE_MIB else None
+
+
+def poly_auto_arena(name, draft, ctx, st=None, avail=None):
+    """(--ram-experts-mib, or None to let PolyStrata size itself, and how, in plain words), worked out fresh at each start
+    from the RAM free now."""
+    avail = meminfo().get("MemAvailable") if avail is None else avail
+    outside = poly_outside_gb(POLY[name]) * 1e9 / 2**20
+    reserve = poly_reserve_mib(name, ctx)
+    if avail is None: return None, "PolyStrata takes what is free when it starts"
+    fits = outside + (reserve or POLY_ENGINE_RESERVE_MIB) <= avail
+    if fits: mib, own, how = None, outside, f"all its experts fit in the {gib(avail)} free now"
+    elif reserve:
+        mib = own = max(1024, avail - reserve)
+        how = f"{gib(own)} for its experts: the {gib(avail)} free now, less {gib(reserve)} it needs beside them at {ctx:,} tokens"
+    else:
+        mib, own = None, max(0, avail - POLY_ENGINE_RESERVE_MIB)
+        how = f"PolyStrata takes what is free when it starts: {gib(avail)} now, so about {gib(own)} for its experts"
+    caps = []
+    t = poly_tuned_arena(name, draft, ctx)
+    if t: caps.append((t, "as much as held on this laptop when llm-tune --arena measured it"))
+    b = ram_budget(st or {})
+    if b: caps.append((max(1024, b - poly_server_mib(name, ctx)), f"the RAM limit you set ({gib(b)}; llm-launch --ram)"))
+    for cap, why in sorted(caps):
+        if cap < own: mib, own, how = cap, cap, f"{gib(cap)} for its experts: {why}"; break
+    return mib, how
 
 
 def poly_experts_mib(budget, name=None, ctx=None):
@@ -1237,23 +1284,19 @@ def poly_experts_mib(budget, name=None, ctx=None):
 ARENA_STEP_MIB = 256
 
 
-def poly_tuned_arena(name, draft, ctx, budget):
-    """The arena llm-tune --arena measured here for this file, drafting setting and RAM budget, at this context or the
-    nearest larger one it measured; None before tuning."""
+def poly_tuned_arena(name, draft, ctx, budget=None):
+    """The arena llm-tune --arena measured holding here for this file and drafting setting, at this context or the nearest
+    larger one it measured (a cap: the launcher never gives more); None before tuning. `budget`: only one measured with that
+    RAM setting (kept for callers; the launcher no longer asks for one)."""
     rec = (load_tuned().get(f"{name}|{poly_tune_key(draft)}") or {})
     got = sorted((int(k), v["mib"]) for k, v in (rec.get("arena") or {}).items()
-                 if str(k).isdigit() and isinstance(v, dict) and v.get("mib") and v.get("budget") == budget and int(k) >= (ctx or 0))
+                 if str(k).isdigit() and isinstance(v, dict) and v.get("mib") and (budget is None or v.get("budget") == budget) and int(k) >= (ctx or 0))
     return got[0][1] if got else None
 
 
-def poly_experts_for(name, draft, ctx, budget, avail=None):
-    """(--ram-experts-mib or None for PolyStrata's own choice, how it was chosen, in plain words): the arena tuned here for
-    this context, else the fallback (poly_ram_flag)."""
-    t = poly_tuned_arena(name, draft, ctx, budget)
-    if t: return t, f"{gib(t)} for its experts, tuned on this laptop for {ctx:,} tokens"
-    flag = poly_ram_flag(name, budget, meminfo().get("MemAvailable") if avail is None else avail, ctx)
-    return flag, ("as much as PolyStrata takes by itself" if flag is None else
-                  f"{gib(flag)} for its experts, an estimate until llm-tune --arena tunes it here")
+def poly_experts_for(name, draft, ctx, budget=None, avail=None):
+    """(--ram-experts-mib or None, how, in plain words): poly_auto_arena, with `budget` as the RAM limit when given."""
+    return poly_auto_arena(name, draft, ctx, {"ram_budget_mib": budget} if budget else load_state(), avail)
 
 
 def poly_ram_flag(name, budget, avail, ctx=None):
@@ -1365,8 +1408,7 @@ def poly_default_config(st, model):
     info = POLY[model["name"]]
     draft_path = poly_draft_file(model)
     draft = bool(info["draft_default"]) and (info["draft_kind"] != "file" or bool(draft_path))
-    budget = ram_budget(st) or menu_budget(st)
-    flag = poly_ram_flag(model["name"], budget, meminfo().get("MemAvailable"), info["ctx"])     # at its default context
+    flag = poly_auto_arena(model["name"], draft, info["ctx"], st)[0]          # at its default context, from the RAM free now
     return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False,
             "ctx": None, "key": poly_tune_key(draft), "kv": info["kv"], "small_card": False, "experts_mib": flag, "draft_n": 0}
 
@@ -1409,28 +1451,23 @@ def choose_thinking(st):
 
 
 def choose_poly(st, model):
-    """The RAM budget (asked once), the small-card settings (where PolyStrata has them: faster, lower quality, not the
-    default), the context and, for a model whose template takes one, the thinking level, for a model that runs on
-    PolyStrata."""
+    """The small-card settings (where PolyStrata has them: faster, lower quality, not the default), the context and, for a
+    model whose template takes one, the thinking level, for a model that runs on PolyStrata; how much RAM it takes is worked
+    out at the start from what is free then (poly_auto_arena; Kyle 12-08: open the apps first, then let it size itself)."""
     info = POLY[model["name"]]
     mem = st.setdefault("models", {}).setdefault(model["name"], {})
     print(f"\n{B}PolyStrata{N} ({R}experimental{N}): {info['family']} {info['size']}. It runs the experts the GPU has no room for from"
           f" system RAM, on the CPU.")
-    budget = ask_ram_budget(st)
-    experts = poly_experts_mib(budget, model["name"], info["ctx"])
+    budget = menu_budget(st)                            # for the size advice only (the RAM limit, or this laptop's suggestion)
     out = poly_outside_gb(info)
-    print(f"\n{B}System RAM{N}: you allowed it {gib(budget)}.  {D}(change it: llm-launch --ram){N}")
-    if poly_fits(model["name"], budget):
-        print(f"   {D}Its experts outside the GPU (about {out:.1f} GB) fit in that RAM.{N}")
-    else:
-        print(f"   About {out - experts * 2**20 / 1e9:.1f} GB of its experts do not fit in that RAM: they are read from the SSD when a"
-              f" word needs them. The answers are the same, but it writes more slowly.")
-    adv = poly_advice(model["name"], budget, [m["name"] for m in scan_models(st)])
-    if adv.startswith("smaller"): print(f"   {D}A bigger size of this model fits the RAM you allowed: this one is {adv}.{N}")
     avail = meminfo().get("MemAvailable")
-    flag = poly_ram_flag(model["name"], budget, avail)
-    if avail is not None and budget + RAM_HEADROOM_MIB > avail:
-        print(f"   {R}Only {gib(avail)} of RAM is free now{N}: close other programs first (a web browser often holds 1-3 GB).")
+    print(f"\n{B}System RAM{N}: it takes what is free when it starts, so open the programs you will use first (the browser, the"
+          f" editor), then start the model. {D}(a fixed limit, if you want one: llm-launch --ram){N}")
+    if avail is not None and out * 1e9 / 2**20 + POLY_ENGINE_RESERVE_MIB > avail:
+        print(f"   About {max(0.1, out - max(0, avail - POLY_ENGINE_RESERVE_MIB) * 2**20 / 1e9):.1f} GB of its experts will not fit in the RAM"
+              f" free now: they are read from the SSD when a word needs them. The answers are the same, but it writes more slowly.")
+    adv = poly_advice(model["name"], budget, [m["name"] for m in scan_models(st)])
+    if adv.startswith("smaller"): print(f"   {D}A bigger size of this model would fit this laptop's RAM: this one is {adv}.{N}")
     small = False
     if info.get("small_card"):
         print(f"\n{B}Small-card settings{N} ({' '.join(info['small_card'])}): PolyStrata's own setup turns these on for an 8 GB card."
@@ -1496,7 +1533,7 @@ def choose_poly(st, model):
             if native and ctx > native: ctx = native
             break
         print("   Enter a number of tokens, e.g. 65536 or 64k.")
-    flag, how = poly_experts_for(model["name"], draft, ctx, budget, avail)       # the arena tuned for this context, or the estimate
+    flag, how = poly_auto_arena(model["name"], draft, ctx, st, avail)            # worked out from the RAM free now, for this context
     print(f"   {D}RAM: {how}.{N}")
     thinking = choose_thinking(st) if info.get("thinking") else None     # only where the model's template takes one
     return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False, "ctx": ctx,
@@ -3432,7 +3469,8 @@ def main():
         return inventory(load_state())
     if "--ram" in sys.argv:
         st = load_state(); b = ask_ram_budget(st, again=True)
-        print(f"   models that run partly from system RAM may use {gib(b)}"); return 0
+        if b: print(f"   models that run partly from system RAM may use {gib(b)} at most")
+        return 0
     if "--sidebar" in sys.argv:
         v = (sys.argv + [""])[sys.argv.index("--sidebar") + 1]
         if v not in ("on", "off"): print("llm-launch --sidebar on | off"); return 1

@@ -1928,11 +1928,11 @@ class TestTunePolyStrata(unittest.TestCase):
                     p, argv = real(model, cc, port, log); p.engine_log = logp; return p, argv
                 es.enter_context(mock.patch.object(L, "start_poly", start_poly))
                 with mock.patch("builtins.print"): return T.poly_arena_search(m, c, 131072, self.t, budget, **kw)
-        res = run(8000)                                                                 # the estimate: 12,032 less 4,352 at 131K
-        self.assertEqual([t["mib"] for t in res["tried"]], [7680, 8192, 7936])
-        self.assertEqual((res["mib"], res["missed"], res["estimate"]), (7936, 8192, 7680))
+        res = run(8000)                                                                 # the estimate: 12,032 less PolyStrata's own 4 GiB
+        self.assertEqual([t["mib"] for t in res["tried"]], [7936, 8448, 8192])
+        self.assertEqual((res["mib"], res["missed"], res["estimate"]), (7936, 8192, 7936))
         res = run(6500)                                                                 # the estimate does not hold: down, then up
-        self.assertEqual([t["mib"] for t in res["tried"]], [7680, 7168, 6656, 6144, 6400])
+        self.assertEqual([t["mib"] for t in res["tried"]], [7936, 7424, 6912, 6400, 6656])
         self.assertEqual(res["mib"], 6400)
         res = run(99999, log_text="strata-poly: host RAM pressure (avail=2149 MiB < soft_floor=3072 MiB): released 1536 MiB of engine host buffers\n")
         self.assertIsNone(res["mib"])                                                   # the engine gave RAM back: never "holds"
@@ -1950,10 +1950,10 @@ class TestTunePolyStrata(unittest.TestCase):
             self.assertIsNone(L.poly_tuned_arena(self.Q4, False, 524288, 12032))          # not tuned that far
             self.assertIsNone(L.poly_tuned_arena(self.Q4, False, 131072, 11264))          # another RAM setting
             self.assertIsNone(L.poly_tuned_arena(self.Q4, True, 131072, 12032))           # another drafting setting
-            mib, how = L.poly_experts_for(self.Q4, False, 131072, 12032)
-            self.assertEqual(mib, 7680); self.assertIn("tuned on this laptop", how)
-            mib, how = L.poly_experts_for(self.Q4, False, 524288, 12032)
-            self.assertEqual(mib, 12032 - 5120); self.assertIn("estimate until llm-tune --arena", how)
+            mib, how = L.poly_auto_arena(self.Q4, False, 131072, {})                    # a cap: never more than held here
+            self.assertEqual(mib, 7680); self.assertIn("held on this laptop", how)
+            mib, how = L.poly_auto_arena(self.Q4, False, 524288, {})                    # not measured that far: from the RAM free now
+            self.assertEqual(mib, 14000 - 4608); self.assertIn("free now", how)
 
     def test_the_search_starts_from_this_laptops_memory_and_keeps_to_its_time(self):
         m = self.model(self.Q4, native=1048576)
@@ -3609,27 +3609,38 @@ class TestQwen4First(unittest.TestCase):
     def test_qwen4_leaves_five_gib_of_the_budget_beside_its_experts(self):
         """The lab at the 8 GB card + 11 GiB RAM limits: an 8 GiB expert arena (budget less 3 GiB) was stopped for want of
         RAM by long prompts; 6 GiB (budget less 5 GiB) held a 232,891-token prompt. The other models keep 3 GiB."""
-        self.assertEqual(L.poly_experts_mib(11264, self.IQ4), 6144)
+        self.assertEqual(L.poly_experts_mib(11264, self.IQ4), 6144)                       # a RAM limit set by hand (llm-launch --ram)
         self.assertEqual(L.poly_experts_mib(11264, "Inkling-2-Mini-UD-Q3_K_XL.gguf"), 8192)
-        self.assertEqual(L.poly_experts_mib(11264), 8192)
-        self.assertEqual(L.poly_ram_flag(self.IQ4, 11264, 14000), 6144)                 # a ceiling below what PolyStrata would take
-        self.assertEqual(L.poly_ram_flag(self.IQ3, 11264, 14000), 6144)
         self.assertFalse(L.poly_fits(self.IQ4, 11264))                                    # part of it is read from the SSD
-        # 12-08, the lab's arena ladder (11 GiB, UD-IQ4_XS): one 256 MiB step below the largest that held a 90% fill
-        self.assertEqual([L.poly_experts_mib(11264, self.IQ4, c) for c in (65536, 131072, 196608, 262144, 524288)], [6912, 6912, 6656, 6656, 6144])
-        self.assertEqual(L.poly_experts_mib(12032, self.IQ4, 131072), 7680)               # a 16 GB laptop's suggested setting
-        self.assertEqual(L.poly_experts_mib(11264, "Inkling-2-Mini-UD-Q3_K_XL.gguf", 131072), 8192)   # the others: unchanged
+
+    def test_polystrata_sizes_itself_from_the_ram_free_at_each_start(self):
+        """Kyle 12-08: "you just open apps first and then let it automatically size itself". No --ram-experts-mib by default
+        (PolyStrata takes what is free at its start less 4 GiB), except where the lab measured that too thin (Qwen 4 at 262,144:
+        6,912 MiB held, 7,168 did not, in 11 GiB): there the RAM free at this start less 4,608. Caps: llm-tune --arena, --ram."""
+        ink = "Inkling-2-Mini-UD-Q3_K_XL.gguf"
+        with mock.patch.object(L, "load_tuned", lambda: {}):
+            mib, how = L.poly_auto_arena(self.IQ4, False, 131072, {}, avail=14000)
+            self.assertIsNone(mib); self.assertIn("PolyStrata takes what is free when it starts", how); self.assertIn("9.7 GB", how)
+            self.assertEqual(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=14000)[0], 14000 - 4608)
+            self.assertEqual(L.poly_auto_arena(self.IQ4, False, 196608, {}, avail=10000)[0], 10000 - 4608)     # the next context measured above
+            self.assertIsNone(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=20000)[0])                   # every expert fits: all of them
+            mib, how = L.poly_auto_arena(self.IQ4, False, 262144, {"ram_budget_mib": 11264}, avail=14000)
+            self.assertEqual(mib, 11264 - 4608); self.assertIn("RAM limit you set", how)                       # an optional limit
+            self.assertIsNone(L.poly_auto_arena(ink, False, 131072, {}, avail=9000)[0])                        # the others: by itself
+        self.assertEqual([L.poly_reserve_mib(self.IQ4, c) for c in (65536, 131072, 262144, 1048576)], [None, None, 4608, 4608])
+        self.assertIsNone(L.poly_reserve_mib(ink, 262144))
 
     def test_the_run_config_is_the_labs_qwen4_lane(self):
         with mock.patch.object(L, "POLY_HOME", os.path.join(self.t, "ps")), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
             for name, draft in ((self.IQ4, False), (self.IQ3, True)):
                 m = self.model(name)
-                c = dict(L.poly_default_config({"ram_budget_mib": 11264}, m), ctx=131072)
+                c = dict(L.poly_default_config({}, m), ctx=131072)                     # no RAM limit set (the default)
                 cfg = L.poly_config(m, c, 8090, "/p/pack", "/p/engine.log")
                 a = cfg["args"]
                 self.assertEqual((c["mtp"], "--no-draft" in a, cfg.get("mtp", True)), (draft, not draft, draft), name)   # IQ3_XXS: its own MTP block
                 self.assertEqual((cfg["arch"], cfg["reasoning_effort"], cfg["answer_room"], cfg["env"]), ("qwen4exp", "high", False, {"STRATA_ROUTE_TAIL_SKIP": "0"}))
-                self.assertEqual((a[a.index("--kv") + 1], a[a.index("--ram-experts-mib") + 1], a[a.index("--max-context") + 1]), ("q8_0", "6912", "131072"))   # 11 GiB less 4,352 at 131K
+                self.assertEqual((a[a.index("--kv") + 1], a[a.index("--max-context") + 1]), ("q8_0", "131072"))
+                self.assertNotIn("--ram-experts-mib", a)                                  # at 131,072 PolyStrata sizes itself (12-08)
                 self.assertEqual(cfg["sampling"], {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0})
         self.assertFalse(L.POLY[self.IQ4].get("thinking")); self.assertIsNone(L.POLY[self.IQ4]["small_card"])
 
