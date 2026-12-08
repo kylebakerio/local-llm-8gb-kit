@@ -1928,17 +1928,17 @@ class TestTunePolyStrata(unittest.TestCase):
                     p, argv = real(model, cc, port, log); p.engine_log = logp; return p, argv
                 es.enter_context(mock.patch.object(L, "start_poly", start_poly))
                 with mock.patch("builtins.print"): return T.poly_arena_search(m, c, 131072, self.t, budget, **kw)
-        res = run(7900)
-        self.assertEqual([t["mib"] for t in res["tried"]], [6912, 7424, 7936, 7680])
-        self.assertEqual((res["mib"], res["missed"], res["estimate"]), (7680, 7936, 6912))
+        res = run(8000)                                                                 # the estimate: 12,032 less 4,352 at 131K
+        self.assertEqual([t["mib"] for t in res["tried"]], [7680, 8192, 7936])
+        self.assertEqual((res["mib"], res["missed"], res["estimate"]), (7936, 8192, 7680))
         res = run(6500)                                                                 # the estimate does not hold: down, then up
-        self.assertEqual([t["mib"] for t in res["tried"]], [6912, 6400, 6656])
+        self.assertEqual([t["mib"] for t in res["tried"]], [7680, 7168, 6656, 6144, 6400])
         self.assertEqual(res["mib"], 6400)
         res = run(99999, log_text="strata-poly: host RAM pressure (avail=2149 MiB < soft_floor=3072 MiB): released 1536 MiB of engine host buffers\n")
         self.assertIsNone(res["mib"])                                                   # the engine gave RAM back: never "holds"
         self.assertIn("gave back 1,536 MiB", res["tried"][0]["why"])
         res = run(99999, budget=9216)                                                   # never above the budget less 1 GiB
-        self.assertEqual(max(t["mib"] for t in res["tried"]), 8192)
+        self.assertLessEqual(max(t["mib"] for t in res["tried"]), 8192); self.assertEqual(res["mib"], max(t["mib"] for t in res["tried"]))
 
     def test_the_launcher_uses_the_arena_tuned_for_its_context(self):
         key = f"{self.Q4}|engine=polystrata,draft=off"
@@ -3615,6 +3615,10 @@ class TestQwen4First(unittest.TestCase):
         self.assertEqual(L.poly_ram_flag(self.IQ4, 11264, 14000), 6144)                 # a ceiling below what PolyStrata would take
         self.assertEqual(L.poly_ram_flag(self.IQ3, 11264, 14000), 6144)
         self.assertFalse(L.poly_fits(self.IQ4, 11264))                                    # part of it is read from the SSD
+        # 12-08, the lab's arena ladder (11 GiB, UD-IQ4_XS): one 256 MiB step below the largest that held a 90% fill
+        self.assertEqual([L.poly_experts_mib(11264, self.IQ4, c) for c in (65536, 131072, 196608, 262144, 524288)], [6912, 6912, 6656, 6656, 6144])
+        self.assertEqual(L.poly_experts_mib(12032, self.IQ4, 131072), 7680)               # a 16 GB laptop's suggested setting
+        self.assertEqual(L.poly_experts_mib(11264, "Inkling-2-Mini-UD-Q3_K_XL.gguf", 131072), 8192)   # the others: unchanged
 
     def test_the_run_config_is_the_labs_qwen4_lane(self):
         with mock.patch.object(L, "POLY_HOME", os.path.join(self.t, "ps")), mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
@@ -3625,7 +3629,7 @@ class TestQwen4First(unittest.TestCase):
                 a = cfg["args"]
                 self.assertEqual((c["mtp"], "--no-draft" in a, cfg.get("mtp", True)), (draft, not draft, draft), name)   # IQ3_XXS: its own MTP block
                 self.assertEqual((cfg["arch"], cfg["reasoning_effort"], cfg["answer_room"], cfg["env"]), ("qwen4exp", "high", False, {"STRATA_ROUTE_TAIL_SKIP": "0"}))
-                self.assertEqual((a[a.index("--kv") + 1], a[a.index("--ram-experts-mib") + 1], a[a.index("--max-context") + 1]), ("q8_0", "6144", "131072"))
+                self.assertEqual((a[a.index("--kv") + 1], a[a.index("--ram-experts-mib") + 1], a[a.index("--max-context") + 1]), ("q8_0", "6912", "131072"))   # 11 GiB less 4,352 at 131K
                 self.assertEqual(cfg["sampling"], {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0})
         self.assertFalse(L.POLY[self.IQ4].get("thinking")); self.assertIsNone(L.POLY[self.IQ4]["small_card"])
 
@@ -3696,3 +3700,30 @@ class TestQwen4First(unittest.TestCase):
         tuned[key] = dict(found, max_ctx=131072, ladder_top=131072, search=None)    # only the quick check here
         c, ran, asked, out = run([False, True, False])                              # no search now: the lab's 262,144
         self.assertEqual((ran, c["ctx"]), ([], 262144))
+
+    def test_the_desktop_and_browser_ram_is_reported_in_plain_words(self):
+        """Kyle 12-08: how much RAM the desktop session and the browsers hold on the laptop (for a headless decision): read
+        only, Pss where it can be read (a browser's processes share pages), else VmRSS."""
+        proc = os.path.join(self.t, "proc")
+        def p(pid, comm, argv0, pss=None, rss=None):
+            d = os.path.join(proc, str(pid)); os.makedirs(d)
+            open(os.path.join(d, "comm"), "w").write(comm + "\n")
+            open(os.path.join(d, "cmdline"), "wb").write(argv0.encode() + b"\0--flag\0")
+            if pss is not None: open(os.path.join(d, "smaps_rollup"), "w").write(f"Rss: 999999 kB\nPss: {pss * 1024} kB\n")
+            open(os.path.join(d, "status"), "w").write(f"Name: {comm}\nVmRSS: {(rss or 0) * 1024} kB\n")
+        p(10, "gnome-shell", "/usr/bin/gnome-shell", pss=600)
+        p(11, "Xorg", "/usr/lib/xorg/Xorg", rss=150)                                   # another user's: VmRSS
+        p(12, "pipewire", "/usr/bin/pipewire", pss=20)
+        p(20, "firefox", "/usr/lib/firefox/firefox", pss=500)
+        p(21, "Isolated Web Co", "/usr/lib/firefox/firefox", pss=300)                 # a firefox child process
+        p(22, "chrome", "/opt/google/chrome/chrome", pss=700)
+        p(30, "python3", "/usr/bin/python3", pss=4000)                                 # neither
+        os.makedirs(os.path.join(proc, "self"))
+        with mock.patch.object(L, "meminfo", lambda: {"MemTotal": 15770, "MemAvailable": 9000}), mock.patch.object(L, "STATE_DIR", self.t):
+            r = L.desktop_ram(proc)
+            self.assertEqual((r["desktop"], r["browsers"]), (770, 1500))
+            self.assertEqual(r["top"][0], (800, "firefox"))
+            lines = L.desktop_ram_lines(r)
+        self.assertIn("desktop (the screen, sound and the background helpers) uses about 0.8 GB", lines[0])
+        self.assertIn("web browsers about 1.5 GB; 8.8 GB of the 15.4 GB is free", lines[0])
+        self.assertEqual(json.load(open(os.path.join(self.t, "desktop-ram.json")))["browsers"], 1500)

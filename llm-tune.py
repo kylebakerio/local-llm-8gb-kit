@@ -846,7 +846,7 @@ def poly_arena_search(model, c, ctx, logdir, budget, budget_min=None, start=None
     Within budget_min (ARENA_BUDGET_MIN). Returns {mib, tried, note, minutes} (mib None when none held)."""
     budget_min = ARENA_BUDGET_MIN if budget_min is None else budget_min
     name = model["name"]
-    est = L.poly_experts_mib(budget, name)
+    est = L.poly_experts_mib(budget, name, ctx)
     x = start or est
     top, floor = budget - 1024, max(1024, est - 2048)
     t0, tried, calibrated, rate = time.time(), [], [False], [None]
@@ -914,6 +914,7 @@ def arena_main(names):
     if ac_power() is False: print("on battery: plug the laptop in first"); return 5
     if not L.port_free(PORT): print(f"port {PORT} is in use (another llm-tune?)"); return 5
     budget = L.ram_budget(st) or L.menu_budget(st)
+    for line in L.desktop_ram_lines(): print(line)
     models = [m for m in L.scan_models(st) if m["name"] in L.POLY and (not names or m["name"] in names)]
     if not models: print("no PolyStrata model to tune here"); return 1
     print(f"{B}RAM for the experts{N}: for each model, the largest share of your RAM setting ({L.gib(budget)}) that holds a prompt filling"
@@ -1462,6 +1463,7 @@ def qwen4_main(redo=False):
     if ac_power() is False: print("on battery: plug the laptop in (on battery the GPU is held back, so the speeds would be wrong)"); return 5
     if not L.port_free(PORT): print(f"port {PORT} is in use (another llm-tune?)"); return 5
     if len(q4) < 2: print(f"   {D}only {q4[0]['name']} is here: it is measured, and the comparison waits for the other size (llm-launch, d){N}")
+    for line in L.desktop_ram_lines(): print(line)
     print(f"{B}Qwen 4{N}: {QWEN4_NOTE}")
     return 0 if qwen4_bench(st, q4, redo=redo) else 1
 
@@ -1812,6 +1814,7 @@ def main():
     mi = L.meminfo()
     if mi.get("MemAvailable") is not None:
         print(f"{B}System RAM{N}: {L.gib(mi['MemTotal'])}, {L.gib(mi['MemAvailable'])} free now")
+        for line in L.desktop_ram_lines(): print(f"   {line.strip()}")
     if ac_power() is False:
         print(f"{R}   The laptop is on battery.{N} On battery the GPU is held back hard, so the speeds would not be its real ones.")
         if not L.yes("Measure anyway?", default=False): return 1

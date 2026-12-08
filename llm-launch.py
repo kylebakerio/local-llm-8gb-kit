@@ -413,8 +413,13 @@ POLY = {
 # load (3.7 / 3.5 GiB). "arch" goes into the run config as the lab's lane writes it (PolyStrata's Qwen 4 handling), and
 # "effort" is the reasoning effort written for it (high: the template's default, what the lab ran). The menu recommends
 # UD-IQ4_XS (higher quality) unless llm-tune's comparison on this machine picks UD-IQ3_XXS (QWEN4_PICK_RULE).
+# arena_reserve (12-08, the lab's arena ladder at the 8 GB card + 11 GiB RAM limits, UD-IQ4_XS, a fill to 90% of the context
+# with its RAM guard off, so nothing gave way): the RAM beside the experts the untuned fallback leaves at each context = 11 GiB
+# less one 256 MiB step below the largest arena that held. 131,072: 7,168 MiB held, 7,424 did not -> 6,912 -> 4,352 left;
+# 262,144: 6,912 held, 7,168 did not -> 6,656 -> 4,608 left. Above every context measured: server_mib (5 GiB).
 _Q4 = {"family": "Qwen 4 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "arch": "qwen4exp", "effort": "high",
-       "server_mib": POLY_SERVER_MIB_QWEN4, "ctx": POLY_DEFAULT, "ctx_src": "measured", "ctx_max": 262144, "lookup": True,
+       "server_mib": POLY_SERVER_MIB_QWEN4, "arena_reserve": {131072: 4352, 262144: 4608},
+       "ctx": POLY_DEFAULT, "ctx_src": "measured", "ctx_max": 262144, "lookup": True,
        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY.update({
     "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf": dict(_Q4, size="UD-IQ4_XS", rank=4, arena_gb=17.39, beside_gb=4.3, draft_default=False,
@@ -663,6 +668,7 @@ def ask_ram_budget(st, again=False):
     print("   More RAM makes it faster, but leaves less for your other programs.")
     if total:
         print(f"   This laptop has {gib(total)}. Suggested: {gib(sug)} (leaves {gib(total - sug)} for the desktop, opencode and a browser).")
+        for line in desktop_ram_lines(save=False): print(f"   {D}{line.strip()}{N}")
     print(f"   {D}You can change it later: llm-launch --ram{N}")
     while True:
         v = ask("RAM for the model, in GB", default=f"{sug / 1024:.1f}").lower().replace("gb", "").replace(",", ".").strip()
@@ -685,6 +691,64 @@ def meminfo():
     except (OSError, ValueError):
         pass
     return out
+
+
+# What the desktop session and the web browsers hold in RAM (Kyle 12-08: to decide on a headless mode from this laptop's real
+# numbers). Read only: nothing is changed. A process's proportional share (Pss, smaps_rollup: shared pages split between the
+# processes that share them, so a browser's many processes are not counted several times) where it can be read, else its
+# resident size (VmRSS: other users' processes, such as the login screen's).
+DESKTOP_PROCS = re.compile(r"^(gnome-.*|gsd-.*|Xorg|Xwayland|gdm.*|mutter.*|pipewire.*|wireplumber|pulseaudio|nautilus|tracker-.*|evolution-.*|"
+                           r"ibus-.*|at-spi.*|xdg-.*|dconf-service|goa-.*|gvfs.*|cosmic-.*|pop-.*|system76-.*|nm-applet|zeitgeist.*|ubuntu-.*|"
+                           r"snapd-desktop-.*|update-notifier|gjs|ssh-agent|polkit-.*|colord|geoclue)$")
+BROWSER_EXES = re.compile(r"(^|/)(chrome|chromium(-browser)?|google-chrome.*|firefox(-esr|-bin)?|brave(-browser)?|msedge|opera|vivaldi.*)$")
+
+
+def desktop_ram(proc="/proc"):
+    """{"desktop": MiB, "browsers": MiB, "top": [(MiB, name)], "total": MiB, "available": MiB} right now."""
+    out = {"desktop": 0, "browsers": 0}
+    names = {}
+    for d in os.listdir(proc):
+        if not d.isdigit(): continue
+        base = os.path.join(proc, d)
+        try:
+            comm = open(os.path.join(base, "comm")).read().strip()
+            argv0 = (open(os.path.join(base, "cmdline"), "rb").read().split(b"\0")[0] or b"").decode(errors="replace")
+        except OSError: continue
+        kind = "browsers" if BROWSER_EXES.search(argv0) or BROWSER_EXES.search(comm) else "desktop" if DESKTOP_PROCS.match(comm) else None
+        if not kind: continue
+        mib = None
+        try:
+            for line in open(os.path.join(base, "smaps_rollup")):
+                if line.startswith("Pss:"): mib = int(line.split()[1]) / 1024; break
+        except OSError: pass
+        if mib is None:
+            try:
+                for line in open(os.path.join(base, "status")):
+                    if line.startswith("VmRSS:"): mib = int(line.split()[1]) / 1024; break
+            except OSError: pass
+        if not mib: continue
+        out[kind] += mib
+        key = os.path.basename(argv0) if kind == "browsers" else comm
+        names[key] = names.get(key, 0) + mib
+    mi = meminfo()
+    out.update(desktop=round(out["desktop"]), browsers=round(out["browsers"]), total=mi.get("MemTotal"), available=mi.get("MemAvailable"),
+               top=sorted(((round(v), k) for k, v in names.items()), reverse=True)[:6])
+    return out
+
+
+def desktop_ram_lines(r=None, save=True):
+    """The plain-words lines about it (and, with save, the numbers kept in ~/.config/llm-launch/desktop-ram.json)."""
+    r = r or desktop_ram()
+    lines = [f"Right now the desktop (the screen, sound and the background helpers) uses about {gib(r['desktop'])} of RAM, and web"
+             f" browsers about {gib(r['browsers'])}" + (f"; {gib(r['available'])} of the {gib(r['total'])} is free."
+                                                        if r.get("total") and r.get("available") is not None else ".")]
+    if r.get("top"): lines.append("   the biggest: " + ", ".join(f"{n} {gib(m)}" for m, n in r["top"]))
+    if save:
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(os.path.join(STATE_DIR, "desktop-ram.json"), "w") as f: json.dump(dict(r, measured=time.strftime("%Y-%m-%d %H:%M")), f, indent=1)
+        except OSError: pass
+    return lines
 
 
 def ram_check(model, mtp, proj=None, proj_gpu=False, avail=None, kv=None, cache=None):
@@ -1144,16 +1208,23 @@ def poly_lib_dirs():
     except OSError: return []
 
 
-def poly_server_mib(name=None):
-    """The RAM a model's server and engine buffers take beside its experts: its entry's server_mib (Qwen 4: 5 GiB, measured),
+def poly_server_mib(name=None, ctx=None):
+    """The RAM a model's server and engine buffers take beside its experts, before llm-tune --arena measured it here: the
+    lab's measured reserve for this context (arena_reserve: the context the lab measured that is the nearest at or above
+    it; above every one it measured, its server_mib or the largest reserve, whichever is more), else its entry's server_mib,
     else POLY_SERVER_MIB (3 GiB, estimated)."""
-    return int((POLY.get(name) or {}).get("server_mib") or POLY_SERVER_MIB)
+    info = POLY.get(name) or {}
+    base = int(info.get("server_mib") or POLY_SERVER_MIB)
+    res = info.get("arena_reserve") or {}
+    if not res or not ctx: return base
+    above = sorted(k for k in res if k >= ctx)
+    return res[above[0]] if above else max(base, max(res.values()))
 
 
-def poly_experts_mib(budget, name=None):
+def poly_experts_mib(budget, name=None, ctx=None):
     """The RAM the engine may hold for the experts outside the GPU (--ram-experts-mib): the budget less what the server
-    and the engine's buffers take beside them (poly_server_mib)."""
-    return max(1024, int(budget) - poly_server_mib(name))
+    and the engine's buffers take beside them at this context (poly_server_mib)."""
+    return max(1024, int(budget) - poly_server_mib(name, ctx))
 
 
 # The RAM arena tuned on this machine (Kyle 12-07: "6gb is a huge drop from 8. Can it not tune finer? It's a very limited
@@ -1180,16 +1251,16 @@ def poly_experts_for(name, draft, ctx, budget, avail=None):
     this context, else the fallback (poly_ram_flag)."""
     t = poly_tuned_arena(name, draft, ctx, budget)
     if t: return t, f"{gib(t)} for its experts, tuned on this laptop for {ctx:,} tokens"
-    flag = poly_ram_flag(name, budget, meminfo().get("MemAvailable") if avail is None else avail)
+    flag = poly_ram_flag(name, budget, meminfo().get("MemAvailable") if avail is None else avail, ctx)
     return flag, ("as much as PolyStrata takes by itself" if flag is None else
                   f"{gib(flag)} for its experts, an estimate until llm-tune --arena tunes it here")
 
 
-def poly_ram_flag(name, budget, avail):
+def poly_ram_flag(name, budget, avail, ctx=None):
     """--ram-experts-mib for this size, or None to leave PolyStrata's own choice: it holds all the experts outside the GPU
-    when they fit in the RAM free now, else what is free less 4 GiB. The budget (less the server's part) is passed only
-    when it is lower, so it is a ceiling, never more than the engine would take by itself."""
-    ours = poly_experts_mib(budget, name)
+    when they fit in the RAM free now, else what is free less 4 GiB. The budget (less the server's part at this context)
+    is passed only when it is lower, so it is a ceiling, never more than the engine would take by itself."""
+    ours = poly_experts_mib(budget, name, ctx)
     outside = poly_outside_gb(POLY[name]) * 1e9 / 2**20
     own = outside if avail is None or outside <= avail else avail - 4096
     return ours if ours < own else None
@@ -1295,7 +1366,7 @@ def poly_default_config(st, model):
     draft_path = poly_draft_file(model)
     draft = bool(info["draft_default"]) and (info["draft_kind"] != "file" or bool(draft_path))
     budget = ram_budget(st) or menu_budget(st)
-    flag = poly_ram_flag(model["name"], budget, meminfo().get("MemAvailable"))
+    flag = poly_ram_flag(model["name"], budget, meminfo().get("MemAvailable"), info["ctx"])     # at its default context
     return {"engine": "polystrata", "mtp": draft, "draft_path": draft_path if draft else None, "proj": None, "proj_gpu": False,
             "ctx": None, "key": poly_tune_key(draft), "kv": info["kv"], "small_card": False, "experts_mib": flag, "draft_n": 0}
 
@@ -1346,7 +1417,7 @@ def choose_poly(st, model):
     print(f"\n{B}PolyStrata{N} ({R}experimental{N}): {info['family']} {info['size']}. It runs the experts the GPU has no room for from"
           f" system RAM, on the CPU.")
     budget = ask_ram_budget(st)
-    experts = poly_experts_mib(budget, model["name"])
+    experts = poly_experts_mib(budget, model["name"], info["ctx"])
     out = poly_outside_gb(info)
     print(f"\n{B}System RAM{N}: you allowed it {gib(budget)}.  {D}(change it: llm-launch --ram){N}")
     if poly_fits(model["name"], budget):
