@@ -20,12 +20,12 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
   | Size | Download | In the lab, on a laptop like this one |
   |---|---|---|
-  | **UD-IQ4_XS (recommended)** | 20.5 GB, plus 11.5 GB for its n-gram table | the higher-quality size; writes about 42 tokens/s, 33 after a 48K prompt; held 262,144 tokens |
-  | UD-IQ3_XXS (lighter) | 17.2 GB, plus the same n-gram table | with its own drafting on, about 48-51 tokens/s, 37 after a 48K prompt; held 262,144 tokens; reads about half as much from the SSD |
+  | **UD-IQ4_XS (recommended)** | 20.5 GB, plus 11.5 GB for its n-gram table | the higher-quality size; writes about 42 tokens/s, 33 after a 48K prompt; held 327,680 tokens (16 tokens/s after a prompt filling 90% of it) |
+  | UD-IQ3_XXS (lighter) | 17.2 GB, plus the same n-gram table | with its own drafting on, about 48-51 tokens/s, 37 after a 48K prompt; held 327,680 tokens (20 tokens/s after a prompt filling 90% of it); reads about half as much from the SSD |
 
   - Both sizes use the same n-gram table file. If you get the second size later, the launcher links the table you already have instead of downloading 11.5 GB again.
   - **Which size suits this laptop:** `llm-tune --qwen4` measures both here (writing speed short and after a 48K prompt, and the largest context each holds). It recommends UD-IQ4_XS unless UD-IQ3_XXS writes at least 25% faster after the 48K prompt, or holds a larger context. The launcher then says which one it recommends, and why, beside each size.
-  - **More context:** Qwen 4 is built for up to 1,048,576 tokens. 131,072 is the default; the lab saw 262,144 hold. When you answer yes to *Use up to 262,144 tokens?*, the launcher offers to find the largest context that holds on this laptop (see *Measure your own card: llm-tune*).
+  - **More context:** Qwen 4 is built for up to 1,048,576 tokens, but on an 8 GB card the GPU memory runs out first: the lab saw both sizes hold 327,680 tokens, and every longer prompt stop there. 131,072 is the default; the launcher offers *Use up to 327,680 tokens?*, and a yes also offers to find the largest context that holds on this laptop (see *Measure your own card: llm-tune*).
   - Part of Qwen 4 is read from the SSD as it runs: the answers are the same, only slower. The more RAM is free when it starts, the more of it stays in RAM, the less it reads from the SSD and the faster it writes. **Open the programs you will use first (the browser, the editor), then start the model: it takes what is free.** (In the lab, 1 GB more RAM for its experts made it write about 10% faster and read about a quarter less from the SSD.)
 - **PolyStrata is updated to v0.2.20-poly.12** (it runs Qwen 4 and fixes problems on small cards). After this update the launcher offers to run `setup.sh` once, which updates it (or run `bash install-polystrata.sh`). Until then the models on PolyStrata wait for it.
 - **`llm-tune` finds the largest context by itself.** Before, it tried 262,144, 196,608, 131,072 and 65,536 only. Now, when you ask for it, it starts from what this laptop's free GPU memory and RAM suggest, tries the model's own maximum, and narrows down to the largest that holds, within a time limit it states first (at most 2 hours per model). The quick check it runs by default is unchanged.
@@ -283,7 +283,7 @@ Qwen 4 35B-A3B (the kit's first choice), Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, G
 
 | Model | Recommended file | Download | Context the launcher suggests |
 |---|---|---|---|
-| Qwen 4 35B-A3B | UD-IQ4_XS (or UD-IQ3_XXS, the lighter size) | 20.5 GB (17.2 GB), plus 11.5 GB for the n-gram table both sizes share | 131,072; up to 262,144 (measured by the lab); `llm-tune` can find more (the model's maximum is 1,048,576) |
+| Qwen 4 35B-A3B | UD-IQ4_XS (or UD-IQ3_XXS, the lighter size) | 20.5 GB (17.2 GB), plus 11.5 GB for the n-gram table both sizes share | 131,072; up to 327,680 (measured by the lab; the file allows 1,048,576, the 8 GB card's memory does not) |
 | Qwen 3.6 35B-A3B | UD-Q2_K_XL | 12.6 GB | 131,072; up to 262,144 (measured by the lab) |
 | Ornith 1.5 35B-A3B | APEX-I-MINI | 14.4 GB | 131,072; up to 262,144 (measured by the lab) |
 | Gemma 4 26B-A4B | UD-Q3_K_M | 12.7 GB, plus 0.5 GB for its draft model | 131,072; up to 262,144 (measured by the lab) |
@@ -297,7 +297,7 @@ Qwen 4 35B-A3B (the kit's first choice), Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, G
 - **The files the kit offered for llama.cpp before** (Qwen 3.6 and Ornith IQ3_XXS, Gemma UD-IQ4_XS) are not run any more. The launcher says which file to get instead; you can delete the old ones.
 
 **How much RAM it takes.** **Open the programs you will use first (the browser, the editor), then start the model: it takes what is free.** Each time it starts, PolyStrata looks at the RAM free at that moment, keeps 4 GB of it for everything else, and holds the experts the GPU has no room for in the rest; the experts that do not fit are read from the SSD when a word needs them (the same answers, only slower). Nothing to set.
-- For Qwen 4 at contexts of 262,144 and more, the lab found 4 GB too little room beside the experts once a long prompt filled the context, so there the launcher keeps 4.5 GB free instead (it works this out at each start, from what is free then).
+- If other programs need more RAM while it runs, PolyStrata gives part of its experts' RAM back (when less than about 3 GB is free); those experts are then read from the SSD again as needed. In the lab, left to size itself this way, Qwen 4 held prompts filling 131,072 and 262,144 tokens on 11 GB of RAM.
 - The launcher says at the start how much RAM the model's experts get this time, and the free RAM it saw.
 - **A limit, only if you want one:** `llm-launch --ram` sets the most RAM these models may use (more RAM makes it faster, but leaves less for your other programs); `auto` there removes the limit again.
 - **`llm-tune --arena`** measures, for each model on PolyStrata (or the ones you name: `llm-tune --arena FILE`), the most RAM its experts can have here at the context the launcher gives it: it fills the context with a long prompt, starting from what is free now, and goes up in 512 MB steps while that holds, then 256 MB between the last that held and the first that did not. It holds when the model keeps working, PolyStrata gives none of it back, the laptop does not swap and the desktop keeps 1 GB free. At most an hour per model and context. Open the programs you normally use first. The launcher then never gives that model more than that at that context (a safety limit; it still takes less when less is free).

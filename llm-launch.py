@@ -406,20 +406,22 @@ POLY = {
 # card's 7,790 MiB, 11 GiB of RAM with no swap, K/V q8_0, effort high, the maker's sampling, a 6 GiB expert arena): both
 # sizes loaded, called tools and held 262,144 tokens (a 232,891-token prompt read at about 566-569 tokens/s); 131,072 is
 # the default (ctx), 262,144 the larger choice (ctx_max) until llm-tune's search finds more here (the file's own maximum is
-# 1,048,576). Writing speed: UD-IQ4_XS 42 tokens/s short, 33 after a 48K prompt, drafting off (its own MTP block measured a
+# 1,048,576; 12-08: 327,680 held, the largest at these limits). Writing speed: UD-IQ4_XS 42 tokens/s short, 33 after a 48K prompt, drafting off (its own MTP block measured a
 # tie: 39 / 36); UD-IQ3_XXS 48-51 short, 37 after 48K with its MTP block on (43-48 / 35 off). IQ4_XS reads about twice as
 # much from the SSD per answer (its experts outside the card are bigger). arena_gb: the routed experts PolyStrata counted
 # (IQ4_XS without its MTP layer, IQ3_XXS with it); beside_gb: set so poly_held_gb gives the experts it put on the card at
 # load (3.7 / 3.5 GiB). "arch" goes into the run config as the lab's lane writes it (PolyStrata's Qwen 4 handling), and
 # "effort" is the reasoning effort written for it (high: the template's default, what the lab ran). The menu recommends
 # UD-IQ4_XS (higher quality) unless llm-tune's comparison on this machine picks UD-IQ3_XXS (QWEN4_PICK_RULE).
-# reserve_mib (12-08, the lab's arena ladder at the 8 GB card + 11 GiB RAM limits, UD-IQ4_XS, a fill to 90% of the context,
-# nothing to give way): the RAM to keep beside the experts at each context, where PolyStrata's own 4 GiB is too thin. 131,072:
-# 7,168 MiB held, 7,424 did not (the engine's own 11 GiB - 4 GiB held: no reserve of ours); 262,144: 6,912 held, 7,168 did not
-# (4 GiB too thin): 11 GiB less one 256 MiB step below 6,912 = 4,608. The launcher passes the RAM free at the start less it.
+# reserve_mib: none (12-08). The lab's checks at the 8 GB card + 11 GiB RAM limits with PolyStrata left to size itself (no
+# --ram-experts-mib, its RAM guard on as the kit runs it): it took 10.6 GiB free less 4 GiB = 6.7 GiB for the experts and
+# held a fill to 90% at 131,072 and at 262,144, its guard giving RAM back when free RAM ran under its 3 GiB floor. (With the
+# guard off, a fixed arena held up to 7,168 MiB at 131,072 and 6,912 at 262,144 and 327,680.) So the launcher passes nothing.
+# ctx_max / ctx_lab_max: 327,680 held by both sizes at those limits (a 294,441-token prompt); every longer prompt ran out of
+# GPU memory for the attention cache at 327,680 tokens, though the file allows 1,048,576.
 _Q4 = {"family": "Qwen 4 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "arch": "qwen4exp", "effort": "high",
-       "server_mib": POLY_SERVER_MIB_QWEN4, "reserve_mib": {131072: None, 262144: 4608},
-       "ctx": POLY_DEFAULT, "ctx_src": "measured", "ctx_max": 262144, "lookup": True,
+       "server_mib": POLY_SERVER_MIB_QWEN4, "reserve_mib": {},
+       "ctx": POLY_DEFAULT, "ctx_src": "measured", "ctx_max": 327680, "ctx_lab_max": 327680, "lookup": True,
        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}}
 POLY.update({
     "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf": dict(_Q4, size="UD-IQ4_XS", rank=4, arena_gb=17.39, beside_gb=4.3, draft_default=False,

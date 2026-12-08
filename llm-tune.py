@@ -1376,8 +1376,8 @@ QWEN4_SIZES = [n for n in sorted(L.POLY, key=lambda n: -L.POLY[n]["rank"]) if n.
 QWEN4_NOTE = ("the kit compares its two sizes on this laptop: writing speed on short answers and after a 48K prompt, and the largest "
               "context each holds. It recommends " + L.QWEN4_PICK_RULE + ". It takes about 15 minutes per size for the speeds, "
               f"then the search for UD-IQ4_XS's largest context (at most {SEARCH_BUDGET_MIN // 60} hours) and, when that stops short of the "
-              "model's maximum, one long prompt for UD-IQ3_XXS just above it (up to about an hour), then the RAM for the picked size's "
-              f"experts (at most {ARENA_BUDGET_MIN} minutes): best run when the laptop can be left alone, plugged in.")
+              "model's maximum, one long prompt for UD-IQ3_XXS just above it (up to about an hour): best run when the laptop can be left "
+              "alone, plugged in.")
 QWEN4_DEEP = 48000
 
 
@@ -1441,11 +1441,8 @@ def qwen4_bench(st, models, redo=False, budget_min=None):
     if pick:
         L.save_qwen4_pick(pick)
         print(f"\n{B}Qwen 4 on this laptop{N}: {L.POLY[pick['pick']]['size']} is recommended. {pick['why']}")
-        m = next(x for x in models if x["name"] == pick["pick"])
-        c = L.poly_default_config(st, m); ctx = L.POLY[m["name"]]["ctx"]
-        if not L.poly_tuned_arena(m["name"], c["mtp"], ctx) or redo:
-            print(f"\n{B}RAM for its experts{N} at {ctx:,} tokens: the most of the RAM free now that holds (at most {ARENA_BUDGET_MIN} min)")
-            save_arena(m, c, ctx, poly_arena_search(m, c, ctx, logdir))
+        # (12-08: no RAM step here any more: PolyStrata sizes its RAM from what is free at each start; llm-tune --arena
+        # stays for a measured upper limit)
     else:
         print(f"\n{R}Qwen 4: no size could be measured here{N} (logs: {logdir}); the launcher keeps recommending UD-IQ4_XS.")
     return pick
@@ -1677,7 +1674,7 @@ def configs_main(ids):
 # dashboard asks llm-tune --plan (one JSON line) what can be tuned on this laptop and runs each step as its own llm-tune
 # call with the arguments the step names: the tuning stays here, the dashboard only shows and starts it. The steps:
 #   qwen4              --qwen4: the two Qwen 4 sizes compared and one recommended (both sizes downloaded; it includes the
-#                      search for UD-IQ4_XS's largest context and the RAM for the picked size's experts)
+#                      search for UD-IQ4_XS's largest context; 12-08: no RAM step, PolyStrata sizes that at each start)
 #   configs            --configs: the saved configs' check (each engine setting's fit and speed)
 #   speed:<file>       --auto --speed FILE: a llama.cpp model's fit and speed (its default setting)
 #   context:<file>     --max-context --auto FILE: a PolyStrata model's largest context (a search: resumable)
@@ -1718,7 +1715,7 @@ def plan_steps(st=None):
         sizes = {n: L.POLY[n]["size"] for n in QWEN4_SIZES}
         pick = L.qwen4_pick()
         step = {"id": "qwen4", "kind": "qwen4", "label": "Compare the Qwen 4 sizes", "args": ["--qwen4"], "redo": ["--redo"],
-                "bound_min": 15 * len(QWEN4_SIZES) + SEARCH_BUDGET_MIN + 60 + ARENA_BUDGET_MIN, "estimate_min": 15 * len(QWEN4_SIZES) + 60}
+                "bound_min": 15 * len(QWEN4_SIZES) + SEARCH_BUDGET_MIN + 60, "estimate_min": 15 * len(QWEN4_SIZES) + 60}   # (12-08: no RAM step)
         if not poly_ok: step.update(state="unavailable", why="PolyStrata is not installed: bash install-polystrata.sh (in a terminal)")
         elif len(have) < len(QWEN4_SIZES):
             miss = [sizes[n] for n in QWEN4_SIZES if n not in have]

@@ -1134,7 +1134,8 @@ class TestPolyStrata(unittest.TestCase):
         # The default: 131,072 (Kyle 11-28, latest); 262,144 the larger choice where it held
         for name, info in L.POLY.items():
             if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf") or name.startswith(("Qwen3.6", "Qwen4-35B-A3B")):
-                self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max"), info.get("ctx_max_draft")), (131072, "measured", 262144, None), name)
+                top = 327680 if name.startswith("Qwen4") else 262144                                        # Qwen 4: the lab's 12-08 search
+                self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max"), info.get("ctx_max_draft")), (131072, "measured", top, None), name)
             elif not name.startswith("Inkling-2-Mini-UD-Q3") and not info.get("experimental"):
                 self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max")), (65536, "default", None), name)
         r = open(os.path.join(KIT, "README.md")).read()
@@ -1856,13 +1857,13 @@ class TestTunePolyStrata(unittest.TestCase):
     Q4 = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 
     def test_the_search_finds_the_largest_context_up_to_the_models_own_maximum(self):
-        """Kyle 12-07: Qwen 4 is built for 1,048,576 tokens; the search starts at the estimate (the lab's 262,144 on a
+        """Kyle 12-07: Qwen 4 is built for 1,048,576 tokens; the search starts at the estimate (the lab's 327,680 on a
         laptop like the lab's), tries the maximum once that holds, then halves the range to 65,536 above 262,144."""
         held, tried, note, sm = self.run_search(name=self.Q4, native=1048576, fails=lambda ctx: ctx > 700000)
-        self.assertEqual([t["ctx"] for t in tried], [262144, 1048576, 655360, 851968, 720896])
+        self.assertEqual([t["ctx"] for t in tried], [327680, 1048576, 655360, 851968, 720896])
         self.assertEqual((held, sm["lo"], sm["hi"], sm["native"], sm["done"]), (655360, 655360, 720896, 1048576, True))
         held, tried, note, sm = self.run_search(name=self.Q4, native=1048576)               # the maximum holds: two prompts
-        self.assertEqual(([t["ctx"] for t in tried], held, sm["done"]), ([262144, 1048576], 1048576, True))
+        self.assertEqual(([t["ctx"] for t in tried], held, sm["done"]), ([327680, 1048576], 1048576, True))
         held, tried, note, sm = self.run_search(native=262144, fails=(262144,))            # Inkling: from 262,144 down, then up
         self.assertEqual([t["ctx"] for t in tried], [262144, 131072, 196608, 229376])
         self.assertEqual((held, sm["hi"], sm["done"]), (229376, 262144, True))              # to 32,768 at and below 262,144
@@ -1891,7 +1892,7 @@ class TestTunePolyStrata(unittest.TestCase):
                     pick = T.qwen4_bench({"ram_budget_mib": 11264}, [m3, m4])
             tuned = json.load(open(os.path.join(t, "tuned.json")))
             r4, r3 = tuned[f"{q4}|engine=polystrata,draft=off"], tuned[f"{q3}|engine=polystrata,draft=on"]
-            self.assertEqual([x["ctx"] for x in r4["tried"]], [131072, 262144, 1048576, 655360, 851968, 720896])
+            self.assertEqual([x["ctx"] for x in r4["tried"]], [131072, 327680, 1048576, 655360, 851968, 720896])   # from the lab's 327,680
             self.assertEqual((r4["max_ctx"], r4["search"]["hi"], r4["search"]["done"]), (655360, 720896, True))
             self.assertEqual([x["ctx"] for x in r3["tried"]], [131072, 720896])          # one prompt above the other's largest
             self.assertEqual(r3["max_ctx"], 720896)
@@ -1952,21 +1953,21 @@ class TestTunePolyStrata(unittest.TestCase):
             self.assertIsNone(L.poly_tuned_arena(self.Q4, True, 131072, 12032))           # another drafting setting
             mib, how = L.poly_auto_arena(self.Q4, False, 131072, {})                    # a cap: never more than held here
             self.assertEqual(mib, 7680); self.assertIn("held on this laptop", how)
-            mib, how = L.poly_auto_arena(self.Q4, False, 524288, {})                    # not measured that far: from the RAM free now
-            self.assertEqual(mib, 14000 - 4608); self.assertIn("free now", how)
+            mib, how = L.poly_auto_arena(self.Q4, False, 524288, {})                    # not measured that far: PolyStrata sizes itself
+            self.assertIsNone(mib); self.assertIn("takes what is free", how)
 
     def test_the_search_starts_from_this_laptops_memory_and_keeps_to_its_time(self):
         m = self.model(self.Q4, native=1048576)
         c = {"mtp": False}
-        self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 262144)                     # a card and RAM like the lab's
+        self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 327680)                     # a card and RAM like the lab's (12-08)
         est, why = T.poly_estimate(m, c, 6500, 12000)                                       # less GPU memory free here
-        self.assertLess(est, 262144); self.assertEqual(est % 32768, 0); self.assertIn("6,500 MiB", why)
+        self.assertLess(est, 327680); self.assertEqual(est % 32768, 0); self.assertIn("6,500 MiB", why)
         est, why = T.poly_estimate(m, c, 7790, 4000)                                        # little RAM free now
         self.assertEqual(est, 131072); self.assertIn("RAM", why)
         with mock.patch.dict(L.POLY[self.Q4], ctx_lab_max=917504):
             self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 917504)                 # the lab's own search result
         held, tried, note, sm = self.run_search(name=self.Q4, native=1048576, budget_min=20)   # 1,048,576 would not finish in time
-        self.assertEqual(([t["ctx"] for t in tried], held, sm["done"]), ([262144], 262144, False))
+        self.assertEqual(([t["ctx"] for t in tried], held, sm["done"]), ([327680], 327680, False))
         self.assertIn("time limit", note); self.assertIn("1,048,576", note)
 
     def test_a_server_that_ends_does_not_hold_and_no_context_at_all_is_said(self):
@@ -3621,13 +3622,14 @@ class TestQwen4First(unittest.TestCase):
         with mock.patch.object(L, "load_tuned", lambda: {}):
             mib, how = L.poly_auto_arena(self.IQ4, False, 131072, {}, avail=14000)
             self.assertIsNone(mib); self.assertIn("PolyStrata takes what is free when it starts", how); self.assertIn("9.7 GB", how)
-            self.assertEqual(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=14000)[0], 14000 - 4608)
-            self.assertEqual(L.poly_auto_arena(self.IQ4, False, 196608, {}, avail=10000)[0], 10000 - 4608)     # the next context measured above
-            self.assertIsNone(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=20000)[0])                   # every expert fits: all of them
+            self.assertIsNone(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=14000)[0])                   # at 262,144 too (12-08: it held)
+            self.assertIsNone(L.poly_auto_arena(self.IQ4, False, 327680, {}, avail=20000)[0])                   # every expert fits: all of them
             mib, how = L.poly_auto_arena(self.IQ4, False, 262144, {"ram_budget_mib": 11264}, avail=14000)
-            self.assertEqual(mib, 11264 - 4608); self.assertIn("RAM limit you set", how)                       # an optional limit
+            self.assertEqual(mib, 11264 - 5120); self.assertIn("RAM limit you set", how)                       # an optional limit
+            with mock.patch.dict(L.POLY[self.IQ4], reserve_mib={262144: 4608}):                                # where a reserve is measured
+                self.assertEqual(L.poly_auto_arena(self.IQ4, False, 262144, {}, avail=14000)[0], 14000 - 4608)
             self.assertIsNone(L.poly_auto_arena(ink, False, 131072, {}, avail=9000)[0])                        # the others: by itself
-        self.assertEqual([L.poly_reserve_mib(self.IQ4, c) for c in (65536, 131072, 262144, 1048576)], [None, None, 4608, 4608])
+        self.assertEqual([L.poly_reserve_mib(self.IQ4, c) for c in (65536, 131072, 262144, 1048576)], [None] * 4)   # PolyStrata's own everywhere
         self.assertIsNone(L.poly_reserve_mib(ink, 262144))
 
     def test_the_run_config_is_the_labs_qwen4_lane(self):
@@ -3709,8 +3711,8 @@ class TestQwen4First(unittest.TestCase):
         c, ran, asked, out = run([False, True])                                     # a finished search: offered as held here, no new search
         self.assertEqual((ran, c["ctx"]), ([], 655360)); self.assertIn("up to 655,360 tokens (held here)", out)
         tuned[key] = dict(found, max_ctx=131072, ladder_top=131072, search=None)    # only the quick check here
-        c, ran, asked, out = run([False, True, False])                              # no search now: the lab's 262,144
-        self.assertEqual((ran, c["ctx"]), ([], 262144))
+        c, ran, asked, out = run([False, True, False])                              # no search now: the lab's 327,680
+        self.assertEqual((ran, c["ctx"]), ([], 327680))
 
     def test_the_desktop_and_browser_ram_is_reported_in_plain_words(self):
         """Kyle 12-08: how much RAM the desktop session and the browsers hold on the laptop (for a headless decision): read
