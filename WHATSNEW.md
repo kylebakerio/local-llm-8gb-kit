@@ -12,20 +12,20 @@ fits this laptop), **Uncensored (fast)** and **Uncensored (strong)** (for
 what the others refuse). "Tune all setups" measures their speed here.
 Updates: llm-launch asks at each start, or press "Check for updates".
 
-**Hugging Face sign-in:** run `llm-launch --hf-login` once (a free "Read"
-token from https://huggingface.co/settings/tokens); `--hf-logout` undoes it.
+**Code on a project:** start a setup, then run `llm-launch --attach` in your
+project folder, or use an agent chat in the dashboard (turn them on once in
+`lldash-cli setup`). Enter sends; a message typed while it works waits its
+turn (edit or delete it until then); Stop or Esc stops it.
 
-**Code on a project:** start a setup, then in your project folder run
-`llm-launch --attach` (it finds the running setup by itself). Or use an
-agent chat in the dashboard (turn them on once in `lldash-cli setup`): Enter
-sends, a message typed while it works waits its turn (edit or delete it
-until then), and Stop or Esc stops it.
+**New in the chat:** a time on every message, a bar while it reads, each
+step as a small chip, the task list pinned at the top. Keep several chats
+open and switch between them above the chat; the Chat tab counts new replies.
+`lldash-cli` in a terminal has the same agent chats in its Chat screen.
 
-**New: your phone.** In `lldash-cli setup` choose Tailscale: the dashboard
-gets an https address on your own devices. Open it on the phone, then
-"Install app" (Android, Chrome) or Share, "Add to Home Screen" (iPhone).
+**Your phone:** in `lldash-cli setup` choose Tailscale, open the https address
+on the phone, then "Install app" (Android) or "Add to Home Screen" (iPhone).
 
+**Hugging Face sign-in:** `llm-launch --hf-login` once; `--hf-logout` undoes it.
 **If something breaks:** close the dashboard's terminal and run `llm-launch`
-again. Still broken? `llm-launch --menu` runs a model without the dashboard.
-Send a screenshot of the terminal to get help. "Help: how this works" in the
-dashboard shows its walkthrough again.
+again, or `llm-launch --menu`. Send a screenshot of the terminal to get help.
+"Help: how this works" in the dashboard shows its walkthrough again.
