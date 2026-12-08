@@ -458,6 +458,41 @@ class TestKeepFreeAndContexts(Scratch):
         C.keep_free("off")
         self.assertEqual(self.listing(q3)["strong"]["speed"]["decode"], 30.0)
 
+    def test_the_terminal_says_the_keep_free_speeds_not_the_defaults(self):
+        """12-08: with the keep-8-GB-free switch on, llm-launch's context step showed the DEFAULT mode's speeds
+        (tuned.json holds only those). It says the setups check's speeds measured with the mode on, else "run tuning", as the
+        dashboard's cards do; with the switch off, the default's speeds as before."""
+        qw = self.model(QW4)
+        key = f"{QW4}|engine=polystrata,draft=off"
+        with open(os.path.join(self.t, "tuned.json"), "w") as f:
+            json.dump({key: {"engine": "polystrata", "max_ctx": 262144, "suggested": 262144, "ladder_top": 262144, "measured": "2026-12-08 09:00",
+                             "speed": {"256": {"reading": None, "writing": 41.5}, "24576": {"reading": None, "writing": 37.25}}}}, f)
+        def terminal(st):
+            lines = []
+            with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), mock.patch.object(L, "scan_models", lambda st: [qw]), \
+                 mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L, "ask", lambda q, default=None: default), \
+                 mock.patch("builtins.print", lambda *a, **k: lines.append(" ".join(str(x) for x in a))):
+                L.choose_poly(st, qw)
+            return "\n".join(lines)
+        off = terminal({})
+        self.assertIn("41.5", off); self.assertNotIn("kept free (measured here", off)          # the default: its own speeds
+        on = terminal({"keep_free": True})
+        self.assertNotIn("41.5", on); self.assertNotIn("37.25", on)                            # never the default's speeds
+        self.assertIn("not measured on this laptop yet -- run tuning", on)
+        base = C.serving_key(C.kit_configs()["configs"][0])
+        self.assertTrue(base.startswith(QW4 + "|"), base)
+        C.save_check(base + "|keep_free=on", {"ok": True, "ctx": 262144, "ctx_held": 262144, "draft": False, "decode": 23.5,
+                                              "decode_deep": 19.75, "prompt": 812, "at": "2026-12-08 12:40", "keep_free": True})
+        C.save_check(base, {"ok": True, "ctx": 262144, "ctx_held": 262144, "draft": False, "decode": 41.5, "at": "2026-12-08 09:00"})
+        on = terminal({"keep_free": True})
+        self.assertIn("8.0 GB of RAM kept free (measured here by the setups check)", on)
+        self.assertIn("262,144 tokens: writes 23.5 tokens/s (after 24K: 19.75), reads 812 tokens/s", on)
+        self.assertNotIn("41.5", on); self.assertNotIn("run tuning", on)
+        self.assertEqual([r["decode"] for r in L.keep_free_checks(QW4)], [23.5])           # only the mode's own records
+        self.assertEqual(L.keep_free_checks(QW4, draft=True), [])                             # a drafting-on start: none measured
+        # the setups check's tuned.json record has no reading at 256 / 24,576 (None): shown as "-", it used to crash
+        self.assertIn("-", "\n".join(L.speed_lines({"speed": {"256": {"reading": None, "writing": 41.5}, "262144": {"reading": 900, "writing": None}}})))
+
     def test_the_editor_offers_the_larger_contexts_and_the_card_says_more_fits(self):
         qw, q3 = self.model(QW4), self.model(Q3)
         got = C.listing(); views = self.listing(qw, q3)

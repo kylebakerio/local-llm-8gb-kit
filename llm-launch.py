@@ -1569,10 +1569,13 @@ def choose_poly(st, model):
     mem.pop("lighter_ctx", None)                        # the answer to the old "Use 131,072 tokens instead?" (11-28): gone
     print(f"\n{B}Context{N} (how many tokens the model can keep in view at once).")
     mine = tuned_for(f"{model['name']}|{poly_tune_key(draft, small)}")      # llm-tune on this machine, these settings
+    if keep and not (mine and mine.get("suggested")):  # the keep-free mode's speeds are the setups check's, measured with it on
+        print("\n".join(keep_free_speed_lines(model["name"], draft, indent="   ")))
     if mine and mine.get("suggested"):
         here = poly_here_ctx(mine, suggested) or suggested         # 262,144 for Qwen 4 where it held (or was not tried yet) here
         print(f"   Measured on this machine (llm-tune, {mine.get('measured', '')}): {mine.get('max_ctx') or here:,} tokens held through a full prompt")
-        if mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
+        if keep: print("\n".join(keep_free_speed_lines(model["name"], draft, indent="   ")))   # not the default mode's speeds
+        elif mine.get("speed"): print("\n".join(speed_lines(mine, indent="   ")))
         if here < suggested:                            # less than the default: what held here, saying so
             print(f"   {R}{suggested:,} did not hold on this laptop{N}: {here:,}, the largest that did, is proposed.")
         suggested = here
@@ -3059,6 +3062,40 @@ def kshort(n):
     return f"{n // 1000}k" if n >= 1000 else str(n)
 
 
+def keep_free_checks(name, draft=None):
+    """The setups check's records measured with the keep-8-GB-free mode on (llm-tune --configs while it is on: llm-configs.py
+    check_key "...|keep_free=on"), for this model file -- and this drafting choice when given -- that held a context,
+    the largest context first. tuned.json holds only the default mode's speeds, so these are the mode's own."""
+    try:   # llm-tune --configs (the setups check) writes it: llm-configs.py CHECKS
+        with open(os.path.join(STATE_DIR, "config-checks.json")) as f: doc = json.load(f)
+    except (OSError, ValueError): return []
+    out = []
+    for k, r in (doc.items() if isinstance(doc, dict) else []):
+        parts = str(k).split("|")
+        if parts[0] != name or "keep_free=on" not in parts[1:] or not isinstance(r, dict) or not r.get("ok"): continue
+        if draft is not None and r.get("draft") is not None and bool(r["draft"]) != bool(draft): continue
+        out.append(r)
+    return sorted(out, key=lambda r: -(r.get("ctx_held") or r.get("ctx") or 0))
+
+
+def keep_free_speed_lines(name, draft=None, indent="   "):
+    """What the terminal says about speed while the keep-8-GB-free mode is on (Kyle 12-08: the laptop's own tuning
+    determines the speed it allows): the setups check's measurements with the mode on, else "run tuning", as the
+    dashboard's cards say -- never the default mode's speeds (tuned.json), which are faster than the mode allows."""
+    recs = keep_free_checks(name, draft)
+    kept = gib(KEEP_FREE_MIB)
+    if not recs:
+        return [f"{indent}Speed with {kept} of RAM kept free: not measured on this laptop yet -- run tuning (the dashboard's"
+                f" \"Tune this laptop\", or llm-tune --configs). It writes more slowly than without the mode."]
+    out = [f"{indent}Speed with {kept} of RAM kept free (measured here by the setups check):"]
+    for r in recs:
+        ctx = r.get("ctx_held") or r.get("ctx") or 0
+        bits = [f"writes {r.get('decode')} tokens/s" + (f" (after 24K: {r['decode_deep']})" if r.get("decode_deep") else "")]
+        if r.get("prompt"): bits.append(f"reads {r['prompt']:,} tokens/s")
+        out.append(f"{indent}   {ctx:,} tokens: {', '.join(bits)}" + (f"  {D}({r['at']}){N}" if r.get("at") else ""))
+    return out
+
+
 def speed_lines(rec, indent="   ", heat_summary=True):
     """The depth / reading / writing table of one measurement (with the cool-card row and what heat cost, when
     llm-tune recorded them)."""
@@ -3070,12 +3107,15 @@ def speed_lines(rec, indent="   ", heat_summary=True):
     if cool:
         out.append(f"{indent}{short:>9,}   {cool.get('reading', 0):>8,}   {cool.get('writing', 0):>8}   on a cool card"
                    + (f" ({cool['temp_c']:.0f} °C)" if cool.get("temp_c") is not None else ""))
+    # a depth the setups check measured only one way (llm-tune --configs: writing at 256 / 24,576, reading at the prompt's
+    # depth) holds None for the other: "-", not a crash
+    num = lambda v, comma=False: (f"{v:,}" if comma else f"{v}") if isinstance(v, (int, float)) and not isinstance(v, bool) else "-"
     for d in sorted(sp, key=lambda x: int(x)):
         note = ""
         if cool and int(d) == short:
             hot = heat.get("hot") or {}
             note = "   after a long run" + (f" ({hot['temp_c']:.0f} °C)" if hot.get("temp_c") is not None else "")
-        out.append(f"{indent}{int(d):>9,}   {sp[d].get('reading', 0):>8,}   {sp[d].get('writing', 0):>8}{note}")
+        out.append(f"{indent}{int(d):>9,}   {num(sp[d].get('reading'), True):>8}   {num(sp[d].get('writing')):>8}{note}")
     if heat_summary and heat_short(heat):
         out.append(f"{indent}heat: {heat_short(heat)}" + (" (what helps: README.md, section Heat)"
                                                          if heat.get("severity") in ("moderate", "heavy") else ""))
