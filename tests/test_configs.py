@@ -341,7 +341,8 @@ class TestKitPlumbing(Scratch):
                  mock.patch.object(L, "run_dashboard", lambda d: got["ran"].append(d) or 0), mock.patch.object(L, "post_update", lambda: False), \
                  mock.patch.object(L.sys.stdin, "isatty", lambda: True), mock.patch.object(L, "updates_waiting", lambda timeout=8: []), \
                  mock.patch.object(L, "ask", lambda prompt, default=None: answer), mock.patch.object(L.subprocess, "call", call), \
-                 mock.patch.object(L, "load_state", side_effect=Menu()), mock.patch.object(L.signal, "signal", lambda *a: None), mock.patch("builtins.print"):
+                 mock.patch.object(L, "load_state", side_effect=Menu()), mock.patch.object(L.signal, "signal", lambda *a: None), mock.patch("builtins.print"), \
+                 mock.patch.object(L, "whatsnew_once", lambda: None):                     # (never this machine's own "seen" mark or stdin)
                 try: got["code"] = L.main()
                 except Menu: got["code"] = "menu"
             return got
