@@ -1255,7 +1255,7 @@ class TestPolyStrata(unittest.TestCase):
             with self.assertRaises(SystemExit): L.pick_model({})
         text = "\n".join(printed)
         self.assertIn("This file was for llama.cpp", text); self.assertIn("Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf (choose d)", text)
-        self.assertIn("runs on PolyStrata (experimental), which is not installed yet", text)
+        self.assertIn("runs on PolyStrata (experimental). PolyStrata is not installed: bash", text)   # 12-08: or "needs an update"
         self.install(); answers[:] = ["2"]
         with mock.patch.object(L, "scan_models", lambda st: models), mock.patch.object(L, "load_tuned", lambda: {}), \
              mock.patch.object(L, "ask", lambda q, default=None: answers.pop(0)), mock.patch("builtins.print"):
@@ -4115,3 +4115,114 @@ class TestHfSignInAndImages(unittest.TestCase):
         cfg, changed = P.kit_launcher({"port": 3000})
         self.assertEqual((cfg["imagesDefault"], changed), (False, True))                  # the dashboard's Images switch starts off here
         self.assertEqual(P.kit_launcher({"imagesDefault": True, "launcher": {"kit": "/k"}}), ({"imagesDefault": True, "launcher": {"kit": "/k"}}, False))
+
+
+class TestUpgradeFromAnOlderPolyStrata(unittest.TestCase):
+    """Kyle 12-08 (the laptop "wouldn't launch inkling, said no polystrata"): the 12-07 kit pinned PolyStrata poly.12, so an
+    install from before (poly.9 / poly.11 stamp) read as not installed, and a kit update -- the dashboard's too -- never
+    updated it. Now: an older stamp is "old", said as an update (one command, or the dashboard's button), and the update
+    after a kit update runs install-polystrata.sh --yes (asked first in a terminal; without asking from the dashboard)."""
+    OLD = "polystrata b9eced7b0000000000000000000000000000000 engine 6a6e023b1970c1e2 requirements 0123456789abcdef"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.h = self.tmp.name
+        self.ps = os.path.join(self.h, "polystrata")
+        for f in ("venv/bin/python", "engine/strata-poly", "PolyStrata/terminal/serve/server.py"):
+            os.makedirs(os.path.dirname(os.path.join(self.ps, f)), exist_ok=True); open(os.path.join(self.ps, f), "w").close()
+        self.stamp(self.OLD)
+        self.p = [mock.patch.object(L, "POLY_HOME", self.ps), mock.patch.object(L, "HOME", self.h), mock.patch.object(L, "STATE_DIR", self.h),
+                  mock.patch.object(L, "STATE_FILE", os.path.join(self.h, "state.json"))]
+        for x in self.p: x.start()
+
+    def tearDown(self):
+        for x in reversed(self.p): x.stop()
+        L.NONINTERACTIVE[0] = False
+        self.tmp.cleanup()
+
+    def stamp(self, s):
+        with open(os.path.join(self.ps, "INSTALLED"), "w") as f: f.write(s + "\n")
+
+    def installer(self, calls):
+        def call(a, **k):
+            calls.append(a)
+            if a[:2] == ["bash", os.path.join(KIT, "install-polystrata.sh")]: self.stamp(L.POLY_STAMP_PREFIX + " requirements 0123456789abcdef")
+            return 0
+        return call
+
+    def test_an_older_stamp_is_an_update_not_a_missing_install(self):
+        self.assertEqual((L.poly_state(), L.poly_installed()), ("old", False))
+        w = L.poly_missing_words()
+        self.assertIn("needs an update", w); self.assertIn("install-polystrata.sh", w); self.assertNotIn("not installed", w)
+        os.remove(os.path.join(self.ps, "INSTALLED"))
+        self.assertEqual(L.poly_state(), "missing"); self.assertIn("not installed", L.poly_missing_words())
+
+    def test_a_kit_update_updates_it_and_the_dashboards_update_does_not_ask(self):
+        for interactive, answer in ((False, None), (True, True), (True, False)):
+            self.stamp(self.OLD); calls, asked = [], []
+            L.NONINTERACTIVE[0] = not interactive
+            with mock.patch.dict(os.environ, {"LLM_LAUNCH_UPDATED_FROM": json.dumps(["abc1234", L.load_kit().get("setup")])}), \
+                 mock.patch.object(L, "fetch_plugins", lambda kit: []), mock.patch.object(L, "check_setup", lambda kit=None: True), \
+                 mock.patch.object(L, "update_dashboard", lambda: False), mock.patch.object(L, "whatsnew_once", lambda: False), \
+                 mock.patch.object(L, "yes", lambda q, default=True: asked.append((q, default)) or answer), \
+                 mock.patch.object(L.subprocess, "call", self.installer(calls)), mock.patch("builtins.print"):
+                self.assertTrue(L.post_update())
+            ran = ["bash", os.path.join(KIT, "install-polystrata.sh"), "--yes"] in calls
+            self.assertEqual(ran, answer is not False, (interactive, answer))
+            self.assertEqual(asked, [("Update it now?", True)] if interactive else [], (interactive, answer))
+            self.assertEqual(L.poly_state(), "old" if answer is False else "ok")
+
+    def test_the_cards_status_and_starts_say_update(self):
+        self.assertEqual(L.kit_status()["polystrata"], "old") if hasattr(L, "kit_status") else None
+        src = open(os.path.join(KIT, "lmdash-serve")).read()
+        self.assertIn("fail(L.poly_missing_words())", src)
+        sh = open(os.path.join(KIT, "install-polystrata.sh")).read()
+        self.assertIn('YES=0; [ "${1:-}" = "--yes" ] && YES=1', sh); self.assertIn('[ "$YES" = 1 ] || read -r -p', sh)
+        self.assertIn("PolyStrata needs an update", sh)
+
+
+class TestParallelDownload(unittest.TestCase):
+    """Kyle 12-08 (signed in, "but didn't notice faster downloads"): without the hf tool a file came as one stream. A big
+    file now comes as several ranged requests at once, resumable part by part, the sha256 check unchanged; a server that
+    ignores Range gets one stream as before."""
+    def serve(self, data, ranges=True, fail_once=()):
+        import http.server, threading
+        failed = set()
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                if self.path == "/redirect":
+                    self.send_response(302); self.send_header("Location", "/file"); self.end_headers(); return
+                rng = self.headers.get("Range")
+                if rng and ranges:
+                    a, b = rng.split("=")[1].split("-"); a = int(a); b = int(b) if b else len(data) - 1
+                    if a in fail_once and a not in failed and b > 0:
+                        failed.add(a); self.send_response(500); self.end_headers(); return
+                    self.send_response(206); self.send_header("Content-Length", str(b - a + 1)); self.end_headers(); self.wfile.write(data[a:b + 1])
+                else:
+                    self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_port}"
+
+    def test_parts_at_once_resumable_and_one_stream_without_ranges(self):
+        import hashlib, random
+        data = bytes(random.Random(7).getrandbits(8) for _ in range(3 * 2**20 + 123))
+        base = self.serve(data, fail_once={0})
+        with tempfile.TemporaryDirectory() as t, mock.patch("builtins.print"):
+            tmp = os.path.join(t, "f.part")
+            self.assertTrue(L.fetch_parallel(base + "/redirect", tmp, len(data), streams=4))
+            self.assertEqual(hashlib.sha256(open(tmp, "rb").read()).hexdigest(), hashlib.sha256(data).hexdigest())
+            self.assertFalse(os.path.exists(tmp + ".json"))                                  # done: no progress file left
+            # a stopped one: parts 0 and 2 done, 1 and 3 not yet (their bytes zero): it goes on from the progress file
+            step = -(-len(data) // 4)
+            with open(tmp, "wb") as fh: fh.write(data[:step] + bytes(step) + data[2 * step:3 * step] + bytes(len(data) - 3 * step))
+            json.dump({"size": len(data), "done": [step, 0, step, 0]}, open(tmp + ".json", "w"))
+            self.assertTrue(L.fetch_parallel(base + "/file", tmp, len(data), streams=4))
+            self.assertEqual(open(tmp, "rb").read(), data)
+            plain = self.serve(data, ranges=False)
+            self.assertIsNone(L.fetch_parallel(plain + "/file", os.path.join(t, "g.part"), len(data), streams=4))
+        import inspect
+        src = inspect.getsource(L.fetch_file)
+        self.assertLess(src.index("elif hf:"), src.index("fetch_parallel(url"))             # the hf tool, where installed, first
+        self.assertIn("sha256_file(tmp", src)

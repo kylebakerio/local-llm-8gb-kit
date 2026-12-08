@@ -1217,6 +1217,34 @@ def poly_installed():
     return stamp.startswith(POLY_STAMP_PREFIX) and all(os.path.exists(x) for x in (poly_python(), poly_engine(), os.path.join(poly_terminal(), "serve", "server.py")))
 
 
+def poly_state():
+    """"ok" (the pinned version is installed), "old" (an earlier version's stamp: install-polystrata.sh updates it in place,
+    about 0.1 GB) or "missing". Kyle 12-08: after the poly.12 update an older install read as "not installed"."""
+    if poly_installed(): return "ok"
+    return "old" if os.path.isfile(os.path.join(POLY_HOME, "INSTALLED")) else "missing"
+
+
+def poly_missing_words(state=None):
+    """What to tell when a model on PolyStrata cannot start: an update (one command, or the dashboard's button) or an install."""
+    state = state or poly_state()
+    cmd = f"bash {os.path.join(KIT, 'install-polystrata.sh')}"
+    if state == "old": return f"PolyStrata needs an update (one command: {cmd} in a terminal, or Update PolyStrata in the dashboard)"
+    return f"PolyStrata is not installed: {cmd} (in a terminal, or Update PolyStrata in the dashboard)"
+
+
+def update_polystrata(ask=True):
+    """After a kit update (Kyle 12-08: on the laptop, Inkling and Qwen 4 "said no polystrata" after the poly.12 pin): an older
+    PolyStrata is updated in place by install-polystrata.sh --yes; asked first from a terminal (yes by default), run
+    without asking by the dashboard's update job. True when it is current afterwards."""
+    if poly_state() != "old": return poly_installed()
+    print(f"{B}PolyStrata{N} needs an update for this kit (about 0.1 GB; its Python and packages are kept).")
+    if ask and not NONINTERACTIVE[0] and not yes("Update it now?", default=True):
+        print(f"   Later:  bash {os.path.join(KIT, 'install-polystrata.sh')}"); return False
+    ok = subprocess.call(["bash", os.path.join(KIT, "install-polystrata.sh"), "--yes"]) == 0 and poly_installed()
+    print("   " + ("PolyStrata is up to date" if ok else f"{R}PolyStrata did not update{N} (see above; or run: bash {os.path.join(KIT, 'install-polystrata.sh')})"))
+    return ok
+
+
 def poly_lib_dirs():
     """The folders of the CUDA 13 libraries the engine loads (install-polystrata.sh found them in the venv)."""
     try:
@@ -2179,6 +2207,7 @@ def post_update():
     for p, path in fetch_plugins(kit):
         if not path: print(f"{R}   missing: {p['name']} (the launcher tries again at each start){N}")
     check_setup(kit)
+    update_polystrata()
     update_dashboard()
     ensure_local_bin_on_path()
     print()
@@ -2413,7 +2442,8 @@ def hf_login():
     """llm-launch --hf-login: paste a Hugging Face token (hidden); it is checked with Hugging Face, then kept (mode 600)
     where the hf tool keeps its own, so every download -- the launcher's and hf's -- uses it."""
     import getpass
-    print(f"{B}Sign in to Hugging Face{N} (downloads then go with your account instead of anonymously).")
+    print(f"{B}Sign in to Hugging Face{N} (downloads then go with your account: no anonymous rate limits, and models that need"
+          f" an account open; it does not make a file come faster -- big files already come in {PARALLEL_STREAMS} streams at once).")
     print("   1. Open https://huggingface.co/settings/tokens and sign in (a free account is fine).")
     print("   2. Create token -> type \"Read\" -> any name -> Create token, then copy it (it starts with hf_).")
     tok = getpass.getpass("   3. Paste it here and press Enter (it stays hidden): ").strip()
@@ -2448,6 +2478,85 @@ def shared_file(d, name, size, sha, st=None):
     return None
 
 
+# PARALLEL DOWNLOADS (Kyle 12-08: signed in, "but didn't notice faster downloads"; a token avoids rate limits and opens
+# gated repositories, it does not make a file come faster). Without the hf tool a file came as ONE stream; now a file
+# larger than PARALLEL_MIN comes as PARALLEL_STREAMS ranged requests at once into its .part (sized up front), each part's
+# progress kept in <file>.part.json so a stopped download goes on where each part was; the sha256 check is unchanged.
+# The redirect is followed once (the token only ever goes to huggingface.co), and again when the file server's address
+# expires. A server that ignores Range: one stream, as before.
+PARALLEL_STREAMS = 8
+PARALLEL_MIN = 64 * 2**20
+
+
+def resolve_download(url):
+    """The address huggingface.co redirects a file to (a file server's signed address), or url itself."""
+    req = hf_request(url, {"Range": "bytes=0-0"})
+    with urllib.request.urlopen(req, timeout=60) as r: return r.geturl(), r.status == 206
+
+
+def fetch_parallel(url, tmp, size, streams=PARALLEL_STREAMS):
+    """Download url into tmp (size bytes) as `streams` ranged requests; resumes from tmp + tmp.json. True when complete;
+    None when the server does not take ranges (the caller then uses one stream)."""
+    import threading
+    final, ranged = resolve_download(url)
+    if not ranged: return None
+    state_f = tmp + ".json"
+    step = -(-size // streams)
+    parts = [[i * step, min(size, (i + 1) * step) - 1] for i in range(streams)]
+    try:
+        with open(state_f) as f: st = json.load(f)
+        done = [int(x) for x in st["done"]] if st.get("size") == size and len(st.get("done", [])) == streams else None
+    except (OSError, ValueError, KeyError, TypeError): done = None
+    if done is None or not os.path.exists(tmp) or os.path.getsize(tmp) != size:
+        done = [0] * streams
+        with open(tmp, "wb") as fh: fh.truncate(size)
+    lock, where, errors = threading.Lock(), [final], []
+    def save():
+        with open(state_f + ".tmp", "w") as f: json.dump({"size": size, "done": done}, f)
+        os.replace(state_f + ".tmp", state_f)
+    def part(i):
+        a, b = parts[i]
+        for attempt in range(6):
+            pos = a + done[i]
+            if pos > b: return
+            try:
+                req = urllib.request.Request(where[0], headers={"Range": f"bytes={pos}-{b}"})
+                with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "r+b") as fh:
+                    if r.status != 206: raise OSError(f"no range answer ({r.status})")
+                    fh.seek(pos)
+                    while True:
+                        x = r.read(1 << 20)
+                        if not x: break
+                        fh.write(x)
+                        with lock: done[i] += len(x)
+                if a + done[i] > b: return
+            except Exception as e:                       # an expired address, a dropped connection: again from where it was
+                if attempt == 5:
+                    with lock: errors.append(str(e)); return
+                time.sleep(2 * (attempt + 1))
+                try:
+                    with lock: where[0] = resolve_download(url)[0]
+                except Exception: pass
+    ts = [threading.Thread(target=part, args=(i,), daemon=True) for i in range(streams)]
+    for t in ts: t.start()
+    last = 0
+    try:
+        while any(t.is_alive() for t in ts):
+            time.sleep(0.5)
+            with lock:
+                got = sum(done); save()
+            if time.time() - last > 2:
+                last = time.time(); print(f"\r   {gb(got)} / {gb(size)} ({streams} streams)", end="", flush=True)
+    finally:
+        with lock: save()
+    print()
+    if errors or sum(done) < size:
+        raise OSError(f"the download stopped part way ({errors[0] if errors else 'incomplete'}): choosing it again goes on from there")
+    try: os.remove(state_f)
+    except OSError: pass
+    return True
+
+
 def fetch_file(d, name, size, sha, dest):
     """Download one file of a pinned revision into dest; it is kept only if its sha256 matches. True when it is there.
     A file another menu entry already brought (shared_file) is linked (copied where a link cannot be made) and checked
@@ -2469,8 +2578,12 @@ def fetch_file(d, name, size, sha, dest):
             rc = subprocess.call([hf, "download", d["repo"], name, "--revision", d["rev"], "--local-dir", dest])
             if rc != 0 or not os.path.isfile(out): print(f"{R}   download failed{N}"); return False
             tmp = out
+        elif size >= PARALLEL_MIN and fetch_parallel(url, out + ".part", size):
+            tmp = out + ".part"
         else:
             tmp = out + ".part"                       # resumes a .part left by an earlier try
+            if os.path.exists(tmp + ".json"):         # a parallel try's .part is not a prefix: start this one over
+                os.remove(tmp + ".json"); os.remove(tmp) if os.path.exists(tmp) else None
             got = os.path.getsize(tmp) if os.path.exists(tmp) else 0
             if got > size: os.remove(tmp); got = 0
             if got < size:
@@ -2507,7 +2620,7 @@ def get_download(d, st=None, ask_first=True):
     if d.get("needs") == "exl3" and not exl3_installed():
         print(f"   {D}(this model needs the EXL3 engine, which is experimental: bash {os.path.join(KIT, 'install-exl3.sh')}){N}")
     if d.get("needs") == "polystrata" and not poly_installed():
-        print(f"   {D}(this model runs on PolyStrata, which is not installed yet: bash {os.path.join(KIT, 'install-polystrata.sh')}){N}")
+        print(f"   {D}(this model runs on PolyStrata: {poly_missing_words()}){N}")
     if d.get("kind") == "dir":         # many files: one question for the whole folder
         total = sum(f[1] for f in miss); free = disk_free(dest)
         if free - total < DISK_MARGIN:
@@ -2983,7 +3096,7 @@ def inventory(st):
         big = next((v for k, v in BIGGER_PACKS.items() if name.startswith(k)), None)
         if name in POLY:
             what = (f"runs on PolyStrata (experimental), {POLY[name]['ctx']:,} tokens of context"
-                    + ("" if poly_installed() else "; needs PolyStrata: bash install-polystrata.sh"))
+                    + ("" if poly_installed() else "; needs a PolyStrata update: bash install-polystrata.sh" if poly_state() == "old" else "; needs PolyStrata: bash install-polystrata.sh"))
         elif name in OLD_MOE:
             what = f"the kit now runs this model on PolyStrata, with another file: {OLD_MOE[name]} (choose d in the launcher)"
         elif rec:
@@ -3066,7 +3179,7 @@ def pick_model(st):
                 tag = f"  {D}PolyStrata, experimental: {info['ctx']:,} tokens" + (" (measured)" if info["ctx_src"] == "measured" else "") + f"{N}"
                 adv = (poly_note(m["name"]) if info["family"] == QWEN4_FAMILY else "") or poly_advice(m["name"], menu_budget(st), [x["name"] for x in models])
                 if adv: tag += f"  {D}{adv}{N}"
-                if not poly_installed(): tag += f"  {R}needs PolyStrata: bash install-polystrata.sh{N}"
+                if not poly_installed(): tag += f"  {R}needs {'a PolyStrata update' if poly_state() == 'old' else 'PolyStrata'}: bash install-polystrata.sh{N}"
             elif m["name"] in OLD_MOE:
                 tag = f"  {R}not run any more: the kit runs this model on PolyStrata (choose d){N}"
             if m.get("engine") == "exl3":
@@ -3095,8 +3208,7 @@ def pick_model(st):
                       f" another file: {OLD_MOE[m['name']]} (choose d). This one can be deleted when you no longer need it.")
                 continue
             if m["name"] in POLY and not poly_installed():
-                print(f"{R}This model runs on PolyStrata (experimental), which is not installed yet.{N} Install it with:  "
-                      f"bash {os.path.join(KIT, 'install-polystrata.sh')}")
+                print(f"{R}This model runs on PolyStrata (experimental).{N} {poly_missing_words()}")
                 continue
             return m
 
@@ -3604,7 +3716,8 @@ def kit_status(fetch=False):
             "updates": (updates_waiting(timeout=20) if fetch else None), "checked": bool(fetch),
             "dashboard": {"installed": dashboard_bundle_installed(d) if d else None, "wanted": dashboard_bundle_wanted(),
                           "supervised": "1" in (os.environ.get("LMDASH_SUPERVISED"), os.environ.get("LLDASH_SUPERVISED"))},
-            "plugins": plugins, "setup_needed": kit.get("setup_version", 1) > done}
+            "plugins": plugins, "setup_needed": kit.get("setup_version", 1) > done,
+            "polystrata": poly_state()}                       # 12-08: "old" = the dashboard offers Update PolyStrata
 
 
 def download_entry(name):

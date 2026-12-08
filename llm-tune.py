@@ -926,7 +926,7 @@ def arena_main(names):
     (its default, and the larger one where that was chosen), saved for the launcher."""
     if L.session_active() or L.read_active(): print("a model is running: stop it first, then run llm-tune --arena"); return 5
     if not take_lock(): print("another llm-tune is running: wait for it to finish"); return 5
-    if not L.poly_installed(): print("PolyStrata is not installed: bash install-polystrata.sh"); return 1
+    if not L.poly_installed(): print(L.poly_missing_words()); return 1
     st = L.load_state()
     idx, gname, total = gpu_index()
     IDX[0], BASE_USED[0] = idx, mem(idx)[0]
@@ -1370,7 +1370,7 @@ def auto_main(names):
     for n in names:
         m = models.get(n)
         if not m: print(f"{n}: not found among the models llm-launch sees"); missing += 1; continue
-        if m["name"] in L.POLY and not L.poly_installed(): print(f"{n}: PolyStrata is not installed"); missing += 1; continue
+        if m["name"] in L.POLY and not L.poly_installed(): print(f"{n}: {L.poly_missing_words()}"); missing += 1; continue
         todo += [(m, s, k) for s, k in auto_settings(st, m)]
     # the dashboard's per-model steps (12-08): --speed adds the speed test, --redo measures again what was measured
     if todo: run_todo(L.find_server(st), todo, idx, gname, "both" if "--speed" in sys.argv else "fit", "--redo" in sys.argv)
@@ -1470,7 +1470,7 @@ def qwen4_main(redo=False):
     """llm-tune --qwen4: the comparison of the Qwen 4 sizes downloaded here (no other model). Exit 0: a pick was saved."""
     if L.session_active() or L.read_active(): print("a model is running: stop it first, then run llm-tune --qwen4"); return 5
     if not take_lock(): print("another llm-tune is running: wait for it to finish"); return 5
-    if not L.poly_installed(): print("PolyStrata is not installed: bash install-polystrata.sh"); return 1
+    if not L.poly_installed(): print(L.poly_missing_words()); return 1
     st = L.load_state()
     q4 = [m for m in L.scan_models(st) if m["name"] in QWEN4_SIZES]
     if not q4: print("no Qwen 4 file here: choose d in llm-launch to download one"); return 1
@@ -1655,7 +1655,7 @@ def configs_main(ids):
     if L.read_active(): print("a model is running from the dashboard: stop it first, then tune"); return 5
     if L.session_active(): print("a launcher session is open (a model may be running): close it first"); return 5
     if not take_lock(): print("another llm-tune is running: wait for it to finish"); return 5
-    if not L.poly_installed(): print("PolyStrata is not installed: bash install-polystrata.sh (in a terminal)"); return 1
+    if not L.poly_installed(): print(L.poly_missing_words()); return 1
     idx, gname, total = gpu_index()
     used, free = mem(idx)
     IDX[0], BASE_USED[0] = idx, used
@@ -1748,7 +1748,7 @@ def plan_steps(st=None):
         pick = L.qwen4_pick()
         step = {"id": "qwen4", "kind": "qwen4", "label": "Compare the Qwen 4 sizes", "args": ["--qwen4"], "redo": ["--redo"],
                 "bound_min": 15 * len(QWEN4_SIZES) + SEARCH_BUDGET_MIN + 60, "estimate_min": 15 * len(QWEN4_SIZES) + 60}   # (12-08: no RAM step)
-        if not poly_ok: step.update(state="unavailable", why="PolyStrata is not installed: bash install-polystrata.sh (in a terminal)")
+        if not poly_ok: step.update(state="unavailable", why=L.poly_missing_words())
         elif len(have) < len(QWEN4_SIZES):
             miss = [sizes[n] for n in QWEN4_SIZES if n not in have]
             step.update(state="needs-download", why=f"download {' and '.join(miss)} first (its setup card)" + (f"; {sizes[next(iter(have))]} is here" if have else ""))
@@ -1769,7 +1769,7 @@ def plan_steps(st=None):
         groups, checks = {}, {}
     step = {"id": "configs", "kind": "configs", "label": "Check the saved setups (fit and speed of each)", "args": ["--configs"], "redo": [],
             "bound_min": CFG_CAP_S // 60 * max(1, len(groups)), "estimate_min": sum(L.poly_tune_minutes(cfg["ctx"]) + 3 for cfg, _ in groups.values())}
-    if not poly_ok: step.update(state="unavailable", why="PolyStrata is not installed: bash install-polystrata.sh (in a terminal)")
+    if not poly_ok: step.update(state="unavailable", why=L.poly_missing_words())
     elif not groups: step.update(state="needs-download", why="download a setup's model first (its card)")
     else:
         done = [k for k in groups if k in checks]
@@ -1803,7 +1803,7 @@ def plan_steps(st=None):
                     "state": "done" if srch.get("done") else "resume" if srch.get("lo") else "todo", "result": _hold_words(srch, native)}
         # no step for --arena (the RAM for the experts) yet: Kyle 12-08, the launcher is to size it from the RAM free at
         # each start; what llm-tune keeps of --arena after that change is mirrored then
-        if not poly_ok: ctx_step.update(state="unavailable", why="PolyStrata is not installed: bash install-polystrata.sh (in a terminal)")
+        if not poly_ok: ctx_step.update(state="unavailable", why=L.poly_missing_words())
         steps.append(ctx_step)
     un = [x for x in L.untuned_configs(st, models) if poly_ok or x[0]["name"] not in L.POLY]
     def shown(n):   # the name a person reads: "Qwen 4 35B-A3B UD-IQ4_XS", not the file's
@@ -1866,7 +1866,7 @@ def main():
         if old: print(f"   {D}(not measured here: {', '.join(m['name'] for m in old)} -- the kit now runs these models on PolyStrata, with other files){N}")
         poly = [m for m in models if m["name"] in L.POLY]
         if poly and not L.poly_installed():
-            print(f"   {D}(not measured here: {', '.join(m['name'] for m in poly)} -- PolyStrata is not installed: bash install-polystrata.sh){N}")
+            print(f"   {D}(not measured here: {', '.join(m['name'] for m in poly)} -- {L.poly_missing_words()}){N}")
             poly = []
         models = [m for m in models if m["name"] not in L.POLY and m not in old]
         tuned = load_tuned()
@@ -1908,7 +1908,7 @@ def main():
     if one:
         model = L.pick_model(st)
         if model["name"] in L.POLY:
-            if not L.poly_installed(): print(f"{R}PolyStrata is not installed{N}: bash install-polystrata.sh"); return 1
+            if not L.poly_installed(): print(f"{R}{L.poly_missing_words()}{N}"); return 1
             print(f"   {D}{POLY_TIME_NOTE}{N}")
             if what in ("fit", "both") and not SEARCH[0]: SEARCH[0] = ask_search()
             s1, key1 = poly_settings(st, model)[0]

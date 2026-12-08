@@ -215,7 +215,7 @@ def main(argv=None):
         return 0
     if a.config: refuse_gated(a.config)
     if exl and not L.exl3_installed(): fail(f"the EXL3 engine is not installed: bash {os.path.join(KIT, 'install-exl3.sh')}")
-    if not exl and not L.poly_installed(): fail(f"PolyStrata is not installed: bash {os.path.join(KIT, 'install-polystrata.sh')}")
+    if not exl and not L.poly_installed(): fail(L.poly_missing_words())
 
     os.makedirs(L.LOG_DIR, exist_ok=True)
     log = os.path.join(L.LOG_DIR, f"{'tabbyapi' if exl else 'polystrata'}-{time.strftime('%Y%m%d-%H%M%S')}.log")

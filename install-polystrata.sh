@@ -3,6 +3,8 @@
 # models on (Qwen 4 35B-A3B, Qwen 3.6 35B-A3B, Ornith 1.5 35B-A3B, Gemma 4 26B-A4B, Inkling 2 Mini).
 #     bash install-polystrata.sh           (setup.sh runs it with --from-setup; safe to run again: what is done is skipped)
 #     bash install-polystrata.sh --check   only say whether this PC can run it (exit 0: yes, 3: no)
+#     bash install-polystrata.sh --yes     no question (the dashboard's "Update PolyStrata" and a kit update run it so); an
+#                                          older install is updated in place: its uv, Python and packages are kept
 # Installs into ~/polystrata only (POLYSTRATA_HOME to change it); nothing needs sudo:
 #   - PolyStrata's repository at v0.2.20-poly.12 (commit 461eeedf), the parts its server needs, checked out by that commit;
 #   - its ready-made Linux engine of that release (strata-poly, CUDA 13), checked against the release's sha256;
@@ -14,6 +16,7 @@ set -uo pipefail
 KIT=$(cd "$(dirname "$0")" && pwd)
 P=${POLYSTRATA_HOME:-$HOME/polystrata}
 FROM_SETUP=0; [ "${1:-}" = "--from-setup" ] && FROM_SETUP=1
+YES=0; [ "${1:-}" = "--yes" ] && YES=1
 REPO=https://github.com/simplexai-labs/PolyStrata
 COMMIT=461eeedf3863208539302fe731624cfc2dbfd16e
 ENGINE=strata-poly-linux-x64-cuda13-7c16e2d38bef8f3b.tar.gz
@@ -43,14 +46,18 @@ fi
 if [ -f "$P/INSTALLED" ] && [ "$(cat "$P/INSTALLED")" = "$STAMP" ] && [ -x "$P/venv/bin/python" ] && [ -x "$P/engine/strata-poly" ]; then
     echo "   PolyStrata is already installed: $P"; exit 0
 fi
-echo "   PolyStrata runs the mixture-of-experts models (experimental). About 0.6 GB to download, about 1 GB on disk, into $P."
+if [ -f "$P/INSTALLED" ] && [ -x "$P/venv/bin/python" ]; then     # an older version: updated in place (12-08)
+    echo "   PolyStrata needs an update (the kit now runs v0.2.20-poly.12): about 0.1 GB to download; its Python and packages in $P are kept."
+else
+    echo "   PolyStrata runs the mixture-of-experts models (experimental). About 0.6 GB to download, about 1 GB on disk, into $P."
+fi
 if ! out=$(check); then
     echo "$out"
     echo "   Skipped: those models cannot run here until that is fixed. Everything else works without it."
     [ "$FROM_SETUP" = 1 ] && exit 0
     exit 3
 fi
-read -r -p "   Install it? [Y/n] " a
+a=""; [ "$YES" = 1 ] || read -r -p "   Install it? [Y/n] " a
 [[ -z "$a" || "$a" =~ ^[Yy] ]] || { echo "   skipped (later:  bash $0)"; exit 0; }
 free=$(df -Pk "$HOME" | awk 'NR == 2 {print $4}')
 [ "${free:-0}" -gt $((3 * 1024 * 1024)) ] || { echo "   about 3 GB of free disk is needed while installing ($((free / 1024 / 1024)) GB free)"; exit 1; }
