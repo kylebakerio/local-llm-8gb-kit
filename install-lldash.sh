@@ -9,9 +9,9 @@ set -euo pipefail
 UPDATE=0; [ "${1:-}" = "--update" ] && UPDATE=1
 KIT=$(cd "$(dirname "$0")" && pwd)
 LAB=${LLDASH_HOME:-$HOME/llm-lab}
-REL=lldash-20261208b
-BUNDLE=lldash-dashboard-20261208b.tar.gz
-SHA=855b0883dabbe8c0903f432cf3c88125845c14abe9c3a24c90da4a53dcd04c10
+REL=lldash-20261208c
+BUNDLE=lldash-dashboard-20261208c.tar.gz
+SHA=ac734ca909397d3d2e294ca9c2d2e3cb499c0a5ebd43e36a7a041e75bbe45ea4
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 # ~/.local/bin on the PATH (Kyle 12-04): lldash, lldash-cli and llm-launch live there. One marked block at the end of

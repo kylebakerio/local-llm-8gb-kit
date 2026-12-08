@@ -7,17 +7,17 @@ and any model it started. Command not found? Open a new terminal, or run
 
 **Pick a setup** in the dashboard and press Start. New, the first choice:
 **Qwen 4 (recommended)** (faster, 262,144 tokens) and **Qwen 4 (lighter)**.
-Open the apps you will use first, then press Start: it takes the RAM free.
+Open your apps first, then Start (it takes the free RAM), or switch on "Keep
+8 GB of RAM free" under the setups (slower, but 8 GB stay free for your apps).
 Also: **Fastest** (quick questions), **Strong** (everyday coding),
 **Stronger** (harder jobs, much slower), **Strongest** (a 15.7 GB download;
 it starts once tuning shows it fits this laptop), and **Uncensored (fast)**
 and **Uncensored (strong)** (for what the others refuse).
 Updates: llm-launch asks, or "Check for updates" in the dashboard.
 
-**New: tuning in the dashboard** ("Tune this laptop"): which Qwen 4 size
-suits this laptop, each setup's speed, and the largest context, each with the
-most time it can take. "Tune all setups" runs what is not done yet; Stop
-stops it, and a stopped search goes on next time. No terminal needed.
+**Tuning in the dashboard** ("Tune this laptop"): the Qwen 4 size for this
+laptop, each setup's speed, the largest context. "Tune all setups" runs what
+is not done yet; Stop stops it (a search goes on next time). No terminal needed.
 
 **Code on a project:** an agent chat in the dashboard (on once in `lldash-cli
 setup`) or `llm-launch --attach` in your folder. "How the agent works": in
