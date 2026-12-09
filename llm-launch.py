@@ -238,12 +238,6 @@ DOWNLOADS = [
      "files": [("Qwen3.6-35B-A3B-UD-Q3_K_M.gguf", 17104402720, "8966dd0cd8c543c4228490a2a8b0e0814fc4f1e6a8e199ceed4de6754ae7b8e1")]},
     {"label": "Qwen 3.6 35B-A3B UD-Q4_K_M (PolyStrata; experimental)", "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "rev": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d", "new": "2026-11-27", "needs": "polystrata",
      "files": [("Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", 22663387424, "0b21525e972670ed59e1812e170b27c26355381f0656ecc4e25617ece7dac58b")]},
-    {"label": "Ornith 1.5 35B-A3B APEX-I-MINI (PolyStrata; experimental)", "repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "rev": "4c326713c52d13fdb40983a2a09a46cca8e88739", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", 14366220832, "09c342594abf0cb0cda9e899977956b61e37da79b5e5ffbe77874512dbe78148")]},
-    {"label": "Ornith 1.5 35B-A3B APEX-I-COMPACT (PolyStrata; experimental)", "repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "rev": "4c326713c52d13fdb40983a2a09a46cca8e88739", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf", 17437861408, "67e6cdff678e67180d3cd4eef55277277563319057de287b8855c4d1fbff4165")]},
-    {"label": "Ornith 1.5 35B-A3B APEX-I-QUALITY (PolyStrata; experimental)", "repo": "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF", "rev": "4c326713c52d13fdb40983a2a09a46cca8e88739", "new": "2026-11-27", "needs": "polystrata",
-     "files": [("Ornith-1.5-35B-A3B-APEX-MTP-I-Quality.gguf", 23718411808, "2cedb760ebafb9f4943b4eac92628306110fc04eeea45dae2e1396aad626e691")]},
     {"label": "Gemma 4 26B-A4B UD-Q2_K_XL (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
      "files": [("gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf", 10546934240, "2a1d26dfe6ea00a467940a5728316af6edb366bbdba950d65b85d232392fb658"), ("MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b")]},
     {"label": "Gemma 4 26B-A4B UD-Q3_K_M (PolyStrata; experimental)", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF", "rev": "c099eb48e663fd284577b04978a94ffccb261841", "new": "2026-11-27", "needs": "polystrata",
@@ -310,8 +304,6 @@ DOWNLOADS = [
                ("tokenizer_config.json", 17928, "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"),
                ("video_preprocessor_config.json", 385, "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"),
                ("vocab.json", 6722759, "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003")]},
-    {"label": "Ornith 1.5 9B Q4_K_M", "repo": "ornith-ai/Ornith-1.5-9B-GGUF", "rev": "abdd624b12ebf020b767fff532ff44fe552b28c3",
-     "files": [("Ornith-1.5-9B-Q4_K_M.gguf", 5780090816, "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6")]},
     {"label": "Bonsai 2 9B PQ2_0 with the MTP head + image file", "repo": "prism-ml/Ternary-Bonsai-2-9B-gguf",
      "rev": "82265ccc78ddaac4700286a35e9badcc32376dd9",
      "files": [("Ternary-Bonsai-2-9B-PQ2_0-MTP-Q8_0.gguf", 2675410720, "c79fcdfaf6b7bf47089b50dadcfd11f9ce7d3e96adf3bbefde7912e5ef69e22b"),
@@ -500,6 +492,43 @@ def poly_note(name):
 
 
 # the llama.cpp files the kit offered for these models before 11-27: not run any more; the PolyStrata file to get instead
+# OBSOLETE MODELS (Kyle 12-08: "Ornith is obsolete"): no longer in the download menu or the saved setups; a file of
+# theirs found here is listed as obsolete, not started, and the launcher offers to delete it (asked, no by default;
+# llm-launch --delete-obsolete). Its entries below stay so the file is still recognized.
+OBSOLETE_PREFIXES = ("Ornith-1.5-",)
+OBSOLETE_WHY = "Ornith 1.5 is no longer part of the kit (obsolete)"
+
+
+def is_obsolete(name):
+    return str(name or "").startswith(OBSOLETE_PREFIXES)
+
+
+def obsolete_files(st):
+    """[(path, bytes)] of the obsolete models found here (scan_models)."""
+    out = []
+    for m in scan_models(st):
+        if is_obsolete(m["name"]):
+            try: out.append((m["path"], os.path.getsize(m["path"])))
+            except OSError: pass
+    return out
+
+
+def offer_delete_obsolete(st, ask_first=True):
+    """Offer to delete the obsolete models' files (no by default; a 'no' is remembered for this set of files)."""
+    found = obsolete_files(st)
+    if not found: return 0
+    names = sorted(os.path.basename(p) for p, _ in found)
+    if ask_first and st.get("obsolete_declined") == names: return 0
+    print(f"\n{B}{OBSOLETE_WHY}{N}: {len(found)} file(s) here, {gb(sum(b for _, b in found))}:")
+    for p, b in found: print(f"   {p.replace(HOME, '~', 1)}  {gb(b)}")
+    if not yes("Delete them to free the space?", default=False):
+        st["obsolete_declined"] = names; save_state(st); print("   kept (llm-launch --delete-obsolete deletes them later)"); return 0
+    for p, _ in found:
+        try: os.remove(p); print(f"   deleted {os.path.basename(p)}")
+        except OSError as e: print(f"{R}   could not delete {p}: {e}{N}")
+    return len(found)
+
+
 OLD_MOE = {"Qwen_Qwen3.6-35B-A3B-IQ3_XXS.gguf": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-IQ3_XXS.gguf": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
            "gemma-4-26B-A4B-it-UD-IQ4_XS.gguf": "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf"}
 # EXL3 (EXPERIMENTAL, still being tested): EXL3 models run on TabbyAPI + exllamav3, installed by install-exl3.sh into
@@ -2206,8 +2235,8 @@ def post_update():
     if kit.get("setup") != setup: print(f"   opencode setup: {setup} -> {B}{kit.get('setup')}{N}")
     for p, path in fetch_plugins(kit):
         if not path: print(f"{R}   missing: {p['name']} (the launcher tries again at each start){N}")
-    check_setup(kit)
-    update_polystrata()
+    check_setup(kit)                                # every pinned part (setup.sh --no-launch --yes), PolyStrata included
+    update_polystrata()                              # (a fallback: nothing when setup.sh brought it up to date)
     update_dashboard()
     ensure_local_bin_on_path()
     print()
@@ -2230,24 +2259,66 @@ def update_dashboard():
     return ok
 
 
-def check_setup(kit=None):
-    """The kit's one-time setup or its opencode version moved on since this machine last ran setup.sh: offer to run it."""
+# EVERY PINNED PART (Kyle 12-08: "I hope the polystrata version download update isn't only for polystrata, and that we
+# won't encounter this bug again on other models"): each thing the kit installs at a pinned version has a state -- ok,
+# old (installed, another version) or missing -- and after a kit update (and at a launcher start) anything old is brought
+# up to date by setup.sh --no-launch --yes, the one script that installs each at its pin (it skips what is current and
+# asks nothing; the optional EXL3 engine is only updated where it is installed). The task driver and the other plugins
+# are fetched by their sha256 at each start and update (fetch_plugins); the dashboard bundle by update_dashboard.
+def prism_pin():
+    """The llama.cpp build setup.sh installs (its PRISM= line's build number), or None."""
+    try: m = re.search(r"^PRISM=prism-b(\d+)-", open(os.path.join(KIT, "setup.sh")).read(), re.M)
+    except OSError: return None
+    return m.group(1) if m else None
+
+
+def installer_stamp(script):
+    """What an up-to-date install's INSTALLED says, from the installer itself (bash <script> --stamp), or None."""
+    try: r = subprocess.run(["bash", os.path.join(KIT, script), "--stamp"], capture_output=True, text=True, timeout=30)
+    except Exception: return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def component_states(kit=None):
+    """{part: "ok" | "old" | "missing"} for everything the kit pins on this machine."""
     kit = kit or load_kit()
+    out = {}
     try: done = int(open(SETUP_VERSION_FILE).read().strip())
     except (OSError, ValueError): done = 1                # setup.sh from before it recorded this: version 1
-    want = kit.get("setup_version", 1)
+    out["setup"] = "old" if kit.get("setup_version", 1) > done else "ok"
     have_oc = opencode_version()
-    why = []
-    if want > done: why.append("the kit's one-time setup has new steps")
-    if kit.get("opencode") and have_oc != kit["opencode"]:
-        why.append(f"this setup was tested with opencode {kit['opencode']} (you have {have_oc or 'none'})")
-    if not why: return True
-    print(f"{B}Setup:{N} " + "; ".join(why) + ".")
-    if NONINTERACTIVE[0]:                       # it may ask questions and need sudo: only from a terminal
-        print(f"   Run it from a terminal:  bash {os.path.join(KIT, 'setup.sh')}"); return False
-    if not yes("Run setup.sh now (it skips what is already done)?", default=True):
+    out["opencode"] = "ok" if not kit.get("opencode") or have_oc == kit["opencode"] else "old" if have_oc else "missing"
+    srv, pin = os.path.join(HOME, "llama-prism", "llama-server"), prism_pin()
+    if not os.access(srv, os.X_OK): out["llama.cpp"] = "missing"
+    else:
+        try: v = subprocess.run([srv, "--version"], capture_output=True, text=True, timeout=20)
+        except Exception: v = None
+        out["llama.cpp"] = "ok" if not pin or (v is not None and f"build {pin}" in (v.stdout + v.stderr)) else "old"
+    out["polystrata"] = poly_state()
+    stamp_f = os.path.join(EXL3_HOME, "INSTALLED")
+    if not os.path.isfile(stamp_f): out["exl3"] = "missing"                       # optional: never installed unasked
+    else:
+        want = installer_stamp("install-exl3.sh")
+        out["exl3"] = "ok" if not want or open(stamp_f).read().strip() == want else "old"
+    return out
+
+
+def check_setup(kit=None, states=None):
+    """After a kit update (and at a start): bring every pinned part that is old -- or the one-time setup's new steps --
+    up to date with setup.sh --no-launch --yes (asked first in a terminal, yes by default; the dashboard's update runs it
+    without asking). Missing parts are installed only where setup.sh installs them by default (not the optional EXL3)."""
+    kit = kit or load_kit()
+    states = states if states is not None else component_states(kit)
+    words = {"setup": "the kit's one-time setup has new steps", "opencode": f"opencode {kit.get('opencode')} (the tested version)",
+             "llama.cpp": "llama.cpp (PrismML build)", "polystrata": "PolyStrata", "exl3": "the EXL3 engine"}
+    todo = [k for k, v in states.items() if v == "old" or (v == "missing" and k in ("opencode", "llama.cpp"))]
+    if not todo: return True
+    print(f"{B}Kit parts to bring up to date:{N} " + "; ".join(words[k] + ("" if k == "setup" else f" ({states[k]})") for k in todo) + ".")
+    if not NONINTERACTIVE[0] and not yes("Update them now (setup.sh skips what is already current)?", default=True):
         print(f"   Later:  bash {os.path.join(KIT, 'setup.sh')}"); return False
-    return subprocess.call(["bash", os.path.join(KIT, "setup.sh"), "--no-launch"]) == 0
+    ok = subprocess.call(["bash", os.path.join(KIT, "setup.sh"), "--no-launch", "--yes"]) == 0
+    print("   " + ("up to date" if ok else f"{R}setup.sh did not finish{N} (see above; or run: bash {os.path.join(KIT, 'setup.sh')})"))
+    return ok
 
 
 # ------------------------------------------------------------------ the graphics mode, and what else uses the GPU
@@ -2973,7 +3044,7 @@ def untuned_configs(st, models=None):
     tuned = {k: r for k, r in load_tuned().items() if not (r.get("ram") or {}).get("short_mib")}   # short of RAM: not measured
     out = []
     for m in models:
-        if m.get("engine") == "exl3" or m["name"] in OLD_MOE: continue
+        if m.get("engine") == "exl3" or m["name"] in OLD_MOE or is_obsolete(m["name"]): continue
         if m["name"] in POLY:
             c = poly_default_config(st, m)
             want = poly_default_ctx(m, c, st)               # 262,144 only where it was chosen (Kyle 11-28, latest)
@@ -3094,7 +3165,9 @@ def inventory(st):
         except OSError: size = "?"
         proj = projector_for({"dir": os.path.dirname(path)})
         big = next((v for k, v in BIGGER_PACKS.items() if name.startswith(k)), None)
-        if name in POLY:
+        if is_obsolete(name):
+            what = f"obsolete: no longer part of the kit (llm-launch --delete-obsolete deletes it)"
+        elif name in POLY:
             what = (f"runs on PolyStrata (experimental), {POLY[name]['ctx']:,} tokens of context"
                     + ("" if poly_installed() else "; needs a PolyStrata update: bash install-polystrata.sh" if poly_state() == "old" else "; needs PolyStrata: bash install-polystrata.sh"))
         elif name in OLD_MOE:
@@ -3174,7 +3247,9 @@ def pick_model(st):
                 if ((r0.get("heat") or {}).get("severity")) in ("moderate", "heavy"): wr += f" (slowed by heat: {r0['heat']['severity']})"
                 tag = (f"  {D}measured here: " + (f"up to {r0.get('suggested', 0):,} tokens{wr}" if r0.get("suggested") else "does not fit")
                        + (f" (+{len(here) - 1} more setting{'s' if len(here) > 2 else ''})" if len(here) > 1 else "") + f"{N}")
-            if m["name"] in POLY:
+            if is_obsolete(m["name"]):
+                tag = f"  {R}obsolete: no longer part of the kit (llm-launch --delete-obsolete){N}"
+            elif m["name"] in POLY:
                 info = POLY[m["name"]]
                 tag = f"  {D}PolyStrata, experimental: {info['ctx']:,} tokens" + (" (measured)" if info["ctx_src"] == "measured" else "") + f"{N}"
                 adv = (poly_note(m["name"]) if info["family"] == QWEN4_FAMILY else "") or poly_advice(m["name"], menu_budget(st), [x["name"] for x in models])
@@ -3202,6 +3277,9 @@ def pick_model(st):
             m = models[int(v) - 1]
             if m.get("engine") == "exl3" and not exl3_installed():
                 print(f"{R}This EXL3 model needs the EXL3 engine (experimental).{N} Install it with:  bash {os.path.join(KIT, 'install-exl3.sh')}")
+                continue
+            if is_obsolete(m["name"]):
+                print(f"{R}{OBSOLETE_WHY}{N}: it is not started any more. llm-launch --delete-obsolete deletes its file.")
                 continue
             if m["name"] in OLD_MOE:
                 print(f"{R}This file was for llama.cpp, which no longer runs these models.{N} The kit runs this model on PolyStrata, with"
@@ -3802,6 +3880,10 @@ def main():
         if v not in ("on", "off"): print("llm-launch --edge-check on | off"); return 1
         st = load_state(); st["edge_check"] = v == "on"; save_state(st)
         print("   the last question about missed edge cases after a change is " + ("on" if v == "on" else "off") + " from the next start"); return 0
+    if "--delete-obsolete" in sys.argv:
+        st = load_state(); n = offer_delete_obsolete(st, ask_first=False)
+        if not obsolete_files(st) and not n: print("   no obsolete model files here")
+        return 0
     if "--sidebar" in sys.argv:
         v = (sys.argv + [""])[sys.argv.index("--sidebar") + 1]
         if v not in ("on", "off"): print("llm-launch --sidebar on | off"); return 1
@@ -3844,6 +3926,8 @@ def main():
         port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else attach_port()
         return attach(port, plain=True if "--plain" in sys.argv else False if "--driver" in sys.argv else None)
     whatsnew_once()                                  # how to start, once per version of WHATSNEW.md (a terminal start only)
+    if sys.stdin.isatty() and not NONINTERACTIVE[0]:  # 12-08: a part left old (a kit pulled without its update step) is
+        check_setup()                                # brought up to date at a start too (asked; nothing when all is current)
     dash = dashboard_dir()
     if not dash and "--menu" not in sys.argv and not NONINTERACTIVE[0] and sys.stdin.isatty() and os.path.isfile(LMDASH_SCRIPT):
         dash = offer_dashboard()                     # the first start after this update: the dashboard is not there yet
@@ -3860,6 +3944,7 @@ def main():
         session_mark(); atexit.register(session_unmark)       # no tune starts while this launcher is open
         stop_running_tune()
         startup_check(st)
+        offer_delete_obsolete(st)                    # 12-08: Ornith is obsolete: offered once per set of files, no by default
         offer_new_downloads(st)
     model = pick_model(st)
     exl = model.get("engine") == "exl3"

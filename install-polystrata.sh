@@ -26,6 +26,7 @@ UV_VER=0.13.7
 UV_SHA=c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
 STAMP="polystrata $COMMIT engine 7c16e2d38bef8f3b requirements $(sha256sum "$KIT/polystrata/requirements.txt" | cut -c1-16)"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+[ "${1:-}" = "--stamp" ] && { echo "$STAMP"; exit 0; }      # what an up-to-date install's INSTALLED says (llm-launch's check)
 
 # whether this PC can run the engine: prints what is missing, returns 0 (yes) or 3 (no)
 check() {

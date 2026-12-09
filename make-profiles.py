@@ -157,6 +157,7 @@ def main():
     chosen = {}
     st = L.load_state()
     for m in L.scan_models(st):
+        if L.is_obsolete(m["name"]): continue                # Kyle 12-08: Ornith is obsolete: no profile
         for label, c in {**profiles_for(m), **kit_engine_profiles(m, st)}.items():
             # one profile per model and MTP choice: a file with an MTP head run with MTP off is the same as the plain file
             # (and a tested file wins over an inferred one: PTQ1_0 over PQ2_0 / Q2_0 for Bonsai 2 9B)

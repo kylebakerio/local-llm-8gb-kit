@@ -17,6 +17,7 @@ TABBY_REPO=https://github.com/theroyallab/tabbyAPI
 TABBY_COMMIT=1b90202ebabe3100d6d6fd70de5c888d56eee5d7
 STAMP="tabby $TABBY_COMMIT exllamav3 1.6.7+cu128.torch2.9.0 requirements $(sha256sum "$KIT/exl3/requirements.txt" | cut -c1-16)"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+[ "${1:-}" = "--stamp" ] && { echo "$STAMP"; exit 0; }      # what an up-to-date install's INSTALLED says (llm-launch's check)
 
 if [ -f "$E/INSTALLED" ] && [ "$(cat "$E/INSTALLED")" = "$STAMP" ] && [ -x "$E/venv/bin/python" ]; then
     echo "   the EXL3 engine is already installed: $E"; exit 0

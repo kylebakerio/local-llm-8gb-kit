@@ -7,11 +7,15 @@ set -uo pipefail
 KIT=$(cd "$(dirname "$0")" && pwd)
 START_DIR=$PWD
 REBOOT=0
-NO_LAUNCH=0; [ "${1:-}" = "--no-launch" ] && NO_LAUNCH=1      # run by llm-launch after a kit update: don't offer to start it
+NO_LAUNCH=0; YES=0
+for a in "$@"; do case "$a" in
+    --no-launch) NO_LAUNCH=1 ;;     # run by llm-launch after a kit update: don't offer to start it
+    --yes) YES=1 ;;                 # 12-08: bring every pinned part up to date with no question (llm-launch after a kit
+esac; done                          # update, the dashboard's update): the optional and system questions are skipped
 kitval() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$KIT/kit.json" "$1"; }
 B=$(tput bold 2>/dev/null || true); N=$(tput sgr0 2>/dev/null || true)
 say() { printf '\n%s%s%s\n' "$B" "$*" "$N"; }
-ask() { local a; read -r -p "$1 [Y/n] " a; [[ -z "$a" || "$a" =~ ^[Yy] ]]; }
+ask() { local a; [ "$YES" = 1 ] && return 0; read -r -p "$1 [Y/n] " a; [[ -z "$a" || "$a" =~ ^[Yy] ]]; }
 fetch() {   # url out sha256: resumable download, kept only if the checksum matches
     local url=$1 out=$2 sha=$3
     curl -fL --progress-bar --retry 3 -C - -o "$out.part" "$url" || return 1
@@ -23,6 +27,7 @@ say "1. NVIDIA GPU, driver and graphics mode"
 # (good: the desktop on the Intel graphics), nvidia (the desktop takes some of the card), integrated (the card is off)
 mode=""; command -v system76-power >/dev/null && mode=$(system76-power graphics 2>/dev/null || true)
 to_compute() {
+    [ "$YES" = 1 ] && { echo "   (graphics mode: Compute is best for the models; change it with  bash setup.sh)"; return; }
     echo "   (If you use an external monitor and it stops working in Compute mode, choose Graphics: Hybrid instead.)"
     if ask "   Switch to Compute mode? The desktop runs on the Intel graphics and the NVIDIA card is left to the model. It takes effect after a reboot."; then
         if system76-power graphics compute || sudo system76-power graphics compute; then
@@ -74,7 +79,7 @@ fi
 
 say "2b. PolyStrata (runs the mixture-of-experts models; experimental)"
 # checks the NVIDIA driver first (580 or newer); asks before downloading (about 0.6 GB)
-bash "$KIT/install-polystrata.sh" --from-setup || echo "   not installed; run  bash $KIT/install-polystrata.sh  to try again"
+bash "$KIT/install-polystrata.sh" $([ "$YES" = 1 ] && echo --yes || echo --from-setup) || echo "   not installed; run  bash $KIT/install-polystrata.sh  to try again"
 
 OCV=$(kitval opencode); OCV=${OCV:-1.18.34}
 say "3. opencode $OCV (the version the plugins were tested with)"
@@ -119,7 +124,7 @@ if [ -f "${EXL3_HOME:-$HOME/exl3}/INSTALLED" ]; then
 else
     echo "   A second engine, for EXL3 models (Qwen3.8-27B at 1.75 bits per weight). It is experimental: our tests of it are"
     echo "   still running. About 5 GB to download, 9 GB on disk, into ~/exl3. The rest of the kit works without it."
-    read -r -p "   Install the EXL3 engine? [y/N] " a
+    a=""; [ "$YES" = 1 ] || read -r -p "   Install the EXL3 engine? [y/N] " a
     if [[ "$a" =~ ^[Yy] ]]; then bash "$KIT/install-exl3.sh" || echo "   not installed; run  bash $KIT/install-exl3.sh  to try again"
     else echo "   skipped (later:  bash $KIT/install-exl3.sh)"; fi
 fi

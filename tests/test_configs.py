@@ -306,13 +306,18 @@ class TestKitPlumbing(Scratch):
         self.assertTrue(any("task-driver" in n for n in names) and any("system-prompt" in n for n in names), names)
         self.assertEqual(calls[1]["plugin"], [])
 
-    def test_no_terminal_takes_defaults_and_never_runs_setup(self):
+    def test_no_terminal_takes_defaults_and_runs_only_the_questionless_setup(self):
+        """Kyle 12-08 ("[the laptop] just runs an update and gets it all fixed"): without a terminal (the dashboard's update) the parts
+        are brought up to date by setup.sh --no-launch --yes, which asks nothing and needs no sudo; never the plain setup.sh."""
+        calls = []
         with mock.patch.object(L, "NONINTERACTIVE", [True]):
             self.assertEqual(L.ask("Context", default="65536"), "65536")
             self.assertTrue(L.yes("Update now?", default=True))
             with mock.patch.object(L, "load_kit", lambda: {"setup_version": 99}), mock.patch.object(L, "opencode_version", lambda: None), \
-                 mock.patch.object(L.subprocess, "call", side_effect=AssertionError("setup.sh started")), mock.patch("builtins.print"):
-                self.assertFalse(L.check_setup())
+                 mock.patch.object(L, "component_states", lambda kit=None: {"setup": "old", "opencode": "missing", "llama.cpp": "ok", "polystrata": "ok", "exl3": "missing"}), \
+                 mock.patch.object(L.subprocess, "call", lambda a, **k: calls.append(a) or 0), mock.patch("builtins.print"):
+                self.assertTrue(L.check_setup())
+        self.assertEqual(calls, [["bash", os.path.join(KIT, "setup.sh"), "--no-launch", "--yes"]])
 
     def test_one_download_at_a_time_with_its_size(self):
         with mock.patch.object(L, "worker_alive", lambda q=None: True):
@@ -344,6 +349,7 @@ class TestKitPlumbing(Scratch):
             with mock.patch.object(L.sys, "argv", ["llm-launch.py"]), mock.patch.object(L, "dashboard_dir", lambda: dash[0]), \
                  mock.patch.object(L, "run_dashboard", lambda d: got["ran"].append(d) or 0), mock.patch.object(L, "post_update", lambda: False), \
                  mock.patch.object(L.sys.stdin, "isatty", lambda: True), mock.patch.object(L, "updates_waiting", lambda timeout=8: []), \
+                 mock.patch.object(L, "check_setup", lambda kit=None, states=None: True), \
                  mock.patch.object(L, "ask", lambda prompt, default=None: answer), mock.patch.object(L.subprocess, "call", call), \
                  mock.patch.object(L, "load_state", side_effect=Menu()), mock.patch.object(L.signal, "signal", lambda *a: None), mock.patch("builtins.print"), \
                  mock.patch.object(L, "whatsnew_once", lambda: None):                     # (never this machine's own "seen" mark or stdin)

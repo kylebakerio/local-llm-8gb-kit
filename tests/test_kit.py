@@ -999,7 +999,7 @@ class TestPolyStrata(unittest.TestCase):
     lower quality, not recommended"), "answer_room": false, an 8-bit K/V cache, the maker's sampling in the config's
     sampling block, drafting only where it was measured faster, the RAM budget as --ram-experts-mib, and the files
     PolyStrata's own installer picks for an 8 GB card and 16 GB of RAM."""
-    PICKS = {"Qwen 3.6 35B-A3B": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith 1.5 35B-A3B": "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
+    PICKS = {"Qwen 3.6 35B-A3B": "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf",                  # (Ornith: obsolete, Kyle 12-08)
              "Gemma 4 26B-A4B": "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Inkling 2 Mini": "Inkling-2-Mini-UD-Q3_K_XL.gguf"}
     # PolyStrata setup.py's HF_REVISIONS at ce7010d6 (Inkling: unsloth's later revision, the same bytes as setup's pin)
     REVS = {"unsloth/Qwen3.6-35B-A3B-MTP-GGUF": "5bc3e238d916f48a861bac2f8a1990a0e9b7e98d", "mudler/Ornith-1.5-35B-A3B-APEX-MTP-GGUF": "4c326713c52d13fdb40983a2a09a46cca8e88739",
@@ -1034,7 +1034,7 @@ class TestPolyStrata(unittest.TestCase):
     def test_the_downloads_are_setups_pins_and_only_moe_files_run_there(self):
         q4 = lambda n: L.POLY[n]["family"] == L.QWEN4_FAMILY                 # Qwen 4: its own test (TestQwen4First)
         ds = [d for d in L.DOWNLOADS if d.get("needs") == "polystrata" and not L.POLY[d["files"][0][0]].get("experimental") and not q4(d["files"][0][0])]
-        self.assertEqual(len(ds), 12)                                         # setup's pins (the experimental extra: its own test)
+        self.assertEqual(len(ds), 9)                                          # setup's pins less Ornith's 3 (obsolete, Kyle 12-08)
         for d in ds:
             name, size, sha = d["files"][0]
             self.assertEqual(d["rev"], self.REVS[d["repo"]], name)
@@ -1047,7 +1047,8 @@ class TestPolyStrata(unittest.TestCase):
                 self.assertEqual(d["files"][1][1:], (461766816, "6326fb9f5e487aa8dcdd313a091e3c67724cb2a666ec3b7d2895b5b26d93ed1b"))
             self.assertIn(name, L.POLY)
             if name in self.SHA: self.assertEqual(sha, self.SHA[name])
-        self.assertEqual(sorted(n for n in L.POLY if not L.POLY[n].get("experimental") and not q4(n)), sorted(d["files"][0][0] for d in ds))
+        self.assertEqual(sorted(n for n in L.POLY if not L.POLY[n].get("experimental") and not q4(n) and not L.is_obsolete(n)), sorted(d["files"][0][0] for d in ds))
+        self.assertFalse([d for d in L.DOWNLOADS if L.is_obsolete(d["files"][0][0])])     # Kyle 12-08: Ornith is obsolete
         for old, new in L.OLD_MOE.items():
             self.assertNotIn(old, [d["files"][0][0] for d in L.DOWNLOADS]); self.assertIn(new, L.POLY)
         self.assertEqual(L.engine_of({"name": "Inkling-2-Mini-UD-Q3_K_XL.gguf"}), "polystrata")
@@ -1076,7 +1077,7 @@ class TestPolyStrata(unittest.TestCase):
             self.install()
             L.offer_new_downloads(st)
         self.assertEqual(sorted(got), sorted(list(self.PICKS.values()) + ["Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"]))   # Qwen 4: its recommended size
-        self.assertEqual([L.download_advice(d, st)[:12] for d in L.DOWNLOADS if d["files"][0][0] in self.PICKS.values()], ["recommended:"] * 4)
+        self.assertEqual([L.download_advice(d, st)[:12] for d in L.DOWNLOADS if d["files"][0][0] in self.PICKS.values()], ["recommended:"] * 3)
 
     def test_the_run_config_is_full_quality_with_explicit_sampling(self):
         self.install()
@@ -1278,7 +1279,7 @@ class TestPolyStrata(unittest.TestCase):
                     "ENGINE_SHA=ab51d2677c1d518257a7ab624649d1370028f5e951fb27f3da0eebd3a3189e74", "UV_SHA=c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
                     "--require-hashes --no-deps -r \"$KIT/polystrata/requirements.txt\""):
             self.assertIn(pin, sh)
-        self.assertIn('bash "$KIT/install-polystrata.sh" --from-setup', open(os.path.join(KIT, "setup.sh")).read())
+        self.assertIn('bash "$KIT/install-polystrata.sh" $([ "$YES" = 1 ] && echo --yes || echo --from-setup)', open(os.path.join(KIT, "setup.sh")).read())
         self.assertTrue(L.POLY_STAMP_PREFIX.startswith("polystrata 461eeedf3863208539302fe731624cfc2dbfd16e engine 7c16e2d38bef8f3b"))
         req = [l for l in open(os.path.join(KIT, "polystrata", "requirements.txt")) if l.strip() and not l.startswith("#")]
         self.assertTrue(all("--hash=sha256:" in l for l in req))
@@ -2346,7 +2347,7 @@ class TestStartupCheck(unittest.TestCase):
         with mock.patch.object(L, "poly_installed", lambda: True):
             got = self.names(L.suggested_missing({"ram_budget_mib": 12032}, []))
         self.assertEqual(got, ["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",   # Qwen 4 first (12-07)
-                               "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf", "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf",
+                               "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf",                                              # no Ornith (obsolete, 12-08)
                                "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf"])
         self.assertNotIn("Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf", got)
         with mock.patch.object(L, "poly_installed", lambda: False):
@@ -4226,3 +4227,83 @@ class TestParallelDownload(unittest.TestCase):
         src = inspect.getsource(L.fetch_file)
         self.assertLess(src.index("elif hf:"), src.index("fetch_parallel(url"))             # the hf tool, where installed, first
         self.assertIn("sha256_file(tmp", src)
+
+
+class TestEveryPinnedPartStaysCurrent(unittest.TestCase):
+    """Kyle 12-08: "I hope the polystrata version download update isn't only for polystrata". Each part the kit pins --
+    the llama.cpp build, opencode, PolyStrata, the optional EXL3 engine, the one-time setup -- reads ok / old / missing, and
+    anything old is brought up to date by setup.sh --no-launch --yes after a kit update (and at a start)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.h = self.tmp.name
+        os.makedirs(os.path.join(self.h, "llama-prism"))
+        self.srv = os.path.join(self.h, "llama-prism", "llama-server")
+        self.llama("11815")
+        self.ps = os.path.join(self.h, "polystrata"); self.ex = os.path.join(self.h, "exl3")
+        for f in ("venv/bin/python", "engine/strata-poly", "PolyStrata/terminal/serve/server.py"):
+            os.makedirs(os.path.dirname(os.path.join(self.ps, f)), exist_ok=True); open(os.path.join(self.ps, f), "w").close()
+        open(os.path.join(self.ps, "INSTALLED"), "w").write("polystrata old engine 6a6e023b1970c1e2 requirements 0\n")
+        os.makedirs(self.ex); open(os.path.join(self.ex, "INSTALLED"), "w").write("tabby old exllamav3 1.6.0 requirements 0\n")
+        open(os.path.join(self.h, "setup_version"), "w").write("1\n")
+        self.p = [mock.patch.object(L, "HOME", self.h), mock.patch.object(L, "POLY_HOME", self.ps), mock.patch.object(L, "EXL3_HOME", self.ex),
+                  mock.patch.object(L, "SETUP_VERSION_FILE", os.path.join(self.h, "setup_version")),
+                  mock.patch.object(L, "opencode_version", lambda: "1.0.0")]
+        for x in self.p: x.start()
+
+    def tearDown(self):
+        for x in reversed(self.p): x.stop()
+        self.tmp.cleanup()
+
+    def llama(self, build):
+        with open(self.srv, "w") as f: f.write(f"#!/bin/sh\necho 'version: 1 (build {build})' >&2\n")
+        os.chmod(self.srv, 0o755)
+
+    def test_an_older_home_reads_old_part_by_part_and_a_current_one_ok(self):
+        kit = dict(L.load_kit(), setup_version=1)
+        st = L.component_states(kit)
+        self.assertEqual({k: st[k] for k in ("llama.cpp", "opencode", "polystrata", "exl3", "setup")},
+                         {"llama.cpp": "old", "opencode": "old", "polystrata": "old", "exl3": "old", "setup": "ok"})
+        self.llama(L.prism_pin())
+        open(os.path.join(self.ps, "INSTALLED"), "w").write(L.installer_stamp("install-polystrata.sh") + "\n")
+        open(os.path.join(self.ex, "INSTALLED"), "w").write(L.installer_stamp("install-exl3.sh") + "\n")
+        with mock.patch.object(L, "opencode_version", lambda: kit["opencode"]):
+            self.assertEqual(set(L.component_states(kit).values()), {"ok"})
+        os.remove(os.path.join(self.ex, "INSTALLED")); os.remove(self.srv)
+        st = L.component_states(kit)
+        self.assertEqual((st["exl3"], st["llama.cpp"]), ("missing", "missing"))
+
+    def test_old_parts_are_updated_by_the_questionless_setup_and_optional_missing_ones_are_left(self):
+        calls = []
+        for states, run in (({"setup": "ok", "opencode": "ok", "llama.cpp": "ok", "polystrata": "ok", "exl3": "missing"}, False),
+                            ({"setup": "ok", "opencode": "ok", "llama.cpp": "old", "polystrata": "ok", "exl3": "missing"}, True),
+                            ({"setup": "ok", "opencode": "ok", "llama.cpp": "ok", "polystrata": "ok", "exl3": "old"}, True)):
+            calls.clear()
+            with mock.patch.object(L, "NONINTERACTIVE", [True]), mock.patch.object(L.subprocess, "call", lambda a, **k: calls.append(a) or 0), mock.patch("builtins.print"):
+                L.check_setup(L.load_kit(), states)
+            self.assertEqual(bool(calls), run, states)
+        sh = open(os.path.join(KIT, "setup.sh")).read()
+        for s in ('--yes) YES=1', 'ask() { local a; [ "$YES" = 1 ] && return 0;', '[ "$YES" = 1 ] && { echo "   (graphics mode',
+                  '$([ "$YES" = 1 ] && echo --yes || echo --from-setup)', 'a=""; [ "$YES" = 1 ] || read -r -p "   Install the EXL3 engine?'):
+            self.assertIn(s, sh)
+        src = open(os.path.join(KIT, "llm-launch.py")).read()
+        self.assertLess(src.index("        check_setup()                                # brought up to date at a start too"), src.index("    dash = dashboard_dir()\n    if not dash"))
+
+
+class TestOrnithIsObsolete(unittest.TestCase):
+    """Kyle 12-08: "Ornith is obsolete": not in the download menu or the setups; a file here is listed as obsolete, not
+    started, and the launcher offers to delete it (no by default, remembered); --delete-obsolete deletes on a yes."""
+    def test_offered_for_deletion_never_deleted_unasked(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = os.path.join(t, "Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf"); open(f, "wb").write(b"x" * 10)
+            m = {"name": os.path.basename(f), "path": f, "dir": t}
+            st, saved = {}, []
+            with mock.patch.object(L, "scan_models", lambda st: [m]), mock.patch.object(L, "save_state", lambda s: saved.append(dict(s))), \
+                 mock.patch("builtins.print"):
+                with mock.patch.object(L, "yes", lambda q, default=True: default):
+                    self.assertEqual(L.offer_delete_obsolete(st), 0); self.assertTrue(os.path.exists(f))       # no by default
+                    self.assertEqual(st["obsolete_declined"], [m["name"]])
+                with mock.patch.object(L, "yes", side_effect=AssertionError("asked again")):
+                    self.assertEqual(L.offer_delete_obsolete(st), 0)                                           # remembered
+                with mock.patch.object(L, "yes", lambda q, default=True: True):
+                    self.assertEqual(L.offer_delete_obsolete(st, ask_first=False), 1); self.assertFalse(os.path.exists(f))
+        self.assertTrue(L.is_obsolete("Ornith-1.5-9B-Q4_K_M.gguf")); self.assertFalse(L.is_obsolete("Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
+        self.assertFalse(any("Ornith" in json.dumps(c) for c in json.load(open(os.path.join(KIT, "configs.json")))["configs"]))

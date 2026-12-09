@@ -102,8 +102,8 @@ def validate(raw, base=None):
     c["name"] = str(raw.get("name", base.get("name")) or "").strip()
     bad = []
     if not c["name"] or len(c["name"]) > 40 or not re.fullmatch(r"[\w .,()+'&/-]+", c["name"]): bad.append("name: 1 to 40 letters, digits, spaces or . , ( ) + ' & / -")
-    info = L.POLY.get(c["model"]) if isinstance(c["model"], str) else None
-    if not info: bad.append(f"model: one of the kit's models ({', '.join(sorted(L.POLY))})")
+    info = L.POLY.get(c["model"]) if isinstance(c["model"], str) and not L.is_obsolete(c["model"]) else None
+    if not info: bad.append(f"model: one of the kit's models ({', '.join(sorted(n for n in L.POLY if not L.is_obsolete(n)))})")
     if info and info.get("thinking"):
         if c["thinking"] not in LEVELS: bad.append(f"thinking: one of {', '.join(LEVELS)}")
     elif c["thinking"] is not None: c["thinking"] = None
@@ -308,6 +308,7 @@ def models_view(found):
     """The models a config may name (Advanced's menu): the kit's PolyStrata files, those here first."""
     out = []
     for name, info in L.POLY.items():
+        if L.is_obsolete(name): continue                  # Kyle 12-08: Ornith is obsolete
         out.append({"file": name, "label": model_label(name), "here": name in found, "thinking": bool(info.get("thinking")),
                     "kv": info["kv"], "kv_choices": list(L.POLY_KV_CHOICES) if info["kv"] in L.POLY_KV_CHOICES else [info["kv"]],
                     "draft": info["draft_kind"] in ("file", "own"), "ctx": info["ctx"], "ctx_max": info.get("ctx_max"),
