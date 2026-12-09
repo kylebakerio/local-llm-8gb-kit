@@ -191,13 +191,20 @@ HF = "https://huggingface.co"
 # model, and its n-gram table (the second part), which is the same file in every size: a size downloaded after the other
 # links the table already here instead of downloading 11.5 GB again (shared_file).
 QWEN4_REPO, QWEN4_REV = "unsloth/Qwen4-35B-A3B-GGUF", "85a51187d937d87d799be9a10fa30732ee31432c"
-QWEN4_TABLE = (11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")    # the n-gram table (part 2)
+# Kyle 12-09: "yes download the q8 ngram table and use that ... We should make that the default everywhere. It gets read off
+# of ssd, so it's a free upgrade, effectively." The table in the UD sizes' part 2 is IQ4_NL (QWEN4_TABLE_IQ4NL); the kit
+# now gets the Q8_0 one in its place (Unsloth: as good as BF16, about 6% better than IQ4_NL): UD-Q6_K's part 2, which is
+# byte for byte Unsloth's engram Q8_0 table stamped as part 2 of 2, saved under each size's own part-2 name. PolyStrata
+# reads the table from the file as it runs (a map of it, or --ple-direct), not into RAM: 21.8 GB on the SSD, no more RAM.
+QWEN4_TABLE_IQ4NL = (11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")
+QWEN4_TABLE = (21760487616, "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")    # Q8_0 (part 2)
+QWEN4_TABLE_REMOTE = (QWEN4_REV, "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf")
 
 
 def _qwen4_download(size, bytes1, sha1, label):
     one, two = (f"Qwen4-35B-A3B-{size}-0000{i}-of-00002.gguf" for i in (1, 2))
     return {"label": label, "repo": QWEN4_REPO, "rev": QWEN4_REV, "new": "2026-12-07", "needs": "polystrata",
-            "remote": {one: (QWEN4_REV, f"{size}/{one}"), two: (QWEN4_REV, f"{size}/{two}")},
+            "remote": {one: (QWEN4_REV, f"{size}/{one}"), two: QWEN4_TABLE_REMOTE},
             "files": [(one, bytes1, sha1), (two,) + QWEN4_TABLE]}
 
 
@@ -2309,6 +2316,8 @@ def component_states(kit=None):
     else:
         want = installer_stamp("install-exl3.sh")
         out["exl3"] = "ok" if not want or open(stamp_f).read().strip() == want else "old"
+    try: out["qwen4-table"] = qwen4_table_state()                                  # 12-09: asked (kit_parts), never auto
+    except Exception: pass
     return out
 
 
@@ -2327,7 +2336,66 @@ PARTS = {
     "setup": {"label": "the kit's setup steps", "what": "new steps of the one-time setup", "run": ["setup.sh", "--no-launch", "--yes"],
               "size": {"old": "a small download"}},
     "exl3": {"label": "the EXL3 engine", "what": "runs the EXL3 models", "run": ["install-exl3.sh"], "size": {"old": "up to 5 GB", "missing": "about 5 GB"}},
+    # Kyle 12-09: the Q8_0 n-gram table for Qwen 4 (read from the SSD as it runs): asked, never fetched unasked (21.8 GB)
+    "qwen4-table": {"label": "Qwen 4's n-gram table (Q8_0)", "what": "makes Qwen 4 more accurate; it is read from the SSD, it takes no RAM",
+                    "run": ["llm-launch.py", "--qwen4-table"], "size": {"old": "21.8 GB"}},
 }
+
+
+def qwen4_tables(st=None):
+    """[(model, its part-2 path, that file's bytes or None)] for the Qwen 4 sizes downloaded here."""
+    out = []
+    for m in scan_models(st if st is not None else load_state()):
+        if (POLY.get(m["name"]) or {}).get("family") != QWEN4_FAMILY: continue
+        two = m["path"].replace("-00001-of-00002.gguf", "-00002-of-00002.gguf")
+        try: n = os.path.getsize(two)
+        except OSError: n = None
+        out.append((m, two, n))
+    return out
+
+
+def qwen4_table_state(st=None):
+    """ok: every Qwen 4 size here has the Q8_0 table; old: one still has another; missing: no Qwen 4 here."""
+    t = qwen4_tables(st)
+    if not t: return "missing"
+    return "ok" if all(n == QWEN4_TABLE[0] for _, _, n in t) else "old"
+
+
+def upgrade_qwen4_table(st=None):
+    """llm-launch --qwen4-table: the Q8_0 table in place of each Qwen 4 size's older one (downloaded once, 8 streams, checked
+    by its sha256; a second size links it); then Qwen 4's measurements here are dropped, so tuning measures it again."""
+    st = st if st is not None else load_state()
+    done = False
+    for m, two, n in qwen4_tables(st):
+        if n == QWEN4_TABLE[0]: continue
+        d = next((x for x in DOWNLOADS if x["files"][0][0] == m["name"]), None)
+        if not d: continue
+        name, size, sha = d["files"][1]
+        free = disk_free(os.path.dirname(two))
+        if not shared_file(d, name, size, sha) and free is not None and free < size + DISK_MARGIN:
+            print(f"{R}Not enough free disk for Qwen 4's Q8_0 table{N}: {gb(size)} needed beside {gb(DISK_MARGIN)} to keep free, {gb(free)} free.")
+            return 1
+        print(f"Qwen 4 {POLY[m['name']]['size']}: its n-gram table, Q8_0 ({gb(size)}) ...", flush=True)
+        if not fetch_file(d, name, size, sha, os.path.dirname(two)): return 1
+        done = True
+    if done: forget_qwen4_measurements()
+    print("Qwen 4's n-gram table: Q8_0" if qwen4_table_state(st) == "ok" else "Qwen 4's n-gram table: not changed", flush=True)
+    return 0 if qwen4_table_state(st) in ("ok", "missing") else 1
+
+
+def forget_qwen4_measurements():
+    """Qwen 4's records in tuned.json and config-checks.json and its size pick: measured with the older table."""
+    for fn in ("tuned.json", "config-checks.json"):
+        p = os.path.join(STATE_DIR, fn)
+        try:
+            with open(p) as f: doc = json.load(f)
+        except (OSError, ValueError): continue
+        keep = {k: v for k, v in doc.items() if not k.startswith("Qwen4-35B-A3B-")}
+        if len(keep) != len(doc):
+            with open(p + ".tmp", "w") as f: json.dump(keep, f, indent=1)
+            os.replace(p + ".tmp", p)
+    try: os.remove(QWEN4_PICK_FILE)
+    except OSError: pass
 
 
 def kit_parts(states=None, st=None):
@@ -2352,7 +2420,8 @@ def update_part(pid):
     p = PARTS.get(pid)
     if not p: print(f"no such part: {pid} (one of {', '.join(PARTS)})"); return 2
     print(f"Updating {p['label']} ...", flush=True)
-    rc = subprocess.call(["bash", os.path.join(KIT, p["run"][0]), *p["run"][1:]], stdin=subprocess.DEVNULL)
+    prog = os.path.join(KIT, p["run"][0])
+    rc = subprocess.call([sys.executable if prog.endswith(".py") else "bash", prog, *p["run"][1:]], stdin=subprocess.DEVNULL)
     state = component_states().get(pid)
     print(f"{p['label']}: " + ("up to date" if state == "ok" else f"not up to date yet ({state}; exit {rc})"), flush=True)
     return 0 if state == "ok" else 1
@@ -2366,7 +2435,7 @@ def check_setup(kit=None, states=None):
     states = states if states is not None else component_states(kit)
     words = {"setup": "the kit's one-time setup has new steps", "opencode": f"opencode {kit.get('opencode')} (the tested version)",
              "llama.cpp": "llama.cpp (PrismML build)", "polystrata": "PolyStrata", "exl3": "the EXL3 engine"}
-    todo = [k for k, v in states.items() if v == "old" or (v == "missing" and k in ("opencode", "llama.cpp"))]
+    todo = [k for k, v in states.items() if k in words and (v == "old" or (v == "missing" and k in ("opencode", "llama.cpp")))]
     if not todo: return True
     print(f"{B}Kit parts to bring up to date:{N} " + "; ".join(words[k] + ("" if k == "setup" else f" ({states[k]})") for k in todo) + ".")
     if not NONINTERACTIVE[0] and not yes("Update them now (setup.sh skips what is already current)?", default=True):
@@ -3936,6 +4005,7 @@ def main():
         if v not in ("on", "off"): print("llm-launch --edge-check on | off"); return 1
         st = load_state(); st["edge_check"] = v == "on"; save_state(st)
         print("   the last question about missed edge cases after a change is " + ("on" if v == "on" else "off") + " from the next start"); return 0
+    if "--qwen4-table" in sys.argv: return upgrade_qwen4_table()
     if "--update-part" in sys.argv:
         return update_part((sys.argv + [""])[sys.argv.index("--update-part") + 1])
     if "--delete-obsolete" in sys.argv:

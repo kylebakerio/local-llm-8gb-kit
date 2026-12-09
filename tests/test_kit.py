@@ -3752,14 +3752,14 @@ class TestQwen4First(unittest.TestCase):
     def test_the_downloads_pin_unsloths_revision_and_share_the_ngram_table(self):
         d4, d3 = L.DOWNLOADS[0], L.DOWNLOADS[1]                                   # first in the download menu
         self.assertEqual([d["files"][0][0] for d in (d4, d3)], [self.IQ4, self.IQ3])
-        table = (11520258240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")
+        table = (21760487616, "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")   # Q8_0 (Kyle 12-09): UD-Q6_K's part 2
         for d, size, sha, sub in ((d4, 20516282464, "513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c", "UD-IQ4_XS"),
                                   (d3, 17214963808, "5dd9d1b30830d9573649aa1d2d2e5a6533e2f6c8eba27bd6e042c6a2adb50ecb", "UD-IQ3_XXS")):
             self.assertEqual((d["repo"], d["rev"], d["needs"]), ("unsloth/Qwen4-35B-A3B-GGUF", "85a51187d937d87d799be9a10fa30732ee31432c", "polystrata"))
             (n1, s1, h1), (n2, s2, h2) = d["files"]
             self.assertEqual((s1, h1), (size, sha)); self.assertEqual((s2, h2), table)
             self.assertEqual(n2, n1.replace("-00001-of-", "-00002-of-"))
-            self.assertEqual(d["remote"][n1], (d["rev"], f"{sub}/{n1}")); self.assertEqual(d["remote"][n2], (d["rev"], f"{sub}/{n2}"))
+            self.assertEqual(d["remote"][n1], (d["rev"], f"{sub}/{n1}")); self.assertEqual(d["remote"][n2], (d["rev"], "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf"))
             self.assertIn(n1, L.POLY); self.assertTrue(d.get("new"))
         self.assertTrue(L.download_advice(d4, {"ram_budget_mib": 11264}).startswith("recommended"))
         self.assertFalse(L.download_advice(d3, {"ram_budget_mib": 11264}).startswith("recommended"))
@@ -4298,7 +4298,8 @@ class TestEveryPinnedPartStaysCurrent(unittest.TestCase):
         open(os.path.join(self.ps, "INSTALLED"), "w").write(L.installer_stamp("install-polystrata.sh") + "\n")
         open(os.path.join(self.ex, "INSTALLED"), "w").write(L.installer_stamp("install-exl3.sh") + "\n")
         with mock.patch.object(L, "opencode_version", lambda: kit["opencode"]):
-            self.assertEqual(set(L.component_states(kit).values()), {"ok"})
+            st = L.component_states(kit)
+            self.assertEqual({st[k] for k in ("setup", "opencode", "llama.cpp", "polystrata", "exl3")}, {"ok"})
         os.remove(os.path.join(self.ex, "INSTALLED")); os.remove(self.srv)
         st = L.component_states(kit)
         self.assertEqual((st["exl3"], st["llama.cpp"]), ("missing", "missing"))
@@ -4370,3 +4371,37 @@ class TestPartsAskedInTheDashboard(unittest.TestCase):
             self.assertNotIn("install-polystrata.sh')}", src, f); self.assertNotIn("install-exl3.sh')}", src, f)
         self.assertIn("poly_missing_words(dashboard=True)", open(os.path.join(KIT, "llm-configs.py")).read())
         self.assertNotIn("why=L.poly_missing_words()", open(os.path.join(KIT, "llm-tune.py")).read())
+
+
+class TestQwen4Q8Table(unittest.TestCase):
+    """Kyle 12-09: "yes download the q8 ngram table and use that ... make that the default everywhere. It gets read off of
+    ssd". New downloads get the Q8_0 table as part 2; a Qwen 4 already here with the IQ4_NL table is asked (a part, 21.8 GB),
+    upgraded in place by its sha-checked download, and its measurements dropped so tuning measures it again."""
+    def test_state_upgrade_and_measurements_dropped(self):
+        with tempfile.TemporaryDirectory() as t:
+            names = ["Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"]
+            ms = []
+            for n in names:
+                p = os.path.join(t, n); open(p, "wb").close()
+                with open(p.replace("-00001-", "-00002-"), "wb") as f: f.truncate(L.QWEN4_TABLE_IQ4NL[0])        # sparse
+                ms.append({"name": n, "path": p, "dir": t})
+            json.dump({names[0] + "|engine=polystrata,draft=off": {"max_ctx": 1}, "Inkling-2-Mini-UD-Q3_K_XL.gguf|x": {"max_ctx": 2}}, open(os.path.join(t, "tuned.json"), "w"))
+            fetched = []
+            def fetch_file(d, name, size, sha, dest):
+                fetched.append((name, size, sha, (d["remote"] or {}).get(name)))
+                with open(os.path.join(dest, name), "wb") as f: f.truncate(size)
+                return True
+            with mock.patch.object(L, "scan_models", lambda st: ms), mock.patch.object(L, "STATE_DIR", t), \
+                 mock.patch.object(L, "QWEN4_PICK_FILE", os.path.join(t, "pick.json")), mock.patch.object(L, "fetch_file", fetch_file), \
+                 mock.patch.object(L, "disk_free", lambda p=None: 10**12), mock.patch("builtins.print"):
+                self.assertEqual(L.qwen4_table_state({}), "old")
+                self.assertIn("qwen4-table", [p["id"] for p in L.kit_parts({"qwen4-table": "old"}, {})])
+                self.assertEqual(L.upgrade_qwen4_table({}), 0)
+                self.assertEqual(L.qwen4_table_state({}), "ok")
+                with mock.patch.object(L, "disk_free", lambda p=None: 10**9):
+                    for n in names: open(os.path.join(t, n.replace("-00001-", "-00002-")), "wb").truncate(L.QWEN4_TABLE_IQ4NL[0])
+                    self.assertEqual(L.upgrade_qwen4_table({}), 1)                                # not enough disk: nothing fetched
+            self.assertEqual([f[1:] for f in fetched], [(L.QWEN4_TABLE[0], L.QWEN4_TABLE[1], L.QWEN4_TABLE_REMOTE)] * 2)
+            self.assertEqual(list(json.load(open(os.path.join(t, "tuned.json")))), ["Inkling-2-Mini-UD-Q3_K_XL.gguf|x"])
+        self.assertEqual(L.qwen4_table_state.__name__, "qwen4_table_state")
+        self.assertNotIn("qwen4-table", [k for k in ("setup", "opencode", "llama.cpp", "polystrata", "exl3")])    # never by setup.sh
