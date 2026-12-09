@@ -57,7 +57,7 @@
           "name": "task driver v4.4c (opencode-task-driver 0.4.4c, focus mode, every option at its default: first a choice, start_multi_task or start_single_task; then the model investigates, and a file change waits for a short step list for that task; when a request changed a file, one last question about edge cases it may have missed (llm-launch --edge-check off turns it off), then one asking it to propose easy improvements as optional follow-up tasks (llm-launch --improve-check off); after a summary it is told to continue with the last request or, if that is done, to give a short status summary; several tasks are filed as a task list and worked one at a time; in plan first and interactive a typed answer joins the request or becomes a note on the current task; in the TUI it sends its own follow-ups)",
           "url": "https://github.com/kylebakerio/opencode-task-driver/releases/download/v0.4.4c/opencode-task-driver.js",
           "save_as": "opencode-task-driver-0.4.4c.js",
-          "sha256": "b2fff4a6ffbb5c03b0354af463d43ae229df6ddf509a20871a2b7b2488c987cc",
+          "sha256": "92b316a04cdda30731b8d3c0c8dc1af16ccf074f6efa2720c73c9cfc54c77697",
           "options": {"mode": "focus"}
         },
         {

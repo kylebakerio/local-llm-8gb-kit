@@ -2998,7 +2998,7 @@ class TestDefaultSetup(unittest.TestCase):
     """Kyle 12-08: task driver v4.4 + the v1.3b prompt for every model, the released default (11-28 until then: v4.3-2 + v1.3), and nothing else:
     "we dont need to offer a lighter mode anymore. remove any question that offers it." No setup question, and the
     answers saved for it (per model, Inkling 2 Mini's included) no longer count and are dropped."""
-    SHA = "b2fff4a6ffbb5c03b0354af463d43ae229df6ddf509a20871a2b7b2488c987cc"   # the lab's task-driver-0.4.4c.js (its v4.4c key; release v0.4.4c)
+    SHA = "92b316a04cdda30731b8d3c0c8dc1af16ccf074f6efa2720c73c9cfc54c77697"   # the lab's task-driver-0.4.4c.js (its v4.4c key; release v0.4.4c)
     PROMPT_SHA = "baaa2479874ce99bc39480f5ccf92775b869c7666ec4d92d2e056f35f2db2669"   # the lab's sysprompts/v1-3b.md
 
     def test_the_driver_setup_has_v44b_and_v13b(self):
