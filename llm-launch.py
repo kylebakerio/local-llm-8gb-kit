@@ -1253,12 +1253,18 @@ def poly_state():
     return "old" if os.path.isfile(os.path.join(POLY_HOME, "INSTALLED")) else "missing"
 
 
-def poly_missing_words(state=None):
-    """What to tell when a model on PolyStrata cannot start: an update (one command, or the dashboard's button) or an install."""
+def poly_missing_words(state=None, dashboard=None):
+    """What to tell when a model on PolyStrata cannot start: an update or an install. Kyle 12-08: the dashboard never tells
+    anyone to run a command -- it offers the update itself (kit_parts) -- so text the dashboard shows (llm-configs, lmdash-serve,
+    llm-tune run by it: no terminal) points at its button; the terminal's own output names the command."""
     state = state or poly_state()
+    if dashboard is None: dashboard = not sys.stdout.isatty()
+    if dashboard:
+        return ("PolyStrata needs an update: press Update PolyStrata at the top of the setups (about 0.1 GB)" if state == "old" else
+                "PolyStrata is not installed: press Install PolyStrata at the top of the setups (about 0.6 GB)")
     cmd = f"bash {os.path.join(KIT, 'install-polystrata.sh')}"
-    if state == "old": return f"PolyStrata needs an update (one command: {cmd} in a terminal, or Update PolyStrata in the dashboard)"
-    return f"PolyStrata is not installed: {cmd} (in a terminal, or Update PolyStrata in the dashboard)"
+    if state == "old": return f"PolyStrata needs an update (one command: {cmd}, or Update PolyStrata in the dashboard)"
+    return f"PolyStrata is not installed: {cmd} (or Install PolyStrata in the dashboard)"
 
 
 def update_polystrata(ask=True):
@@ -2303,6 +2309,52 @@ def component_states(kit=None):
     return out
 
 
+# THE PARTS THE DASHBOARD OFFERS TO UPDATE (Kyle 12-08: "it should just ask if [the user] wants the download and then do it ...
+# mostly important going forward for other new engine updates"): each part that is old -- or missing where the kit
+# installs it by default, or where a model here needs it -- with its label, its download size and the one command that
+# brings it up to date (run by llm-launch --update-part ID: the dashboard's "Update <part>?" button, as a job). A new
+# engine needs one entry here (and a state in component_states): the dashboard draws whatever this lists.
+PARTS = {
+    "polystrata": {"label": "PolyStrata", "what": "runs Qwen 4, Inkling 2 Mini and the other big models", "run": ["install-polystrata.sh", "--yes"],
+                   "size": {"old": "about 0.1 GB", "missing": "about 0.6 GB"}},
+    "llama.cpp": {"label": "llama.cpp", "what": "runs the Bonsai models", "run": ["setup.sh", "--no-launch", "--yes"],
+                  "size": {"old": "about 0.2 GB", "missing": "about 0.2 GB"}},
+    "opencode": {"label": "opencode", "what": "the coding agent", "run": ["setup.sh", "--no-launch", "--yes"],
+                 "size": {"old": "about 0.1 GB", "missing": "about 0.1 GB"}},
+    "setup": {"label": "the kit's setup steps", "what": "new steps of the one-time setup", "run": ["setup.sh", "--no-launch", "--yes"],
+              "size": {"old": "a small download"}},
+    "exl3": {"label": "the EXL3 engine", "what": "runs the EXL3 models", "run": ["install-exl3.sh"], "size": {"old": "up to 5 GB", "missing": "about 5 GB"}},
+}
+
+
+def kit_parts(states=None, st=None):
+    """[{id, label, what, state, size}]: the parts the dashboard offers to bring up to date, now."""
+    states = states if states is not None else component_states()
+    need_poly = need_exl3 = False
+    try:
+        ms = scan_models(st if st is not None else load_state())
+        need_poly = any(m["name"] in POLY and not is_obsolete(m["name"]) for m in ms)
+        need_exl3 = any(m.get("engine") == "exl3" for m in ms)
+    except Exception: pass
+    out = []
+    for pid, p in PARTS.items():
+        s = states.get(pid)
+        if s == "old" or (s == "missing" and (pid in ("llama.cpp", "opencode") or (pid == "polystrata" and need_poly) or (pid == "exl3" and need_exl3))):
+            out.append({"id": pid, "label": p["label"], "what": p["what"], "state": s, "size": p["size"].get(s) or p["size"].get("old")})
+    return out
+
+
+def update_part(pid):
+    """llm-launch --update-part ID: the part's own command (its output as it goes), then its state again. 0: up to date."""
+    p = PARTS.get(pid)
+    if not p: print(f"no such part: {pid} (one of {', '.join(PARTS)})"); return 2
+    print(f"Updating {p['label']} ...", flush=True)
+    rc = subprocess.call(["bash", os.path.join(KIT, p["run"][0]), *p["run"][1:]], stdin=subprocess.DEVNULL)
+    state = component_states().get(pid)
+    print(f"{p['label']}: " + ("up to date" if state == "ok" else f"not up to date yet ({state}; exit {rc})"), flush=True)
+    return 0 if state == "ok" else 1
+
+
 def check_setup(kit=None, states=None):
     """After a kit update (and at a start): bring every pinned part that is old -- or the one-time setup's new steps --
     up to date with setup.sh --no-launch --yes (asked first in a terminal, yes by default; the dashboard's update runs it
@@ -2691,7 +2743,7 @@ def get_download(d, st=None, ask_first=True):
     if d.get("needs") == "exl3" and not exl3_installed():
         print(f"   {D}(this model needs the EXL3 engine, which is experimental: bash {os.path.join(KIT, 'install-exl3.sh')}){N}")
     if d.get("needs") == "polystrata" and not poly_installed():
-        print(f"   {D}(this model runs on PolyStrata: {poly_missing_words()}){N}")
+        print(f"   {D}(this model runs on PolyStrata: {poly_missing_words(dashboard=False)}){N}")
     if d.get("kind") == "dir":         # many files: one question for the whole folder
         total = sum(f[1] for f in miss); free = disk_free(dest)
         if free - total < DISK_MARGIN:
@@ -3286,7 +3338,7 @@ def pick_model(st):
                       f" another file: {OLD_MOE[m['name']]} (choose d). This one can be deleted when you no longer need it.")
                 continue
             if m["name"] in POLY and not poly_installed():
-                print(f"{R}This model runs on PolyStrata (experimental).{N} {poly_missing_words()}")
+                print(f"{R}This model runs on PolyStrata (experimental).{N} {poly_missing_words(dashboard=False)}")
                 continue
             return m
 
@@ -3795,7 +3847,8 @@ def kit_status(fetch=False):
             "dashboard": {"installed": dashboard_bundle_installed(d) if d else None, "wanted": dashboard_bundle_wanted(),
                           "supervised": "1" in (os.environ.get("LMDASH_SUPERVISED"), os.environ.get("LLDASH_SUPERVISED"))},
             "plugins": plugins, "setup_needed": kit.get("setup_version", 1) > done,
-            "polystrata": poly_state()}                       # 12-08: "old" = the dashboard offers Update PolyStrata
+            "polystrata": poly_state(),                       # 12-08: "old" = the dashboard offers Update PolyStrata
+            "parts": kit_parts()}                             # 12-08: every part to update, each asked with its size
 
 
 def download_entry(name):
@@ -3880,6 +3933,8 @@ def main():
         if v not in ("on", "off"): print("llm-launch --edge-check on | off"); return 1
         st = load_state(); st["edge_check"] = v == "on"; save_state(st)
         print("   the last question about missed edge cases after a change is " + ("on" if v == "on" else "off") + " from the next start"); return 0
+    if "--update-part" in sys.argv:
+        return update_part((sys.argv + [""])[sys.argv.index("--update-part") + 1])
     if "--delete-obsolete" in sys.argv:
         st = load_state(); n = offer_delete_obsolete(st, ask_first=False)
         if not obsolete_files(st) and not n: print("   no obsolete model files here")

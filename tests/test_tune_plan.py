@@ -95,7 +95,7 @@ class TestTunePlan(unittest.TestCase):
         s = {x["id"]: x for x in plan([INK, Q4, Q3], poly=False)["steps"]}
         for k in ("qwen4", "configs", f"context:{INK}"):
             self.assertEqual(s[k]["state"], "unavailable", k)
-            self.assertIn("install-polystrata.sh", s[k]["why"])
+            self.assertIn("PolyStrata", s[k]["why"]); self.assertNotIn("bash", s[k]["why"])   # 12-08: the dashboard's button, no command
 
     def test_plan_prints_one_json_line_and_main_routes_it(self):
         with mock.patch.object(T, "plan_steps", lambda: {"steps": [], "offer": None}), mock.patch("builtins.print") as pr:

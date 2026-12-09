@@ -1748,7 +1748,7 @@ def plan_steps(st=None):
         pick = L.qwen4_pick()
         step = {"id": "qwen4", "kind": "qwen4", "label": "Compare the Qwen 4 sizes", "args": ["--qwen4"], "redo": ["--redo"],
                 "bound_min": 15 * len(QWEN4_SIZES) + SEARCH_BUDGET_MIN + 60, "estimate_min": 15 * len(QWEN4_SIZES) + 60}   # (12-08: no RAM step)
-        if not poly_ok: step.update(state="unavailable", why=L.poly_missing_words())
+        if not poly_ok: step.update(state="unavailable", why=L.poly_missing_words(dashboard=True))
         elif len(have) < len(QWEN4_SIZES):
             miss = [sizes[n] for n in QWEN4_SIZES if n not in have]
             step.update(state="needs-download", why=f"download {' and '.join(miss)} first (its setup card)" + (f"; {sizes[next(iter(have))]} is here" if have else ""))
@@ -1769,7 +1769,7 @@ def plan_steps(st=None):
         groups, checks = {}, {}
     step = {"id": "configs", "kind": "configs", "label": "Check the saved setups (fit and speed of each)", "args": ["--configs"], "redo": [],
             "bound_min": CFG_CAP_S // 60 * max(1, len(groups)), "estimate_min": sum(L.poly_tune_minutes(cfg["ctx"]) + 3 for cfg, _ in groups.values())}
-    if not poly_ok: step.update(state="unavailable", why=L.poly_missing_words())
+    if not poly_ok: step.update(state="unavailable", why=L.poly_missing_words(dashboard=True))
     elif not groups: step.update(state="needs-download", why="download a setup's model first (its card)")
     else:
         done = [k for k in groups if k in checks]
@@ -1803,7 +1803,7 @@ def plan_steps(st=None):
                     "state": "done" if srch.get("done") else "resume" if srch.get("lo") else "todo", "result": _hold_words(srch, native)}
         # no step for --arena (the RAM for the experts) yet: Kyle 12-08, the launcher is to size it from the RAM free at
         # each start; what llm-tune keeps of --arena after that change is mirrored then
-        if not poly_ok: ctx_step.update(state="unavailable", why=L.poly_missing_words())
+        if not poly_ok: ctx_step.update(state="unavailable", why=L.poly_missing_words(dashboard=True))
         steps.append(ctx_step)
     un = [x for x in L.untuned_configs(st, models) if poly_ok or x[0]["name"] not in L.POLY]
     def shown(n):   # the name a person reads: "Qwen 4 35B-A3B UD-IQ4_XS", not the file's

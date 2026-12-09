@@ -214,8 +214,8 @@ def main(argv=None):
                          else L.poly_config(model, c, a.port, "<the model's tokenizer pack>", "<engine.log>"), indent=1))
         return 0
     if a.config: refuse_gated(a.config)
-    if exl and not L.exl3_installed(): fail(f"the EXL3 engine is not installed: bash {os.path.join(KIT, 'install-exl3.sh')}")
-    if not exl and not L.poly_installed(): fail(L.poly_missing_words())
+    if exl and not L.exl3_installed(): fail("the EXL3 engine is not installed: press Install the EXL3 engine at the top of the setups (about 5 GB)")
+    if not exl and not L.poly_installed(): fail(L.poly_missing_words(dashboard=True))
 
     os.makedirs(L.LOG_DIR, exist_ok=True)
     log = os.path.join(L.LOG_DIR, f"{'tabbyapi' if exl else 'polystrata'}-{time.strftime('%Y%m%d-%H%M%S')}.log")

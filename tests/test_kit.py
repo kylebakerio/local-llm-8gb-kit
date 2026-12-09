@@ -4152,10 +4152,13 @@ class TestUpgradeFromAnOlderPolyStrata(unittest.TestCase):
 
     def test_an_older_stamp_is_an_update_not_a_missing_install(self):
         self.assertEqual((L.poly_state(), L.poly_installed()), ("old", False))
-        w = L.poly_missing_words()
+        w = L.poly_missing_words(dashboard=False)                                            # the terminal's own output
         self.assertIn("needs an update", w); self.assertIn("install-polystrata.sh", w); self.assertNotIn("not installed", w)
+        d = L.poly_missing_words(dashboard=True)                                             # what the dashboard shows (12-08)
+        self.assertIn("Update PolyStrata", d); self.assertNotIn("bash", d); self.assertIn("0.1 GB", d)
         os.remove(os.path.join(self.ps, "INSTALLED"))
-        self.assertEqual(L.poly_state(), "missing"); self.assertIn("not installed", L.poly_missing_words())
+        self.assertEqual(L.poly_state(), "missing"); self.assertIn("not installed", L.poly_missing_words(dashboard=False))
+        self.assertIn("Install PolyStrata", L.poly_missing_words(dashboard=True))
 
     def test_a_kit_update_updates_it_and_the_dashboards_update_does_not_ask(self):
         for interactive, answer in ((False, None), (True, True), (True, False)):
@@ -4175,7 +4178,7 @@ class TestUpgradeFromAnOlderPolyStrata(unittest.TestCase):
     def test_the_cards_status_and_starts_say_update(self):
         self.assertEqual(L.kit_status()["polystrata"], "old") if hasattr(L, "kit_status") else None
         src = open(os.path.join(KIT, "lmdash-serve")).read()
-        self.assertIn("fail(L.poly_missing_words())", src)
+        self.assertIn("fail(L.poly_missing_words(dashboard=True))", src)
         sh = open(os.path.join(KIT, "install-polystrata.sh")).read()
         self.assertIn('YES=0; [ "${1:-}" = "--yes" ] && YES=1', sh); self.assertIn('[ "$YES" = 1 ] || read -r -p', sh)
         self.assertIn("PolyStrata needs an update", sh)
@@ -4307,3 +4310,34 @@ class TestOrnithIsObsolete(unittest.TestCase):
                     self.assertEqual(L.offer_delete_obsolete(st, ask_first=False), 1); self.assertFalse(os.path.exists(f))
         self.assertTrue(L.is_obsolete("Ornith-1.5-9B-Q4_K_M.gguf")); self.assertFalse(L.is_obsolete("Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
         self.assertFalse(any("Ornith" in json.dumps(c) for c in json.load(open(os.path.join(KIT, "configs.json")))["configs"]))
+
+
+class TestPartsAskedInTheDashboard(unittest.TestCase):
+    """Kyle 12-08: "the dash apparently told [the user] to run the bash command ... it should just ask if [the user] wants the download and
+    then do it ... mostly important going forward for other new engine updates". --kit-status lists every part to update
+    (label, size); llm-launch --update-part ID runs its own command; no text the dashboard shows names a command."""
+    def test_the_parts_listed_and_updated_by_id(self):
+        states = {"setup": "ok", "opencode": "ok", "llama.cpp": "old", "polystrata": "old", "exl3": "missing"}
+        with mock.patch.object(L, "scan_models", lambda st: []):
+            got = L.kit_parts(states, {})
+        self.assertEqual([(p["id"], p["state"], p["size"]) for p in got], [("polystrata", "old", "about 0.1 GB"), ("llama.cpp", "old", "about 0.2 GB")])
+        self.assertTrue(all(p["label"] and p["what"] for p in got))
+        with mock.patch.object(L, "scan_models", lambda st: [{"name": "x", "engine": "exl3"}]):
+            self.assertIn("exl3", [p["id"] for p in L.kit_parts(dict(states, exl3="missing"), {})])        # an EXL3 model here needs it
+        calls = []
+        seq = iter(["old", "ok"])
+        with mock.patch.object(L.subprocess, "call", lambda a, **k: calls.append(a) or 0), \
+             mock.patch.object(L, "component_states", lambda kit=None: {"polystrata": next(seq)}), mock.patch("builtins.print"):
+            self.assertEqual(L.update_part("polystrata"), 1)                                  # still old after: not done
+            self.assertEqual(L.update_part("polystrata"), 0)
+            self.assertEqual(L.update_part("nonsense"), 2)
+        self.assertEqual(calls[0], ["bash", os.path.join(KIT, "install-polystrata.sh"), "--yes"])
+        for pid, p in L.PARTS.items():                                                       # every part's command exists here
+            self.assertTrue(os.path.isfile(os.path.join(KIT, p["run"][0])), pid)
+
+    def test_no_dashboard_text_names_a_command(self):
+        for f in ("llm-configs.py", "lmdash-serve"):
+            src = open(os.path.join(KIT, f)).read()
+            self.assertNotIn("install-polystrata.sh')}", src, f); self.assertNotIn("install-exl3.sh')}", src, f)
+        self.assertIn("poly_missing_words(dashboard=True)", open(os.path.join(KIT, "llm-configs.py")).read())
+        self.assertNotIn("why=L.poly_missing_words()", open(os.path.join(KIT, "llm-tune.py")).read())

@@ -284,7 +284,7 @@ def view(c, base, st, found, checks, queue, poly_ok):
     gate = tune_gate(c, chk)
     lab = base.get("lab") if base and same_reading(c, base) and not stepped else None
     problems = []
-    if not poly_ok: problems.append(L.poly_missing_words())
+    if not poly_ok: problems.append(L.poly_missing_words(dashboard=True))
     if gate: problems.append(gate)
     elif low:
         problems.append(f"{c['ctx']:,} tokens did not fit here (tuning): it starts at {low:,}")
