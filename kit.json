@@ -5,10 +5,11 @@
     "setup_version: raise it when setup.sh gains a step every machine must run (a new llama.cpp build, say); opencode: the",
     "version these plugins were tested with. After an update, the launcher offers to run setup.sh when either one moved on.",
     "setups: exactly one, the default, for every model, with no question offering another (Kyle 11-28; since 12-08 the lab's",
-    "released default, task driver v4.4b + the v1.3b prompt; no lighter setup any more). 'setup' (top level) is its name. Every",
+    "released default, task driver v4.4c + the v1.3b prompt; no lighter setup any more). 'setup' (top level) is its name. Every",
     "session has the task driver, which keeps the request through summaries. A setup's own 'opencode_config' goes to its",
     "sessions only (after the top-level one), never to a plain session: v4.4's turns the sub-agent (task) tool off, as the lab ran it.",
-    "The driver's closing edge check (v4.4b) is on unless llm-launch --edge-check off (the launcher passes edgeCheck: false).",
+    "The driver's closing edge check (v4.4b) is on unless llm-launch --edge-check off (the launcher passes edgeCheck: false);",
+    "its closing improvements line (v4.4c) is on unless llm-launch --improve-check off (improveCheck: false).",
     "Plugin source: 'file' = a file in this repo (with 'sha256': it must match), or 'url' + 'sha256' = downloaded once into",
     "~/.config/llm-launch/plugins/ (as 'save_as'; kept only if the checksum matches), with the files it needs ('with':",
     "{url, save_as, sha256} each, fetched and checked the same way). The task driver, system-prompt.js and its prompt text",
@@ -20,7 +21,7 @@
     "The task driver handles the turn after a summary itself, so system-prompt.js has no continueText beside it.",
     "check-kit.py enforces these.",
     "A task driver entry may name the interaction modes it is for ('modes'); each mode then gets exactly one driver. Today",
-    "one entry serves every mode: v4.4b (opencode-task-driver 0.4.4b, release v0.4.4b, the build the lab's v4.4b runs use, all of its",
+    "one entry serves every mode: v4.4c (opencode-task-driver 0.4.4c, release v0.4.4c, the build the lab's v4.4c runs use, all of its",
     "options at their defaults), which reads the mode the interaction-mode plugin publishes and handles typed answers by it.",
     "A session whose driver takes a typed answer for a new request in every mode tells the mode plugin so",
     "(answersAsRequests): /interactive there shows a warning. None does today.",
@@ -32,31 +33,31 @@
     "opencode panels it stands in for. llm-launch --sidebar off turns it off.",
     "Before pushing a change here: python3 check-kit.py --fetch"
   ],
-  "setup": "task driver v4.4b + v1.3b prompt",
+  "setup": "task driver v4.4c + v1.3b prompt",
   "setup_version": 5,
   "opencode": "1.18.34",
   "setups": [
     {
       "id": "task-driver",
       "default": true,
-      "name": "task driver v4.4b + v1.3b prompt",
+      "name": "task driver v4.4c + v1.3b prompt",
       "opencode_config": {"tools": {"task": false}, "permission": {"task": "deny"}},
       "plugins": [
         {
           "name": "system prompt v1.3b (v1.3 without its sentence \"Work out the cause before you change anything, and fix the cause rather than the symptom.\", which the task driver v4.4 says itself; in place of opencode's own instructions; the task driver handles the turn after a summary; from the task driver's release v0.4.4b, which ships it with its prompt)",
-          "url": "https://github.com/kylebakerio/opencode-task-driver/releases/download/v0.4.4b/system-prompt.js",
-          "save_as": "system-prompt-0.4.4b.js",
+          "url": "https://github.com/kylebakerio/opencode-task-driver/releases/download/v0.4.4c/system-prompt.js",
+          "save_as": "system-prompt-0.4.4c.js",
           "sha256": "cade1bb37241b67de1efb8dad990c9fd507f1c9b7a8ec67a9473a4842db73790",
           "prompt_sha256": "baaa2479874ce99bc39480f5ccf92775b869c7666ec4d92d2e056f35f2db2669",
-          "with": [{"url": "https://github.com/kylebakerio/opencode-task-driver/releases/download/v0.4.4b/v1-3b.md", "save_as": "v1-3b.md",
+          "with": [{"url": "https://github.com/kylebakerio/opencode-task-driver/releases/download/v0.4.4c/v1-3b.md", "save_as": "v1-3b.md",
                     "sha256": "baaa2479874ce99bc39480f5ccf92775b869c7666ec4d92d2e056f35f2db2669"}],
           "options": {"file": "{plugins}/v1-3b.md"}
         },
         {
-          "name": "task driver v4.4b (opencode-task-driver 0.4.4b, focus mode, every option at its default: first a choice, start_multi_task or start_single_task; then the model investigates, and a file change waits for a short step list for that task; when a request changed a file, one last question about edge cases it may have missed (llm-launch --edge-check off turns it off); several tasks are filed as a task list and worked one at a time; in plan first and interactive a typed answer joins the request or becomes a note on the current task; in the TUI it sends its own follow-ups)",
-          "url": "https://github.com/kylebakerio/opencode-task-driver/releases/download/v0.4.4b/opencode-task-driver.js",
-          "save_as": "opencode-task-driver-0.4.4b.js",
-          "sha256": "0919b976f07b283057bb3e5049007723f9e42c9dc59fb896fb2eb6447d41edaf",
+          "name": "task driver v4.4c (opencode-task-driver 0.4.4c, focus mode, every option at its default: first a choice, start_multi_task or start_single_task; then the model investigates, and a file change waits for a short step list for that task; when a request changed a file, one last question about edge cases it may have missed (llm-launch --edge-check off turns it off), then one asking it to propose easy improvements as optional follow-up tasks (llm-launch --improve-check off); after a summary it is told to continue with the last request or, if that is done, to give a short status summary; several tasks are filed as a task list and worked one at a time; in plan first and interactive a typed answer joins the request or becomes a note on the current task; in the TUI it sends its own follow-ups)",
+          "url": "https://github.com/kylebakerio/opencode-task-driver/releases/download/v0.4.4c/opencode-task-driver.js",
+          "save_as": "opencode-task-driver-0.4.4c.js",
+          "sha256": "b2fff4a6ffbb5c03b0354af463d43ae229df6ddf509a20871a2b7b2488c987cc",
           "options": {"mode": "focus"}
         },
         {

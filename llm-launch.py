@@ -12,6 +12,7 @@
                                            time such a model is chosen; this asks again)
     python3 llm-launch.py --sidebar off    no task list in opencode's sidebar (on brings it back)
     python3 llm-launch.py --edge-check off no last question about missed edge cases after a change (on brings it back)
+    python3 llm-launch.py --improve-check off  no closing question about easy improvements to propose (on brings it back)
     python3 llm-launch.py --images on      models that can read images start with their image file (off by default here:
                                            text only, more room on the GPU and in RAM)
     python3 llm-launch.py --hf-status      Hugging Face: signed in or not, and as whom (JSON; the dashboard's sign-in box uses
@@ -42,14 +43,14 @@ not (never f16).
 opencode gets the plugins and settings kit.json names, for these sessions only. Today (kit.json "setups": one, for every
 model, with no question offering another; Kyle 11-28; since 12-08 v4.4 + v1.3b, the lab's released default; v4.4b adds the closing edge check):
   - task driver: the v1.3b system prompt in place of opencode's own
-    instructions (system-prompt.js + v1-3b.md, both from the driver's release below; your project's AGENTS.md is kept) with task driver v4.4b
-    (opencode-task-driver 0.4.4b, the build the lab's v4.4b runs use) in focus mode, every option at its default
+    instructions (system-prompt.js + v1-3b.md, both from the driver's release below; your project's AGENTS.md is kept) with task driver v4.4c
+    (opencode-task-driver 0.4.4c, the build the lab's v4.4c runs use) in focus mode, every option at its default
     (first a choice, start_multi_task or start_single_task; then the model investigates, and a file change waits for a
     short step list for that task; several separate tasks are filed as a task list and worked one task at a time; it
     handles the turn after a summary and, in the TUI, sends its own follow-ups), with opencode's sub-agent tool off (the
     setup's own opencode settings, as the lab ran it). It reads the interaction mode: in plan-first and interactive a typed answer
     joins the request or becomes a note on the current task. The driver, system-prompt.js and v1-3b.md are no copies in
-    this kit: they are the driver's own GitHub release (github.com/kylebakerio/opencode-task-driver, v0.4.4b), downloaded once into
+    this kit: they are the driver's own GitHub release (github.com/kylebakerio/opencode-task-driver, v0.4.4c), downloaded once into
     ~/.config/llm-launch/plugins/, each used only if its sha256 matches kit.json's (setup.sh, --fetch-plugins and an
     update fetch them, and a start fetches what is missing; offline, the kept copies are used).
   - plugins/interaction-mode.js: the launcher asks at each start how the agent should work: autonomous
@@ -2101,7 +2102,7 @@ def _keeper(p):
 
 def setup_plugins(setup, mode=None):
     """The plugins of one kit.json setup for a session in this interaction mode: a task driver entry with "modes" is only
-    for those modes (today one v4.4b entry serves every mode).
+    for those modes (today one v4.4c entry serves every mode).
     No mode (a kit without the mode plugin): autonomous."""
     mode = mode if mode in MODES else "autonomous"
     return [p for p in setup.get("plugins", []) if "modes" not in p or mode in (p.get("modes") or [])]
@@ -2114,7 +2115,7 @@ def _driver_takes_answers(plugins):
 
 
 def setup_label(setup_id=None, mode=None, kit=None):
-    """'task driver v4.4b + v1.3b prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
+    """'task driver v4.4c + v1.3b prompt, interactive (untested)', or with a mode's own driver ', with <its label>': the
     setup's name, the mode, and the driver entry's label when this mode has a driver of its own."""
     s = setup_of(setup_id, kit)
     extra = [p["label"] for p in setup_plugins(s, mode) if "modes" in p and p.get("label") and mode in MODES and mode != "autonomous"]
@@ -2145,7 +2146,7 @@ def usable_setup(setup_id, kit=None, mode=None):
 def session_config(prov, setup_id=None, mode=None, plain=False, st=None):
     """What this launcher adds for its own opencode sessions only (your opencode.json keeps none of it): the plugins of
     kit.json's one setup (today: the v1.3b system prompt in place of opencode's own instructions, your project's AGENTS.md
-    kept, and task driver v4.4b, which handles typed answers by the interaction mode; the interaction-mode plugin,
+    kept, and task driver v4.4c, which handles typed answers by the interaction mode; the interaction-mode plugin,
     started in `mode` when given, and told when this session's driver takes a typed answer for a new request, so
     /interactive can warn),
     kit.json's opencode settings (the compaction reserve used in the tests) and the setup's own (v4.4: the sub-agent tool
@@ -2168,6 +2169,8 @@ def session_config(prov, setup_id=None, mode=None, plain=False, st=None):
         if _mode_plugin(p) and not _driver_takes_answers(chosen): opts = dict(opts, answersAsRequests=True)
         # the driver's closing edge-check turn (v4.4b): on unless llm-launch --edge-check off
         if _keeper(p) and (load_state() if st is None else st).get("edge_check") is False: opts = dict(opts, edgeCheck=False)
+        # the closing improvements line after it (v4.4c): on unless llm-launch --improve-check off
+        if _keeper(p) and (load_state() if st is None else st).get("improve_check") is False: opts = dict(opts, improveCheck=False)
         if path: plugins.append(["file://" + path, opts])
         else: print(f"{R}   this session runs without: {p['name']}{N}")
     cfg = {"provider": {PROVIDER: prov}, "plugin": plugins}
@@ -3939,6 +3942,11 @@ def main():
         st = load_state(); n = offer_delete_obsolete(st, ask_first=False)
         if not obsolete_files(st) and not n: print("   no obsolete model files here")
         return 0
+    if "--improve-check" in sys.argv:
+        v = (sys.argv + [""])[sys.argv.index("--improve-check") + 1]
+        if v not in ("on", "off"): print("llm-launch --improve-check on | off"); return 1
+        st = load_state(); st["improve_check"] = v == "on"; save_state(st)
+        print("   the closing question about easy improvements to propose is " + ("on" if v == "on" else "off") + " from the next start"); return 0
     if "--sidebar" in sys.argv:
         v = (sys.argv + [""])[sys.argv.index("--sidebar") + 1]
         if v not in ("on", "off"): print("llm-launch --sidebar on | off"); return 1
