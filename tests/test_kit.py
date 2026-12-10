@@ -4373,6 +4373,25 @@ class TestPartsAskedInTheDashboard(unittest.TestCase):
         self.assertNotIn("why=L.poly_missing_words()", open(os.path.join(KIT, "llm-tune.py")).read())
 
 
+class TestQwen4OldTableStaysInstalled(unittest.TestCase):
+    """12-10 (the 12-08 lesson: an update must not make an installed engine read as missing): a Qwen 4 whose part 2 is the old
+    IQ4_NL table is complete in the download menu; only a missing part 2 is missing, and the Q8_0 table is the asked upgrade."""
+    def test_old_table_is_not_a_missing_file(self):
+        d = next(x for x in L.DOWNLOADS if "Qwen4-35B-A3B-UD-IQ4_XS-00001" in x["files"][0][0])
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, d["files"][0][0]); open(p, "wb").truncate(d["files"][0][1])
+            two = os.path.join(t, d["files"][1][0])
+            with mock.patch.object(L, "have_file", lambda n, s, st=None: p if n == d["files"][0][0] else None), \
+                 mock.patch.object(L, "target_dir", lambda dd, st=None: t):
+                self.assertEqual([f[0] for f in L.missing_files(d, {})], [d["files"][1][0]])                       # no part 2 at all
+                open(two, "wb").truncate(L.QWEN4_TABLE_IQ4NL[0])                                                    # the old IQ4_NL table
+                self.assertEqual(L.missing_files(d, {}), [])
+                open(two, "wb").truncate(L.QWEN4_TABLE[0])                                                          # the Q8_0 table
+                self.assertEqual(L.missing_files(d, {}), [])
+                open(two, "wb").truncate(12345)                                                                     # a broken file is still missing
+                self.assertEqual([f[0] for f in L.missing_files(d, {})], [d["files"][1][0]])
+
+
 class TestQwen4Q8Table(unittest.TestCase):
     """Kyle 12-09: "yes download the q8 ngram table and use that ... make that the default everywhere. It gets read off of
     ssd". New downloads get the Q8_0 table as part 2; a Qwen 4 already here with the IQ4_NL table is asked (a part, 21.8 GB),

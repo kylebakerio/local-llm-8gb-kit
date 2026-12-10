@@ -2521,7 +2521,10 @@ def missing_files(d, st=None):
     where = [os.path.dirname(p)] if p else []
     where.append(target_dir(d, st))
     for f in rest:
-        if not any(os.path.isfile(os.path.join(w, f[0])) and os.path.getsize(os.path.join(w, f[0])) == f[1] for w in where): out.append(f)
+        # a Qwen 4 already here with the old IQ4_NL table is complete and launchable: the Q8_0 table is an asked upgrade (the
+        # "qwen4-table" part, llm-launch --qwen4-table), not a missing file
+        sizes = {f[1], QWEN4_TABLE_IQ4NL[0]} if f[1] == QWEN4_TABLE[0] else {f[1]}
+        if not any(os.path.isfile(os.path.join(w, f[0])) and os.path.getsize(os.path.join(w, f[0])) in sizes for w in where): out.append(f)
     return out
 
 
