@@ -13,9 +13,9 @@ set -euo pipefail
 UPDATE=0; [ "${1:-}" = "--update" ] && UPDATE=1
 KIT=$(cd "$(dirname "$0")" && pwd)
 LAB=${LMDASH_HOME:-${LLDASH_HOME:-$HOME/llm-lab}}
-REL=lmdash-20261209
-BUNDLE=lmdash-dashboard-20261209.tar.gz
-SHA=c132f7cd1b1b72c691f40febb27f8180f9e59afffa35af24fdaf652903d6d31c
+REL=lmdash-20261210
+BUNDLE=lmdash-dashboard-20261210.tar.gz
+SHA=053691634dde85d7ad8057a87bf3885e2a2ce83f065dd88861c209ee333ec88e
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 # ~/.local/bin on the PATH (Kyle 12-04): lmdash, lmdash-cli and llm-launch live there. One marked block at the end of
