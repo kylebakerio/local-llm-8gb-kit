@@ -1137,7 +1137,7 @@ class TestPolyStrata(unittest.TestCase):
         for name, info in L.POLY.items():
             if name in ("Ornith-1.5-35B-A3B-APEX-MTP-I-Mini.gguf", "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf") or name.startswith(("Qwen3.6", "Qwen4-35B-A3B")):
                 top = 327680 if name.startswith("Qwen4") else 262144                                        # Qwen 4: the lab's 12-08 search
-                dflt = 262144 if name.startswith("Qwen4") else 131072                                       # Kyle 12-08: Qwen 4 at 262K by default
+                dflt = 131072                                                                               # Kyle 12-11: Qwen 4 back to 131K by default
                 self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max"), info.get("ctx_max_draft")), (dflt, "measured", top, None), name)
             elif not name.startswith("Inkling-2-Mini-UD-Q3") and not info.get("experimental"):
                 self.assertEqual((info["ctx"], info["ctx_src"], info.get("ctx_max")), (65536, "default", None), name)
@@ -1897,13 +1897,13 @@ class TestTunePolyStrata(unittest.TestCase):
                     pick = T.qwen4_bench({"ram_budget_mib": 11264}, [m3, m4])
             tuned = json.load(open(os.path.join(t, "tuned.json")))
             r4, r3 = tuned[f"{q4}|engine=polystrata,draft=off"], tuned[f"{q3}|engine=polystrata,draft=on"]
-            self.assertEqual([x["ctx"] for x in r4["tried"]], [262144, 327680, 1048576, 655360, 851968, 720896])   # from the lab's 327,680
+            self.assertEqual([x["ctx"] for x in r4["tried"]], [131072, 327680, 1048576, 655360, 851968, 720896])   # from the lab's 327,680
             self.assertEqual((r4["max_ctx"], r4["search"]["hi"], r4["search"]["done"]), (655360, 720896, True))
-            self.assertEqual([x["ctx"] for x in r3["tried"]], [262144, 720896])          # one prompt above the other's largest
+            self.assertEqual([x["ctx"] for x in r3["tried"]], [131072, 720896])          # one prompt above the other's largest
             self.assertEqual(r3["max_ctx"], 720896)
-            self.assertEqual(sorted(r4["speed"], key=int), ["256", "48000", str(int(262144 * 0.97) - 600)])
-            self.assertEqual([(c, m) for c, m, e, k in self.starts][:1], [(262144, False)])  # IQ4_XS first, drafting off, its 262K default
-            self.assertIn((262144, True), [(c, m) for c, m, e, k in self.starts])           # IQ3_XXS with its MTP block
+            self.assertEqual(sorted(r4["speed"], key=int), ["256", "48000", str(int(131072 * 0.97) - 600)])
+            self.assertEqual([(c, m) for c, m, e, k in self.starts][:1], [(131072, False)])  # IQ4_XS first, drafting off, its 131K default
+            self.assertIn((131072, True), [(c, m) for c, m, e, k in self.starts])           # IQ3_XXS with its MTP block
             self.assertEqual(pick["pick"], q3); self.assertIn("larger context", pick["why"])
             self.assertEqual(L.qwen4_pick()["pick"], q3)
 
@@ -1968,7 +1968,7 @@ class TestTunePolyStrata(unittest.TestCase):
         est, why = T.poly_estimate(m, c, 6500, 12000)                                       # less GPU memory free here
         self.assertLess(est, 327680); self.assertEqual(est % 32768, 0); self.assertIn("6,500 MiB", why)
         est, why = T.poly_estimate(m, c, 7790, 4000)                                        # little RAM free now: its default
-        self.assertEqual(est, 262144); self.assertIn("RAM", why)
+        self.assertEqual(est, 131072); self.assertIn("RAM", why)
         with mock.patch.dict(L.POLY[self.Q4], ctx_lab_max=917504):
             self.assertEqual(T.poly_estimate(m, c, 7790, 12000)[0], 917504)                 # the lab's own search result
         held, tried, note, sm = self.run_search(name=self.Q4, native=1048576, budget_min=20)   # 1,048,576 would not finish in time
@@ -3951,21 +3951,21 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
             c = L.choose_poly(st, m)
         return c, asked, "\n".join(printed)
 
-    # ---- 262,144 by default
-    def test_qwen4_defaults_to_262144_and_the_others_keep_theirs(self):
+    # ---- 131,072 by default (Kyle 12-11)
+    def test_qwen4_defaults_to_131072_and_the_others_keep_theirs(self):
         for n in (self.IQ4, self.IQ3):
-            self.assertEqual((L.POLY[n]["ctx"], L.POLY[n]["ctx_max"], L.POLY[n]["ctx_src"]), (262144, 327680, "measured"), n)
-            self.assertEqual(L.poly_default_ctx(self.model(n), {"mtp": L.POLY[n]["draft_default"]}), 262144, n)
-            self.assertEqual(L.poly_suggest_top(n), 262144)
+            self.assertEqual((L.POLY[n]["ctx"], L.POLY[n]["ctx_max"], L.POLY[n]["ctx_src"]), (131072, 327680, "measured"), n)
+            self.assertEqual(L.poly_default_ctx(self.model(n), {"mtp": L.POLY[n]["draft_default"]}), 131072, n)
+            self.assertEqual(L.poly_suggest_top(n), 131072)
         self.assertEqual(L.POLY[self.INK]["ctx"], 131072)                       # Inkling etc. keep 131,072 (Kyle 11-28)
         self.assertEqual((L.poly_suggest_top(self.INK), L.poly_suggest_top("Ornith-1.5-35B-A3B-APEX-MTP-I-Compact.gguf")), (131072, 131072))
         with open(os.path.join(KIT, "configs.json")) as f: cfgs = {c["id"]: c for c in json.load(f)["configs"]}
-        self.assertEqual((cfgs["qwen4"]["ctx"], cfgs["qwen4-light"]["ctx"], cfgs["strong"]["ctx"]), (262144, 262144, 131072))
+        self.assertEqual((cfgs["qwen4"]["ctx"], cfgs["qwen4-light"]["ctx"], cfgs["strong"]["ctx"]), (131072, 131072, 131072))
         profiles = importlib.util.spec_from_file_location("make_profiles", os.path.join(KIT, "make-profiles.py"))
         P = importlib.util.module_from_spec(profiles); profiles.loader.exec_module(P)
         with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}):
-            got = P.kit_engine_profiles(self.model(self.IQ4), {})                # LM-Dash's profiles: 262,144 the default one
-        self.assertEqual(sorted((v["ctx"], v["kitDefault"]) for v in got.values()), [(262144, True), (327680, False)])
+            got = P.kit_engine_profiles(self.model(self.IQ4), {})                # LM-Dash's profiles: 131,072 the default one
+        self.assertEqual(sorted((v["ctx"], v["kitDefault"]) for v in got.values()), [(131072, True), (327680, False)])
 
     def test_what_held_here_decides_below_262144(self):
         here = L.poly_here_ctx
@@ -3975,43 +3975,41 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
         self.assertEqual(here({"max_ctx": 327680, "suggested": 131072, "ladder_top": 393216}, 262144), 262144)   # a search found more
         self.assertEqual(here({"max_ctx": 229376, "ladder_top": 262144}, 262144), 229376)    # tried, did not hold: the largest that did
 
-    def test_the_launcher_proposes_262144_and_offers_327680_no_by_default(self):
+    def test_the_launcher_proposes_131072_and_offers_327680_no_by_default(self):
         m = self.model(self.IQ4)
         st = {}
         c, asked, out = self.choose(st, m)
-        self.assertEqual(c["ctx"], 262144)
+        self.assertEqual(c["ctx"], 131072)
         self.assertIn(("Use up to 327,680 tokens?", False), asked)
-        self.assertIs(st["models"][self.IQ4].get("more_ctx"), False)           # no: 262,144 is not "more" (it was > 131,072)
+        self.assertIs(st["models"][self.IQ4].get("more_ctx"), False)
         c, asked, out = self.choose(st, m)
-        self.assertEqual(c["ctx"], 262144); self.assertIn(("Use up to 327,680 tokens?", False), asked)   # and stays so
+        self.assertEqual(c["ctx"], 131072); self.assertIn(("Use up to 327,680 tokens?", False), asked)   # and stays so
         c, asked, out = self.choose(st, m, answers=[False, True])               # drafting off; yes to more
         self.assertEqual(c["ctx"], 327680); self.assertIs(st["models"][self.IQ4]["more_ctx"], True)
         key = f"{self.IQ4}|engine=polystrata,draft=off"
-        old = {key: {"engine": "polystrata", "max_ctx": 131072, "suggested": 131072, "ladder_top": 131072, "measured": "2026-12-07 22:00"}}
-        c, asked, out = self.choose({}, m, tuned=old)                            # measured when the default was 131,072
-        self.assertEqual(c["ctx"], 262144); self.assertNotIn("did not hold", out)
-        low = {key: {"engine": "polystrata", "max_ctx": 229376, "suggested": 229376, "ladder_top": 262144, "measured": "2026-12-08 12:00"}}
-        c, asked, out = self.choose({}, m, tuned=low)                            # 262,144 did not fit here: the largest that did
-        self.assertEqual(c["ctx"], 229376); self.assertIn("262,144 did not hold on this laptop", out)
+        old = {key: {"engine": "polystrata", "max_ctx": 65536, "suggested": 65536, "ladder_top": 65536, "measured": "2026-12-07 22:00"}}
+        c, asked, out = self.choose({}, m, tuned=old)                            # measured below 131,072
+        self.assertEqual(c["ctx"], 131072); self.assertNotIn("did not hold", out)
+        low = {key: {"engine": "polystrata", "max_ctx": 98304, "suggested": 98304, "ladder_top": 131072, "measured": "2026-12-11 00:00"}}
+        c, asked, out = self.choose({}, m, tuned=low)                            # 131,072 did not fit here: the largest that did
+        self.assertEqual(c["ctx"], 98304); self.assertIn("131,072 did not hold on this laptop", out)
         self.assertFalse(any(q.startswith("Use up to") for q, _ in asked))      # nothing larger to offer
 
-    def test_llm_tune_finds_the_largest_below_262144_when_it_does_not_hold(self):
+    def test_llm_tune_checks_131072_and_steps_down_when_it_does_not_hold(self):
         t = TestTunePolyStrata("test_the_quick_check_is_the_default_then_one_step_down"); t.setUp()
         try:
             held, tried, note = t.run_fit(name=self.IQ4)
-            self.assertEqual((held, [x["ctx"] for x in tried]), (262144, [262144]))
-            held, tried, note = t.run_fit(name=self.IQ4, fails=lambda ctx: ctx > 230000)
-            self.assertEqual((held, [x["ctx"] for x in tried]), (229376, [262144, 65536, 163840, 196608, 229376]))
+            self.assertEqual((held, [x["ctx"] for x in tried]), (131072, [131072]))
             held, tried, note = t.run_fit(name=self.IQ4, fails=lambda ctx: ctx > 65536)
-            self.assertEqual((held, [x["ctx"] for x in tried]), (65536, [262144, 65536, 163840, 98304]))
+            self.assertEqual((held, [x["ctx"] for x in tried]), (65536, [131072, 65536]))
             held, tried, note = t.run_fit(name=self.IQ4, fails=lambda ctx: True)
-            self.assertEqual((held, [x["ctx"] for x in tried]), (None, [262144, 65536])); self.assertIn("no context held", note)
+            self.assertEqual((held, [x["ctx"] for x in tried]), (None, [131072, 65536])); self.assertIn("no context held", note)
             held, tried, note = t.run_fit(fails=(131072,))                      # Inkling (131,072): one step down, as before
             self.assertEqual((held, [x["ctx"] for x in tried]), (65536, [131072, 65536]))
         finally:
             t.tearDown()
 
-    def test_the_qwen4_comparison_does_not_try_262144_again_where_it_did_not_hold(self):
+    def test_the_qwen4_comparison_finds_max_above_131072_when_262144_does_not_hold(self):
         t = TestTunePolyStrata("test_the_quick_check_is_the_default_then_one_step_down"); t.setUp()
         try:
             import contextlib
@@ -4021,8 +4019,8 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
                 for x in t.fake(fails=lambda ctx: ctx > 230000): es.enter_context(x)
                 with mock.patch("builtins.print"): T.qwen4_bench({}, [m4])
                 r4 = json.load(open(os.path.join(d, "tuned.json")))[f"{self.IQ4}|engine=polystrata,draft=off"]
-            self.assertEqual([x["ctx"] for x in r4["tried"]], [262144, 65536, 163840, 196608, 229376])   # no 327,680 / 262,144 again
-            self.assertEqual((r4["max_ctx"], r4["suggested"], r4["search"]["done"]), (229376, 229376, True))
+            self.assertEqual([x["ctx"] for x in r4["tried"]], [131072, 327680, 229376, 262144])
+            self.assertEqual((r4["max_ctx"], r4["suggested"], r4["search"]["done"]), (229376, 131072, True))
         finally:
             t.tearDown()
 
@@ -4059,7 +4057,7 @@ class TestQwen4At262kAndKeepFree(unittest.TestCase):
         m = self.model(self.IQ4)
         with mock.patch.object(L, "POLY_HOME", os.path.join(self.t, "ps")):
             c, asked, out = self.choose({"keep_free": True}, m, avail=11264)
-            self.assertEqual((c["min_free_mib"], c["experts_mib"], c["ctx"]), (7680, 2048, 262144))
+            self.assertEqual((c["min_free_mib"], c["experts_mib"], c["ctx"]), (7680, 2048, 131072))
             self.assertIn("8.0 GB kept free for other programs", out); self.assertIn("--keep-free off", out)
             c, asked, out = self.choose({}, m, avail=11264)
             self.assertEqual((c["min_free_mib"], c["experts_mib"]), (None, None)); self.assertIn("--keep-free on", out)

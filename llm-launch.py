@@ -413,8 +413,9 @@ POLY = {
 # context penalty"). Measured by the lab on PolyStrata v0.2.20-poly.12 at this laptop's limits (an RTX 3060 held to the 8 GB
 # card's 7,790 MiB, 11 GiB of RAM with no swap, K/V q8_0, effort high, the maker's sampling, a 6 GiB expert arena): both
 # sizes loaded, called tools and held 262,144 tokens (a 232,891-token prompt read at about 566-569 tokens/s). ctx (Kyle
-# 12-08: "262k by default"): 262,144 is Qwen 4's default (QWEN4_CTX), or the largest context that held on this laptop where
-# llm-tune found 262,144 does not (poly_here_ctx); larger ones (ctx_max: 327,680, the largest at these limits, or what
+# 12-11: back to 131K default after the lab's 7-problem context experiment showed 131K faster and not worse than 262K/320K
+# on an 8 GB card): 131,072 is Qwen 4's default (QWEN4_CTX), or the largest context that held on this laptop where
+# llm-tune found 131,072 does not (poly_here_ctx); larger ones (ctx_max: 327,680, the largest at these limits, or what
 # llm-tune's search finds here) stay a choice (the file's own maximum is 1,048,576).
 # Writing speed: UD-IQ4_XS 42 tokens/s short, 33 after a 48K prompt, drafting off (its own MTP block measured a
 # tie: 39 / 36); UD-IQ3_XXS 48-51 short, 37 after 48K with its MTP block on (43-48 / 35 off). IQ4_XS reads about twice as
@@ -429,7 +430,7 @@ POLY = {
 # guard off, a fixed arena held up to 7,168 MiB at 131,072 and 6,912 at 262,144 and 327,680.) So the launcher passes nothing.
 # ctx_max / ctx_lab_max: 327,680 held by both sizes at those limits (a 294,441-token prompt); every longer prompt ran out of
 # GPU memory for the attention cache at 327,680 tokens, though the file allows 1,048,576.
-QWEN4_CTX = 262144
+QWEN4_CTX = 131072
 _Q4 = {"family": "Qwen 4 35B-A3B", "kv": "q8_0", "draft_kind": "own", "small_card": None, "arch": "qwen4exp", "effort": "high",
        "server_mib": POLY_SERVER_MIB_QWEN4, "reserve_mib": {},
        "ctx": QWEN4_CTX, "ctx_src": "measured", "ctx_max": 327680, "ctx_lab_max": 327680, "lookup": True,

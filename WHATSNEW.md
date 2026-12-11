@@ -6,7 +6,7 @@ and any model it started. Command not found? Open a new terminal, or run
 `source ~/.bashrc`. The old terminal menu is still there: `llm-launch --menu`.
 
 **Pick a setup** in the dashboard and press Start. New, the first choice:
-**Qwen 4 (recommended)** (faster, 262,144 tokens) and **Qwen 4 (lighter)**.
+**Qwen 4 (recommended)** (faster, 131,072 tokens) and **Qwen 4 (lighter)**.
 Open your apps first, then Start (it takes the free RAM), or switch on "Keep
 8 GB of RAM free" under the setups (slower, but 8 GB stay free for your apps).
 Also: **Fastest** (quick questions), **Strong** (everyday coding),

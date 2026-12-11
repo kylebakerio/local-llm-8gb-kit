@@ -60,7 +60,7 @@ class TestSavedConfigs(Scratch):
         self.assertEqual([c["id"] for c in doc["configs"]], list(want))
         for c in doc["configs"]:
             self.assertEqual((c["model"], c["thinking"], c["driver"]), want[c["id"]], c["id"])
-            want_ctx = 262144 if c["id"].startswith("qwen4") else 131072                         # Kyle 12-08: Qwen 4 at 262K by default
+            want_ctx = 131072                                                                    # Kyle 12-11: Qwen 4 back to 131K by default
             self.assertEqual((c["ctx"], c["kv"], c["draft"], c["sampling"]), (want_ctx, "q8_0", "auto", {}), c["id"])
         self.assertEqual(C.LEVELS["balanced"], 0.4); self.assertEqual(C.LEVELS["high"], 0.9); self.assertEqual(C.LEVELS["max"], 0.99)
         self.assertEqual([c["id"] for c in doc["configs"] if c.get("tune_first")], ["strongest"])     # Kyle 12-04
@@ -505,7 +505,7 @@ class TestKeepFreeAndContexts(Scratch):
         qw, q3 = self.model(QW4), self.model(Q3)
         got = C.listing(); views = self.listing(qw, q3)
         self.assertIn(327680, got["ctx_choices"]); self.assertEqual(got["ctx_choices"], sorted(got["ctx_choices"]))
-        self.assertEqual((views["qwen4"]["launch"]["ctx"], views["qwen4"]["ctx_more"]), (262144, {"ctx": 327680, "src": "lab"}))
+        self.assertEqual((views["qwen4"]["launch"]["ctx"], views["qwen4"]["ctx_more"]), (131072, {"ctx": 327680, "src": "lab"}))
         self.assertEqual(views["strong"]["ctx_more"], {"ctx": 262144, "src": "lab"})
         with open(os.path.join(self.t, "tuned.json"), "w") as f:
             json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 360448, "ladder_top": 393216}}, f)
@@ -513,30 +513,30 @@ class TestKeepFreeAndContexts(Scratch):
         self.assertIn(360448, got["ctx_choices"])
         self.assertEqual(next(c for c in got["configs"] if c["id"] == "qwen4")["ctx_more"], {"ctx": 360448, "src": "here"})
         with open(os.path.join(self.t, "tuned.json"), "w") as f:
-            json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 262144, "ladder_top": 294912}}, f)
-        self.assertIsNone(self.listing(qw)["qwen4"]["ctx_more"])                       # 262,144 is the most that held here
+            json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 131072, "ladder_top": 163840}}, f)
+        self.assertIsNone(self.listing(qw)["qwen4"]["ctx_more"])                       # 131,072 is the most that held here
 
     def test_the_dashboard_starts_where_the_terminal_would(self):
-        """Kyle 12-08: 262,144 when it fits, else the largest that fits -- the same in the dashboard as in llm-launch: a
-        search here that found 262,144 not holding lowers the card's start even before the setups' check ran; a record
-        that never tried 262,144 (made when the default was 131,072) does not."""
+        """131,072 when it fits, else the largest that fits -- the same in the dashboard as in llm-launch: a
+        search here that found 131,072 not holding lowers the card's start even before the setups' check ran; a record
+        that never tried 131,072 does not."""
         qw = self.model(QW4)
         key = f"{QW4}|engine=polystrata,draft=off"
         def tuned(rec):
             with open(os.path.join(self.t, "tuned.json"), "w") as f: json.dump({key: rec}, f)
-        tuned({"engine": "polystrata", "max_ctx": 229376, "suggested": 229376, "ladder_top": 262144, "search": {"done": True, "lo": 229376, "hi": 262144}})
+        tuned({"engine": "polystrata", "max_ctx": 98304, "suggested": 98304, "ladder_top": 131072, "search": {"done": True, "lo": 98304, "hi": 131072}})
         v = self.listing(qw)["qwen4"]
-        self.assertEqual(v["launch"]["ctx"], 229376)
-        self.assertIn("262,144 tokens did not fit here (tuning): it starts at 229,376", v["problems"])
+        self.assertEqual(v["launch"]["ctx"], 98304)
+        self.assertIn("131,072 tokens did not fit here (tuning): it starts at 98,304", v["problems"])
         with mock.patch.object(L, "meminfo", lambda: {"MemAvailable": 14000, "MemTotal": 15770}), mock.patch.object(L, "scan_models", lambda st: [qw]), \
              mock.patch.object(L, "yes", lambda q, default=True: default), mock.patch.object(L, "ask", lambda q, default=None: default), mock.patch("builtins.print"):
-            self.assertEqual(L.choose_poly({}, qw)["ctx"], 229376)                         # the terminal: the same
-        tuned({"engine": "polystrata", "max_ctx": 131072, "suggested": 131072, "ladder_top": 131072})
+            self.assertEqual(L.choose_poly({}, qw)["ctx"], 98304)                          # the terminal: the same
+        tuned({"engine": "polystrata", "max_ctx": 65536, "suggested": 65536, "ladder_top": 65536})
         v = self.listing(qw)["qwen4"]
-        self.assertEqual((v["launch"]["ctx"], [p for p in v["problems"] if "did not fit" in p]), (262144, []))
-        C.save_check(C.serving_key(C.kit_configs()["configs"][0]), {"ok": True, "ctx": 262144, "ctx_held": 262144, "draft": False})
-        tuned({"engine": "polystrata", "max_ctx": 229376, "ladder_top": 262144})
-        self.assertEqual(self.listing(qw)["qwen4"]["launch"]["ctx"], 262144)             # the setups' own check held it: it starts there
+        self.assertEqual((v["launch"]["ctx"], [p for p in v["problems"] if "did not fit" in p]), (131072, []))
+        C.save_check(C.serving_key(C.kit_configs()["configs"][0]), {"ok": True, "ctx": 131072, "ctx_held": 131072, "draft": False})
+        tuned({"engine": "polystrata", "max_ctx": 98304, "ladder_top": 131072})
+        self.assertEqual(self.listing(qw)["qwen4"]["launch"]["ctx"], 131072)             # the setups' own check held it: it starts there
 
 
 class TestTuneConfigs(Scratch):
@@ -635,16 +635,16 @@ class TestTuneConfigs(Scratch):
         self.assertTrue(self.stopped)
 
     def test_a_qwen4_config_steps_down_to_the_largest_that_held_here(self):
-        """Kyle 12-08: Qwen 4 at 262,144 when it fits, else the largest that fits: the one step down is what llm-tune saw
-        hold here below it (else 131,072)."""
+        """A 262,144 Qwen 4 setup steps down to the largest context llm-tune saw hold here below it (else 131,072)."""
         qw = self.model(QW4)
+        mine = C.save({"base": "qwen4", "name": "Qwen 4 262K", "ctx": 262144})["config"]
         with open(os.path.join(self.t, "tuned.json"), "w") as f:
             json.dump({f"{QW4}|engine=polystrata,draft=off": {"engine": "polystrata", "max_ctx": 229376, "ladder_top": 262144}}, f)
-        code, out = self.run_tune(ids=("qwen4",), models=(qw,), fails=(262144,))
-        rec = json.load(open(C.CHECKS))[C.serving_key(C.kit_configs()["configs"][0])]
+        code, out = self.run_tune(ids=(mine["id"],), models=(qw,), fails=(262144,))
+        rec = json.load(open(C.CHECKS))[C.serving_key(mine)]
         self.assertEqual((rec["ok"], rec["ctx"], rec["ctx_held"]), (True, 262144, 229376), out)
         self.assertEqual([s[1] for s in self.starts if s[1] != 262144], [229376])          # not 131,072
-        v = self.listing(qw)["qwen4"]
+        v = self.listing(qw)[mine["id"]]
         self.assertEqual(v["launch"]["ctx"], 229376)
         self.assertIn("262,144 tokens did not fit here (tuning): it starts at 229,376", v["problems"])
 

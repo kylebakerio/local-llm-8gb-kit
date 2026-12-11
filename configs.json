@@ -1,8 +1,8 @@
 {
   "_about": [
     "The saved configs the dashboard offers (Kyle 12-03: fastest / strong / stronger / strongest, and uncensored at a fast and a",
-    "strong setting; Kyle 12-07: Qwen 4 first, as the recommended choice, in its two sizes; Kyle 12-08: Qwen 4 at 262,144",
-    "tokens by default, or the largest context that fits where tuning finds 262,144 does not; up to 327,680 in the editor).",
+    "strong setting; Kyle 12-07: Qwen 4 first, as the recommended choice, in its two sizes; Kyle 12-11: Qwen 4 back to 131,072",
+    "tokens by default (faster and not worse than 262K/320K in the lab's 8 GB context tests; up to 327,680 in the editor).",
     "Each is a whole setup: the model file, how much it thinks (thinking: a level of llm-launch.py THINKING),",
     "whether opencode gets the task driver and its system prompt (driver: true, kit.json's setup) or runs plain (false), the",
     "context, the K/V cache, drafting ('auto': the faster here, as llm-tune --configs measured it; off until then) and sampling",
@@ -27,7 +27,7 @@
       "model": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
       "thinking": null,
       "driver": true,
-      "ctx": 262144,
+      "ctx": 131072,
       "kv": "q8_0",
       "draft": "auto",
       "sampling": {},
@@ -40,7 +40,7 @@
       "model": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
       "thinking": null,
       "driver": true,
-      "ctx": 262144,
+      "ctx": 131072,
       "kv": "q8_0",
       "draft": "auto",
       "sampling": {},
