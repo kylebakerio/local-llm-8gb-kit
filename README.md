@@ -15,6 +15,7 @@ Every number below was measured on a GPU of the same generation (Ampere) as the 
 
 ## What changed in this update
 
+- **Dashboard update (2026-12-11 bundle, `lmdash-20261211`):** stacked switcher chips (Chatbot + L/G/C badges and live reading/thinking/working states), answering-button model/cards popup, saved Chatbot sessions, phone PWA safe-area and visualViewport height fixes, page-refresh chat & stream reconnect, and a markdown fix so single tildes in prose (`~10`, `~/path`) no longer turn into strikethroughs (double tildes `~~like this~~` still strike through).
 - **Qwen 4 defaults to 131,072 tokens of context again** (it was 262,144), in the launcher and in the dashboard's two Qwen 4 setups. In the lab's 8 GB context-length tests across 7 coding problems, 131,072 ran faster and solved at least as many problems as 262,144 and 327,680 (3/7 vs 2/7 and 2/7; more tests are running). Larger contexts stay a choice: up to 327,680 (or the largest tuning finds here) with *Use up to ... tokens?* in the launcher, or in a setup's Advanced settings in the dashboard.
 - **Dashboard chat & mobile/PWA update (2026-12-10 bundle):**
   - **Collapsible composer & cog settings menu:** single-line composer that expands as you type, attached settings drawer with Thinking/Effort levels, web-calls toggle, backend-specific model pickers (for Claude Code and Gemini), and sticky Save.
