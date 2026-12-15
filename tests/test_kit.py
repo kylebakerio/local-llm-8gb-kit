@@ -1076,7 +1076,7 @@ class TestPolyStrata(unittest.TestCase):
             self.assertEqual(got, [])                                          # PolyStrata not installed: not offered
             self.install()
             L.offer_new_downloads(st)
-        self.assertEqual(sorted(got), sorted(list(self.PICKS.values()) + ["Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"]))   # Qwen 4: its recommended size
+        self.assertEqual(sorted(got), sorted(list(self.PICKS.values()) + ["Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"]))   # Qwen 4: its recommended size (IQ3, Kyle 12-14)
         self.assertEqual([L.download_advice(d, st)[:12] for d in L.DOWNLOADS if d["files"][0][0] in self.PICKS.values()], ["recommended:"] * 3)
 
     def test_the_run_config_is_full_quality_with_explicit_sampling(self):
@@ -2346,7 +2346,7 @@ class TestStartupCheck(unittest.TestCase):
     def test_the_suggested_models_are_the_picks_not_the_experimental_ones(self):
         with mock.patch.object(L, "poly_installed", lambda: True):
             got = self.names(L.suggested_missing({"ram_budget_mib": 12032}, []))
-        self.assertEqual(got, ["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",   # Qwen 4 first (12-07)
+        self.assertEqual(got, ["Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",   # Qwen 4 first (12-07); the lighter size is the default (Kyle 12-14)
                                "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf",                                              # no Ornith (obsolete, 12-08)
                                "gemma-4-26B-A4B-it-UD-Q3_K_M.gguf", "Inkling-2-Mini-UD-Q3_K_XL.gguf"])
         self.assertNotIn("Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf", got)
@@ -3761,8 +3761,8 @@ class TestQwen4First(unittest.TestCase):
             self.assertEqual(n2, n1.replace("-00001-of-", "-00002-of-"))
             self.assertEqual(d["remote"][n1], (d["rev"], f"{sub}/{n1}")); self.assertEqual(d["remote"][n2], (d["rev"], "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf"))
             self.assertIn(n1, L.POLY); self.assertTrue(d.get("new"))
-        self.assertTrue(L.download_advice(d4, {"ram_budget_mib": 11264}).startswith("recommended"))
-        self.assertFalse(L.download_advice(d3, {"ram_budget_mib": 11264}).startswith("recommended"))
+        self.assertFalse(L.download_advice(d4, {"ram_budget_mib": 11264}).startswith("recommended"))
+        self.assertTrue(L.download_advice(d3, {"ram_budget_mib": 11264}).startswith("recommended"))
 
     def test_a_second_size_links_the_table_it_already_has(self):
         body, table = b"model-a", b"the shared n-gram table"
@@ -3848,7 +3848,7 @@ class TestQwen4First(unittest.TestCase):
         self.assertIn("larger context", p["why"]); self.assertIn("720,896", p["why"]); self.assertEqual(p["rule"], L.QWEN4_PICK_RULE)
         self.assertIn("25%", L.QWEN4_PICK_RULE)
         with mock.patch.object(L, "QWEN4_PICK_FILE", os.path.join(self.t, "pick.json")):
-            self.assertEqual(L.poly_note(self.IQ4), L.POLY[self.IQ4]["advice"])  # nothing measured here: the kit's default
+            self.assertIn("UD-IQ3_XXS", L.poly_note(self.IQ4))  # nothing measured here: the kit's default is the lighter size (Kyle 12-14)
             L.save_qwen4_pick(p)
             self.assertTrue(L.poly_note(self.IQ3).startswith("recommended here"))
             self.assertIn("recommends UD-IQ3_XXS", L.poly_note(self.IQ4))
