@@ -444,8 +444,11 @@ def qwen4_pick():
     """The size llm-tune --qwen4 picked on this machine ({pick, why, short, measured, ...}), or None."""
     try:
         with open(QWEN4_PICK_FILE) as f: p = json.load(f)
-        return p if isinstance(p, dict) and p.get("pick") in POLY else None
-    except (OSError, ValueError): return None
+        if isinstance(p, dict) and p.get("pick") in POLY: return p
+    except (OSError, ValueError): pass
+    # Kyle 12-14: the lighter UD-IQ3_XXS is the kit's Qwen 4 default until llm-tune measures a pick on this machine.
+    return {"pick": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf", "short": "UD-IQ3_XXS (kit default, Kyle 12-14)",
+            "why": "default set by Kyle 12-14; llm-tune --qwen4 can still measure and save another pick", "measured": False}
 
 
 def save_qwen4_pick(p):
